@@ -714,10 +714,10 @@ pub fn signature_list_text(width: u64, color: bool) -> str {
 }
 
 
-pub fn read_all_stdin() -> Vec<u8> needs { std.sys.Stdio } fails { std.sys.IoError } {
+pub fn read_all_stdin() -> std.bytes.Bytes needs { std.sys.Stdio } fails { std.sys.IoError } {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     while try { std.sys.Stdio.read_in(mut b)? } catch { e => fail e } > 0u64 {}
-    std.bytes.Bytes.into_vec(b)
+    b
 }
 
 /// Carve known hits and the unknown gaps between them to
@@ -742,7 +742,7 @@ priv fn carve_one(data: [u8], prefix: str, name: str, start: u64, end: u64) -> u
 /// Close with `close_input`.
 priv fn read_input(use_stdin: bool, path: str) -> Option<std.ReadMap> needs { std.sys.Fs, std.sys.Stdio } {
     try {
-        if use_stdin { .Some(std.ReadMap.from_vec(read_all_stdin()?)) } else { .Some(open_input(path)?) }
+        if use_stdin { .Some(std.ReadMap.from_bytes(read_all_stdin()?)) } else { .Some(open_input(path)?) }
     } catch { std.sys.IoError { .. } => .None }
 }
 

@@ -1218,11 +1218,13 @@ priv fn df_stream_flush(mut st: DfState, outdir: str) -> bool needs { std.sys.Fs
 }
 
 /// Decode one raw RFC 1951 stream at `start`, counting its output.
-pub fn deflate_inflate(data: [u8], start: u64) -> DfResult {
+pub fn deflate_inflate(input: std.ReadMap, start: u64) -> DfResult {
+    let data: [u8] = input.view_of()
     let fail: DfResult = DfResult { ok: false, consumed: 0u64, out_len: 0u64 }
     if start > data.len() { return fail }
     let base: u64 = start
     let avail: u64 = data.len() - start
+    let mark: u64 = 0u64
     let st: DfState = df_state_new(DF_COUNT_PIECE)
     while true {
         let status: u64 = df_decode_piece(mut st, data, base, avail)
@@ -1232,6 +1234,7 @@ pub fn deflate_inflate(data: [u8], start: u64) -> DfResult {
             let consumed: u64 = (bits_used + 7u64) / 8u64
             return DfResult { ok: true, consumed: consumed, out_len: st.total_len }
         }
+        release_behind(input, mut mark, st.br.loaded)
         df_count_piece(mut st)
     }
     fail
@@ -1239,11 +1242,13 @@ pub fn deflate_inflate(data: [u8], start: u64) -> DfResult {
 
 /// Decode one stream into `outdir/decompressed.bin`. Short streams that turn out
 /// invalid write nothing; longer ones leave what was decoded so far.
-pub fn deflate_inflate_stream(data: [u8], start: u64, outdir: str) -> DfResult needs { std.sys.Fs } {
+pub fn deflate_inflate_stream(input: std.ReadMap, start: u64, outdir: str) -> DfResult needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
     let fail: DfResult = DfResult { ok: false, consumed: 0u64, out_len: 0u64 }
     if start > data.len() { return fail }
     let base: u64 = start
     let avail: u64 = data.len() - start
+    let mark: u64 = 0u64
     let st: DfState = df_state_new(DF_STREAM_PIECE)
     while true {
         let status: u64 = df_decode_piece(mut st, data, base, avail)
@@ -1263,6 +1268,7 @@ pub fn deflate_inflate_stream(data: [u8], start: u64, outdir: str) -> DfResult n
             let consumed: u64 = (bits_used + 7u64) / 8u64
             return DfResult { ok: true, consumed: consumed, out_len: st.total_len }
         }
+        release_behind(input, mut mark, st.br.loaded)
         if !df_stream_flush(mut st, outdir) {
             return DfResult { ok: false, consumed: 0u64, out_len: st.total_len, write_failed: true }
         }

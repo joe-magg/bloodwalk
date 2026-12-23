@@ -9,7 +9,8 @@ namespace bloodwalk
 
 priv const EXT_LZMA_FLUSH: u64 = 262144u64
 
-pub fn ext_lzma(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+pub fn ext_lzma(input: std.ReadMap, off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
     let _ = size
     let fail: ExtrResult = ExtrResult {
         success: false,
@@ -19,7 +20,7 @@ pub fn ext_lzma(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> Extr
     }
     if dry {
         let (ok, consumed, out_len) =
-            lzma_auto_decompress_count(data, off, LZDEC_UNKNOWN)
+            lzma_auto_decompress_count(input, off, LZDEC_UNKNOWN)
         if !ok || out_len == 0u64 { return fail }
         return ExtrResult {
             success: true,
@@ -30,7 +31,7 @@ pub fn ext_lzma(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> Extr
     }
     let stream: LzStream = lzma_stream_start(data, off)
     while true {
-        let step: LzStreamStep = lzma_stream_next(data, mut stream, EXT_LZMA_FLUSH)
+        let step: LzStreamStep = lzma_stream_next(input, mut stream, EXT_LZMA_FLUSH)
         if step.out.len() > 0u64 {
             if !append_file_under(outdir, "decompressed.bin", step.out.view_of()) {
                 fail.write_failed = true

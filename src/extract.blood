@@ -21,14 +21,14 @@ pub fn has_extractor(name: str) -> bool {
 pub fn extract_sig(name: str, input: std.ReadMap, off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs, std.sys.Process } {
     let data: [u8] = input.view_of()
     match name {
-        "gzip" => ext_gzip(data, off, size, outdir, dry),
-        "zlib" => ext_zlib(data, off, size, outdir, dry),
-        "bzip2" => ext_bzip2(data, off, size, outdir, dry),
-        "xz" => ext_xz(data, off, size, outdir, dry),
+        "gzip" => ext_gzip(input, off, size, outdir, dry),
+        "zlib" => ext_zlib(input, off, size, outdir, dry),
+        "bzip2" => ext_bzip2(input, off, size, outdir, dry),
+        "xz" => ext_xz(input, off, size, outdir, dry),
         "romfs" => ext_romfs(data, off, size, outdir, dry),
         "uimage" => ext_uimage(input, off, size, outdir, dry),
         "trx" => ext_trx(input, off, size, outdir, dry),
-        "arcadyan" => ext_arcadyan(data, off, size, outdir, dry),
+        "arcadyan" => ext_arcadyan(input, off, size, outdir, dry),
         "jboot_sch2" => ext_jboot_sch2(data, off, size, outdir, dry),
         "android_sparse" => ext_android_sparse(data, off, size, outdir, dry),
         "png" => ext_png(data, off, size, outdir, dry),
@@ -41,8 +41,8 @@ pub fn extract_sig(name: str, input: std.ReadMap, off: u64, size: u64, outdir: s
         "pem_public_key" => ext_pem(data, off, size, outdir, dry),
         "pem_private_key" => ext_pem(data, off, size, outdir, dry),
         "wince" => ext_wince(data, off, size, outdir, dry),
-        "lzma" => ext_lzma(data, off, size, outdir, dry),
-        "gpg_signed" => ext_gpg(data, off, size, outdir, dry),
+        "lzma" => ext_lzma(input, off, size, outdir, dry),
+        "gpg_signed" => ext_gpg(input, off, size, outdir, dry),
         "autel" => ext_autel(data, off, size, outdir, dry),
         "riff" => ext_riff(data, off, size, outdir, dry),
         "vxworks_symtab" => ext_vxworks_symtab(data, off, size, outdir, dry),
@@ -59,14 +59,14 @@ pub fn parse_extracting(name: str, input: std.ReadMap, off: u64, outdir: str) ->
     let data: [u8] = input.view_of()
     let lzma_size: u64 = 0u64
     let r: ExtrResult = match name {
-        "gzip" => ext_gzip(data, off, 0u64, outdir, false),
-        "zlib" => ext_zlib(data, off, 0u64, outdir, false),
-        "gpg_signed" => ext_gpg(data, off, 0u64, outdir, false),
-        "bzip2" => ext_bzip2(data, off, 0u64, outdir, false),
+        "gzip" => ext_gzip(input, off, 0u64, outdir, false),
+        "zlib" => ext_zlib(input, off, 0u64, outdir, false),
+        "gpg_signed" => ext_gpg(input, off, 0u64, outdir, false),
+        "bzip2" => ext_bzip2(input, off, 0u64, outdir, false),
         "lzma" => {
             let .Some(size) = sig_lzma_header(data, off) else { return (.None, .None) }
             lzma_size = size
-            ext_lzma(data, off, 0u64, outdir, false)
+            ext_lzma(input, off, 0u64, outdir, false)
         }
         _ => return (parse_sig(name, input, off), .None),
     }

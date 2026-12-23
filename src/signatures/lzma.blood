@@ -63,10 +63,11 @@ pub fn sig_lzma_magics() -> Vec<Magic> {
     t
 }
 
-pub fn sig_lzma_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_lzma_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     let .Some(decompressed_size) = sig_lzma_header(data, off) else { return .None }
     let (ok, consumed, out_len) =
-        lzma_auto_decompress_count(data, off, LZDEC_UNKNOWN)
+        lzma_auto_decompress_count(input, off, LZDEC_UNKNOWN)
     if !ok || out_len == 0u64 { return .None }
     .Some(sig_lzma_hit(data, off, decompressed_size, consumed))
 }

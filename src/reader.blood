@@ -4,36 +4,43 @@
 /// returns Option: None = out of bounds (parser rejects the candidate).
 namespace bloodwalk
 
+@inline
 pub fn has_bytes(data: [u8], off: u64, n: u64) -> bool {
     off <= data.len() && n <= data.len() - off
 }
 
+@inline
 pub fn get_u8(data: [u8], off: u64) -> Option<u8> {
     if off < data.len() { .Some(data[off]) } else { .None }
 }
 
+@inline
 pub fn get_u16le(data: [u8], off: u64) -> Option<u64> {
     if !has_bytes(data, off, 2) { return .None }
     .Some(data[off].to_u64() + data[off + 1u64].to_u64() * 256u64)
 }
 
+@inline
 pub fn get_u16be(data: [u8], off: u64) -> Option<u64> {
     if !has_bytes(data, off, 2) { return .None }
     .Some(data[off].to_u64() * 256u64 + data[off + 1u64].to_u64())
 }
 
+@inline
 pub fn get_u24le(data: [u8], off: u64) -> Option<u64> {
     if !has_bytes(data, off, 3) { return .None }
     .Some(data[off].to_u64() + data[off + 1u64].to_u64() * 256u64
         + data[off + 2u64].to_u64() * 65536u64)
 }
 
+@inline
 pub fn get_u24be(data: [u8], off: u64) -> Option<u64> {
     if !has_bytes(data, off, 3) { return .None }
     .Some(data[off].to_u64() * 65536u64 + data[off + 1u64].to_u64() * 256u64
         + data[off + 2u64].to_u64())
 }
 
+@inline
 pub fn get_u32le(data: [u8], off: u64) -> Option<u64> {
     if !has_bytes(data, off, 4) { return .None }
     .Some(data[off].to_u64() + data[off + 1u64].to_u64() * 256u64
@@ -41,12 +48,14 @@ pub fn get_u32le(data: [u8], off: u64) -> Option<u64> {
         + data[off + 3u64].to_u64() * 16777216u64)
 }
 
+@inline
 pub fn get_u32be(data: [u8], off: u64) -> Option<u64> {
     if !has_bytes(data, off, 4) { return .None }
     .Some(data[off].to_u64() * 16777216u64 + data[off + 1u64].to_u64() * 65536u64
         + data[off + 2u64].to_u64() * 256u64 + data[off + 3u64].to_u64())
 }
 
+@inline
 pub fn get_u64le(data: [u8], off: u64) -> Option<u64> {
     if !has_bytes(data, off, 8) { return .None }
     let v: u64 = 0
@@ -58,6 +67,7 @@ pub fn get_u64le(data: [u8], off: u64) -> Option<u64> {
     .Some(v)
 }
 
+@inline
 pub fn get_u64be(data: [u8], off: u64) -> Option<u64> {
     if !has_bytes(data, off, 8) { return .None }
     let v: u64 = 0

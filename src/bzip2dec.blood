@@ -1,13 +1,13 @@
 /// Pure-Blood bzip2 stream decompressor (BZh1..9, blocks, BWT, MTF, Huffman,
 /// RLE1, CRC32). Shared by signatures/bzip2.blood and extractors/bzip2.blood.
 ///
-/// `bzip2_decompress(data, off, max_out)` returns the exact first stream's
+/// `bzip2_decompress(input, off, max_out)` returns the exact first stream's
 /// uncompressed bytes plus `consumed`, the number of compressed input bytes
 /// touched: the bit position of the end of the end-of-stream CRC rounded up to
 /// the next whole byte (matching libbzip2/bzip2-crate `total_in`). Trailing
 /// bytes after the stream are not consumed.
 ///
-/// `bzip2_decompress_count(data, off, max_out)` runs the same core with output
+/// `bzip2_decompress_count(input, off, max_out)` runs the same core with output
 /// collection disabled and returns `(ok, consumed, out_len)`.
 ///
 /// Hardening: every read is bounds-checked, all table sizes are capped by the
@@ -970,7 +970,8 @@ priv fn bzip2dec_rle1_emit_stream(mut o: BzOut, outdir: str, rev: [u8], stored_c
     calc_crc == stored_crc
 }
 
-priv fn bzip2dec_core(data: [u8], off: u64, max_out: u64, collect: bool) -> BzCore {
+priv fn bzip2dec_core(input: std.ReadMap, off: u64, max_out: u64, collect: bool) -> BzCore {
+    let data: [u8] = input.view_of()
     let fail: BzCore = BzCore {
         ok: false,
         out: Vec.new<u8>(),
@@ -1002,7 +1003,9 @@ priv fn bzip2dec_core(data: [u8], off: u64, max_out: u64, collect: bool) -> BzCo
     let ctab: BzCrc = bz_crc_new()
     let combined: u64 = 0u64
     let done: bool = false
+    let mark: u64 = 0u64
     while !done && !br.bad {
+        release_behind(input, mut mark, br.loaded)
         let magic: u64 = bzip2dec_get48(data, base, avail, mut br)
         if br.bad { break }
         if magic == 0x177245385090u64 {
@@ -1054,7 +1057,8 @@ priv fn bzip2dec_stream_flush(mut o: BzOut, outdir: str) -> bool needs { std.sys
 
 /// Streaming bzip2 extractor core: never materializes more than one block's
 /// decode buffers plus a few MiB of output piece. No output size cap.
-pub fn bzip2_decompress_stream(data: [u8], off: u64, outdir: str) -> BzResult needs { std.sys.Fs } {
+pub fn bzip2_decompress_stream(input: std.ReadMap, off: u64, outdir: str) -> BzResult needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
     let fail: BzResult = BzResult { ok: false, out: Vec.new<u8>(), consumed: 0u64 }
     if !has_bytes(data, off, 4u64) { return fail }
     if data[off] != 0x42u8 || data[off + 1u64] != 0x5Au8 || data[off + 2u64] != 0x68u8 {
@@ -1081,7 +1085,9 @@ pub fn bzip2_decompress_stream(data: [u8], off: u64, outdir: str) -> BzResult ne
     let ctab: BzCrc = bz_crc_new()
     let combined: u64 = 0u64
     let done: bool = false
+    let mark: u64 = 0u64
     while !done && !br.bad {
+        release_behind(input, mut mark, br.loaded)
         let magic: u64 = bzip2dec_get48(data, base, avail, mut br)
         if br.bad { break }
         if magic == 0x177245385090u64 {
@@ -1123,8 +1129,9 @@ pub fn bzip2_decompress_stream(data: [u8], off: u64, outdir: str) -> BzResult ne
     BzResult { ok: true, out: Vec.new<u8>(), consumed: br.loaded }
 }
 
-pub fn bzip2_decompress(data: [u8], off: u64, max_out: u64) -> BzResult {
-    let r: BzCore = bzip2dec_core(data, off, max_out, true)
+pub fn bzip2_decompress(input: std.ReadMap, off: u64, max_out: u64) -> BzResult {
+    let data: [u8] = input.view_of()
+    let r: BzCore = bzip2dec_core(input, off, max_out, true)
     if !r.ok {
         return BzResult { ok: false, out: Vec.new<u8>(), consumed: 0u64 }
     }
@@ -1133,8 +1140,9 @@ pub fn bzip2_decompress(data: [u8], off: u64, max_out: u64) -> BzResult {
 
 /// Counting variant: verifies the stream and reports consumed bytes and total
 /// decompressed length without materializing output bytes.
-pub fn bzip2_decompress_count(data: [u8], off: u64, max_out: u64) -> (bool, u64, u64) {
-    let r: BzCore = bzip2dec_core(data, off, max_out, false)
+pub fn bzip2_decompress_count(input: std.ReadMap, off: u64, max_out: u64) -> (bool, u64, u64) {
+    let data: [u8] = input.view_of()
+    let r: BzCore = bzip2dec_core(input, off, max_out, false)
     if !r.ok {
         return (false, 0u64, 0u64)
     }

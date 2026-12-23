@@ -30,8 +30,9 @@ pub fn sig_bzip2_magics() -> Vec<Magic> {
     t
 }
 
-pub fn sig_bzip2_parse(data: [u8], off: u64) -> Option<Hit> {
-    let (ok, consumed, out_len) = bzip2_decompress_count(data, off, 18446744073709551615u64)
+pub fn sig_bzip2_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
+    let (ok, consumed, out_len) = bzip2_decompress_count(input, off, 18446744073709551615u64)
     let _ = out_len
     if !ok { return .None }
     .Some(sig_bzip2_hit(off, consumed))

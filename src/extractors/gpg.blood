@@ -5,7 +5,8 @@
 /// pieces.
 namespace bloodwalk
 
-pub fn ext_gpg(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+pub fn ext_gpg(input: std.ReadMap, off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
     let fail: ExtrResult = ExtrResult { success: false, size: 0u64, out_dir: outdir.clone(), do_not_recurse: false }
     let _ = size
 
@@ -15,13 +16,13 @@ pub fn ext_gpg(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrR
     if start >= data.len() { return fail }
 
     if dry {
-        let inf: DfResult = deflate_inflate(data, start)
+        let inf: DfResult = deflate_inflate(input, start)
         if !inf.ok || inf.out_len == 0u64 { return fail }
         let total_size: u64 = 2u64 + inf.consumed + 4u64
         return ExtrResult { success: true, size: total_size, out_dir: outdir.clone(), do_not_recurse: false }
     }
 
-    let inf: DfResult = deflate_inflate_stream(data, start, outdir)
+    let inf: DfResult = deflate_inflate_stream(input, start, outdir)
     if !inf.ok || inf.out_len == 0u64 {
         fail.write_failed = inf.write_failed
         return fail

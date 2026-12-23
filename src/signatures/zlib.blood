@@ -19,12 +19,13 @@ pub fn sig_zlib_magics() -> Vec<Magic> {
     t
 }
 
-pub fn sig_zlib_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_zlib_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     if off > data.len() || data.len() - off < 2u64 { return .None }
     let deflate_start: u64 = off + 2u64
     if deflate_start >= data.len() { return .None }
 
-    let inf: DfResult = deflate_inflate(data, deflate_start)
+    let inf: DfResult = deflate_inflate(input, deflate_start)
     if !inf.ok || inf.out_len == 0u64 { return .None }
 
     .Some(sig_zlib_hit(off, 2u64 + inf.consumed + 4u64))

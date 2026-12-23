@@ -42,7 +42,7 @@ test "ext_bzip2 dry-run validates real stream and reports consumed size without 
     provide { std.sys.MemFs } {
         let s: Vec<u8> = bzext_hello()
         let buf: Vec<u8> = bzext_wrapped(2u64, s.view_of(), 7u64)
-        let r: ExtrResult = ext_bzip2(buf.view_of(), 2u64, 0u64, "/out", true)
+        let r: ExtrResult = extract_slice("bzip2", buf.view_of(), 2u64, 0u64, "/out", true)
         assert r.success
         assert r.size == 42u64
         assert r.out_dir == "/out"
@@ -51,14 +51,14 @@ test "ext_bzip2 dry-run validates real stream and reports consumed size without 
         assert !(std.sys.Fs.exists("/out/bzip2_2.bz2")?)
 
         // The passed size hint is ignored; consumed bytes come from the stream.
-        let r2: ExtrResult = ext_bzip2(buf.view_of(), 2u64, 999u64, "/out", true)
+        let r2: ExtrResult = extract_slice("bzip2", buf.view_of(), 2u64, 999u64, "/out", true)
         assert r2.success
         assert r2.size == 42u64
 
         // Empty bzip2 stream is valid and consumes 14 bytes.
         let e: Vec<u8> = bzext_empty()
         let ew: Vec<u8> = bzext_wrapped(3u64, e.view_of(), 1u64)
-        let er: ExtrResult = ext_bzip2(ew.view_of(), 3u64, 0u64, "/out", true)
+        let er: ExtrResult = extract_slice("bzip2", ew.view_of(), 3u64, 0u64, "/out", true)
         assert er.success
         assert er.size == 14u64
         assert !(std.sys.Fs.exists("/out/decompressed.bin")?)
@@ -69,7 +69,7 @@ test "ext_bzip2 dry=false writes decompressed.bin through MemFs" {
     provide { std.sys.MemFs } {
         let s: Vec<u8> = bzext_hello()
         let buf: Vec<u8> = bzext_wrapped(2u64, s.view_of(), 5u64)
-        let r: ExtrResult = ext_bzip2(buf.view_of(), 2u64, 0u64, "/out", false)
+        let r: ExtrResult = extract_slice("bzip2", buf.view_of(), 2u64, 0u64, "/out", false)
         assert r.success
         assert r.size == 42u64
         assert r.out_dir == "/out"
@@ -86,7 +86,7 @@ test "ext_bzip2 dry=false writes decompressed.bin through MemFs" {
 test "ext_bzip2 wet round-trips larger RLE stream" {
     provide { std.sys.MemFs } {
         let s: Vec<u8> = bzext_repetitive()
-        let r: ExtrResult = ext_bzip2(s.view_of(), 0u64, 0u64, "/out2", false)
+        let r: ExtrResult = extract_slice("bzip2", s.view_of(), 0u64, 0u64, "/out2", false)
         assert r.success
         assert r.size == 110u64
         let data: Vec<u8> = std.sys.Fs.read("/out2/decompressed.bin")?
@@ -105,7 +105,7 @@ test "ext_bzip2 rejects truncated, corrupt, garbage and bad offsets without writ
         let n: u64 = 0u64
         while n < s.len() {
             let cut: Vec<u8> = s.slice(0u64, n)
-            let r: ExtrResult = ext_bzip2(cut.view_of(), 0u64, 0u64, "/out", false)
+            let r: ExtrResult = extract_slice("bzip2", cut.view_of(), 0u64, 0u64, "/out", false)
             assert !r.success
             assert r.size == 0u64
             n = n + 1u64
@@ -113,24 +113,24 @@ test "ext_bzip2 rejects truncated, corrupt, garbage and bad offsets without writ
 
         let bad_crc: Vec<u8> = s.clone()
         bad_crc[10u64] = bad_crc[10u64] ^ 0x01u8
-        let cr: ExtrResult = ext_bzip2(bad_crc.view_of(), 0u64, 0u64, "/out", true)
+        let cr: ExtrResult = extract_slice("bzip2", bad_crc.view_of(), 0u64, 0u64, "/out", true)
         assert !cr.success
         assert cr.size == 0u64
 
         let bad_body: Vec<u8> = s.clone()
         bad_body[22u64] = bad_body[22u64] ^ 0x40u8
-        let br: ExtrResult = ext_bzip2(bad_body.view_of(), 0u64, 0u64, "/out", false)
+        let br: ExtrResult = extract_slice("bzip2", bad_body.view_of(), 0u64, 0u64, "/out", false)
         assert !br.success
         assert !(std.sys.Fs.exists("/out/decompressed.bin")?)
 
         let junk: Vec<u8> = [0x00u8, 0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8]
-        let jr: ExtrResult = ext_bzip2(junk.view_of(), 0u64, 0u64, "/out", true)
+        let jr: ExtrResult = extract_slice("bzip2", junk.view_of(), 0u64, 0u64, "/out", true)
         assert !jr.success
         assert jr.size == 0u64
 
-        let oor: ExtrResult = ext_bzip2(s.view_of(), 100u64, 0u64, "/out", true)
+        let oor: ExtrResult = extract_slice("bzip2", s.view_of(), 100u64, 0u64, "/out", true)
         assert !oor.success
-        let oob: ExtrResult = ext_bzip2(s.view_of(), 0xFFFFFFFFFFFFFFFFu64, 0u64, "/out", true)
+        let oob: ExtrResult = extract_slice("bzip2", s.view_of(), 0xFFFFFFFFFFFFFFFFu64, 0u64, "/out", true)
         assert !oob.success
         assert !(std.sys.Fs.exists("/out/decompressed.bin")?)
     }

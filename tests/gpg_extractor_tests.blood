@@ -18,7 +18,7 @@ priv fn extgpg_fixture() -> Vec<u8> {
 test "ext_gpg dry inflates the payload without writing" {
     provide { std.sys.MemFs } {
         let buf: Vec<u8> = extgpg_fixture()
-        let r: ExtrResult = ext_gpg(buf.view_of(), 2u64, 9u64, "/out", true)
+        let r: ExtrResult = extract_slice("gpg", buf.view_of(), 2u64, 9u64, "/out", true)
         assert r.success
         assert r.size == 13u64
         assert r.out_dir == "/out"
@@ -30,7 +30,7 @@ test "ext_gpg dry inflates the payload without writing" {
 test "ext_gpg wet writes decompressed.bin with the inflated bytes" {
     provide { std.sys.MemFs } {
         let buf: Vec<u8> = extgpg_fixture()
-        let r: ExtrResult = ext_gpg(buf.view_of(), 2u64, 9u64, "/out", false)
+        let r: ExtrResult = extract_slice("gpg", buf.view_of(), 2u64, 9u64, "/out", false)
         assert r.success
         assert r.size == 13u64
         let data: Vec<u8> = std.sys.Fs.read("/out/decompressed.bin")?
@@ -44,7 +44,7 @@ test "ext_gpg rejects truncation, empty output, garbage and bad offsets" {
     provide { std.sys.MemFs } {
         let full: Vec<u8> = extgpg_fixture()
         let cut: Vec<u8> = full.slice(0u64, full.len() - 1u64)
-        let tr: ExtrResult = ext_gpg(cut.view_of(), 2u64, 8u64, "/out", true)
+        let tr: ExtrResult = extract_slice("gpg", cut.view_of(), 2u64, 8u64, "/out", true)
         assert !tr.success
         assert tr.size == 0u64
 
@@ -52,21 +52,21 @@ test "ext_gpg rejects truncation, empty output, garbage and bad offsets" {
         let empty_stream: Vec<u8> = Vec.new<u8>()
         let ebytes: [u8; 9] = [0x00, 0x00, 0xa3, 0x01, 0x01, 0x00, 0x00, 0xff, 0xff]
         for b in ebytes { empty_stream.push(b) }
-        assert !ext_gpg(empty_stream.view_of(), 2u64, 0u64, "/out", true).success
+        assert !extract_slice("gpg", empty_stream.view_of(), 2u64, 0u64, "/out", true).success
 
         let junk: Vec<u8> = [0u8, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77]
-        assert !ext_gpg(junk.view_of(), 0u64, 0u64, "/out", true).success
+        assert !extract_slice("gpg", junk.view_of(), 0u64, 0u64, "/out", true).success
 
         // Out-of-range offsets never trap.
-        assert !ext_gpg(full.view_of(), 100u64, 0u64, "/out", true).success
-        assert !ext_gpg(full.view_of(), 18446744073709551615u64, 0u64, "/out", true).success
+        assert !extract_slice("gpg", full.view_of(), 100u64, 0u64, "/out", true).success
+        assert !extract_slice("gpg", full.view_of(), 18446744073709551615u64, 0u64, "/out", true).success
 
         // Prefix truncations of the payload never trap.
         let n: u64 = full.len()
         let i: u64 = 0u64
         while i <= n {
             let sub: Vec<u8> = full.slice(0u64, i)
-            let r: ExtrResult = ext_gpg(sub.view_of(), 2u64, 0u64, "/out", true)
+            let r: ExtrResult = extract_slice("gpg", sub.view_of(), 2u64, 0u64, "/out", true)
             if i < n { assert !r.success } else { assert r.success }
             i = i + 1u64
         }

@@ -14,6 +14,14 @@ pub fn release_pages(input: std.ReadMap) {
     let _ = try { input.advise(std.MmapAdvice.DontNeed)? } catch { std.os.Errno { .. } => {} }
 }
 
+/// For decoders: release input once `at` is far enough past `mark`, the position
+/// of the last release.
+pub fn release_behind(input: std.ReadMap, mut mark: u64, at: u64) {
+    if at < mark + RELEASE_STEP { return }
+    release_pages(input)
+    mark = at
+}
+
 /// The contents of a file: mapped if it is large and regular, else read.
 /// Like any program that maps files, this crashes if the file is truncated
 /// while in use.
@@ -21,7 +29,9 @@ pub fn open_input(path: str) -> std.ReadMap needs { std.sys.Fs } fails { std.sys
     let os_path: std.path.OsPath = std.path.OsPath.from_str(path)
     let st: std.sys.Stat = std.sys.Fs.stat_follow_os(os_path)?
     if st.kind is std.sys.FileKind.File && st.len >= MAP_MIN { return std.sys.Fs.mmap_ro_os(os_path)? }
-    std.ReadMap.from_vec(std.sys.Fs.read(path)?)
+    let bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(st.len + 1u64)
+    std.sys.Fs.read_into(path, mut bytes)?
+    std.ReadMap.from_bytes(move bytes)
 }
 
 pub fn close_input(move input: std.ReadMap) {

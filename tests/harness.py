@@ -11,6 +11,7 @@ REF = os.environ.get("BW_REF", "/usr/bin/binwalk")
 SAMPLES = os.path.realpath(os.environ.get("BW_SAMPLES", os.path.join(HERE, "../../toolchain/samples")))
 FIELDS = ("offset", "size", "name", "confidence", "description", "always_display", "extraction_declined")
 HANG, CRASH = "HANG", "CRASH"
+HUGE = "huge"  # stands for the content of a file too large to hash
 MINE_TIMEOUT = 60
 
 
@@ -97,7 +98,7 @@ def tree(root):
             if stat.S_ISLNK(st.st_mode):
                 body = os.readlink(p).replace(root, "<root>")
             elif stat.S_ISREG(st.st_mode):
-                body = digest(p)[:16]
+                body = HUGE if st.st_size > 1 << 30 else digest(p)[:16]
             out[os.path.relpath(p, root)] = (oct(stat.S_IFMT(st.st_mode)), oct(stat.S_IMODE(st.st_mode)), body)
     return out
 
@@ -132,6 +133,8 @@ def compare(kind, path, sha, ask, mine, again=None):
     input, take part in the result."""
     if mine in (HANG, CRASH):
         return "FAIL", [f"  bloodwalk: {mine}"]
+    if isinstance(mine, dict) and any(body == HUGE for _, _, body in mine.values()):
+        return "no-ref", []  # upstream may exit while its tool is still writing it
     ref = oracle(kind, path, sha, ask) if sha else ask()
     if ref in (HANG, CRASH):
         return "no-ref", []

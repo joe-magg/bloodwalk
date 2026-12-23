@@ -9,12 +9,12 @@ priv fn lzdt_str(bytes: [u8]) -> str {
 
 test "lzmadec: LZMA alone hello stream" {
     let s: Vec<u8> = lzdt_hex("5d00008000ffffffffffffffff00341949ee8de9148a6aa5d5de70299ffffd994000")
-    let r: LzResult = lzma_auto_decompress(s.view_of(), 0u64, 100000u64)
+    let r: LzResult = lzma_auto_decompress_vec(s.view_of(), 0u64, 100000u64)
     assert r.ok
     assert r.consumed == 34u64
     assert r.out_len == 11u64
     assert lzdt_str(r.out.view_of()) == "hello lzma\n"
-    let (ok, consumed, out_len) = lzma_auto_decompress_count(s.view_of(), 0u64, 100000u64)
+    let (ok, consumed, out_len) = lzma_auto_decompress_count_vec(s.view_of(), 0u64, 100000u64)
     assert ok
     assert consumed == 34u64
     assert out_len == 11u64
@@ -22,12 +22,12 @@ test "lzmadec: LZMA alone hello stream" {
 
 test "lzmadec: XZ hello stream" {
     let s: Vec<u8> = lzdt_hex("fd377a585a000004e6d6b44604c00a06210116000000000000000000aa308ea601000568656c6c6f0a000000a56097f194f6fde0000126063a933b0a1fb6f37d010000000004595a")
-    let r: LzResult = lzma_auto_decompress(s.view_of(), 0u64, 100000u64)
+    let r: LzResult = lzma_auto_decompress_vec(s.view_of(), 0u64, 100000u64)
     assert r.ok
     assert r.consumed == 72u64
     assert r.out_len == 6u64
     assert lzdt_str(r.out.view_of()) == "hello\n"
-    let (ok, consumed, out_len) = lzma_auto_decompress_count(s.view_of(), 0u64, 100000u64)
+    let (ok, consumed, out_len) = lzma_auto_decompress_count_vec(s.view_of(), 0u64, 100000u64)
     assert ok
     assert consumed == 72u64
     assert out_len == 6u64
@@ -35,12 +35,12 @@ test "lzmadec: XZ hello stream" {
 
 test "lzmadec fixture xz_crc32.xz" {
     let s: Vec<u8> = lzdt_hex("fd377a585a0000016922de360200210116000000742fe5a3e005db019a5d00180c42926a67bc0ed1332ce4cc4229c09c3abc06abd5607286804643512969964e5ec282e9917499eae1831d1af96b6657057fba3c8674f91b8aa0afab02d8414137b02d7988088b21d73248b296fd231186e59b87bf82e09dd70b08ecea95343862c060e40585ca1a83bc960651297db341ba6c8cf1f4031c8985d43660cd2f06b0dec135bc55b364da1d42f85468124d33a2230a97d573d829d1536a78fd9ba081bc9705abd931e8b6c93913d39a487f26fd94224f20c4117945cc161de6fd31bb58089e362b00283df1f69e8c349bc41b2e0c8b33e1afc9f85df9a250e8ca92ee3568f95e5cb32805ff005e847c9ec3c63a11e0af7c609d4a5f151a95acb3c8287976e2aa630adbe3e8cf947ba49dc71c68c187093d35b9f597156b29215f47a54d0645b26657e511d030f80b8876a83d6eb5e401baa3c0668b52aa5ab513e8fa947554718ca93572c7691d57d733276a8b3ad4bfa7695b735f030709678650ed8321221c2819969e3b37ea6f7c5de44762e7ae704f68d27487d17a0afbac1565bfaf8f8a8557087e23a3f9c2b611a203f10056e43e454e00000000d60019dc0001b203dc0b0000b3f520b33e300d8b020000000001595a")
-    let r: LzResult = lzma_auto_decompress(s.view_of(), 0u64, 10000000u64)
+    let r: LzResult = lzma_auto_decompress_vec(s.view_of(), 0u64, 10000000u64)
     assert r.ok
     assert r.consumed == 472u64
     assert r.out_len == 1500u64
     assert crc32(r.out.view_of(), 0u64, r.out_len) == 3692626134u64
-    let (ok, consumed, out_len) = lzma_auto_decompress_count(s.view_of(), 0u64, 10000000u64)
+    let (ok, consumed, out_len) = lzma_auto_decompress_count_vec(s.view_of(), 0u64, 10000000u64)
     assert ok
     assert consumed == 472u64
     assert out_len == 1500u64
@@ -48,12 +48,12 @@ test "lzmadec fixture xz_crc32.xz" {
 
 test "lzmadec fixture xz_crc64.xz" {
     let s: Vec<u8> = lzdt_hex("fd377a585a000004e6d6b4460200210116000000742fe5a3e005db00e55d00066e2230188d2494fa63c69818956239794e4c7cb33ec6de2800638dd09708e32734a961cc03dadadc232c02810369c197615e5c75fee9cb88e63d30024dbe445df40fa1928fa98cd4b4d2bc0e2d1142f5fa6b048cc903819d59ced41a24afc10d4cc52d8b4efb1600e3b793b5bd4d2c144370a38be80c04284646d05775e00252134930061614b6bb1fd30fd46faf47b100b0c7b161428104f70a58b71657c4ab8600b1110559daf5bdc4cc24e0bdbbb769029d87af285b333aa48ca996fa73e420487ff9b3e530e8b546a0ab239f056f2ba630d02ee81806740f5c722e347ffb8791bbd700000000ee92145d7aa62aaf00018102dc0b000000a9ae0cb1c467fb020000000004595a")
-    let r: LzResult = lzma_auto_decompress(s.view_of(), 0u64, 10000000u64)
+    let r: LzResult = lzma_auto_decompress_vec(s.view_of(), 0u64, 10000000u64)
     assert r.ok
     assert r.consumed == 296u64
     assert r.out_len == 1500u64
     assert crc32(r.out.view_of(), 0u64, r.out_len) == 1017597502u64
-    let (ok, consumed, out_len) = lzma_auto_decompress_count(s.view_of(), 0u64, 10000000u64)
+    let (ok, consumed, out_len) = lzma_auto_decompress_count_vec(s.view_of(), 0u64, 10000000u64)
     assert ok
     assert consumed == 296u64
     assert out_len == 1500u64
@@ -61,12 +61,12 @@ test "lzmadec fixture xz_crc64.xz" {
 
 test "lzmadec fixture xz_sha256.xz" {
     let s: Vec<u8> = lzdt_hex("fd377a585a00000ae1fb0ca10200210116000000742fe5a3e005db01495d0004ee2662361cadced21e6f47c35359ea57069b1c4f73c7e906dbf07d844bc89d8ff9e10d04c5ecbb02a944b2ab61e443bfe60ea4afc0c39899256d11ef8837cec7ef509a928a1b5321af61f58d7445d2880d04781c5a1c58eec82c1fe0210f90a36b71b353f7a2f8ce9b94bdeaabf96174b97afd808b92ff41cff00d0b20dd3b4fc6cff87392d89d70dcdf79d8f7683884a11a7164c8fe4fa4eedea81ee21872fa0a42dc45e2db63359c334621d9b7926385a33dee527d3f71d7bb21ecf357266bdd2fe25198d3a8aca1ec6961620a79461edf66fff9f81c32bbede8eaf632fd716ee8973b3238dd86587541b28a1ac02fff358c0109ccf11bd93dd507cd2801168c2423c4e309e1070087915de5484fe82d399cf009ed4ccb1faaead00a916faef948d4eaa4dbf887535c977565d2dd223a036259cb0184a072ade149e83a7ba51284e82e13c0d13e00000000ca00060a5b3653599fdecb5b6929a4bdca2668fe969155e92934358fc13e1e2c0001fd02dc0b0000ba644e70b6e9df1c02000000000a595a")
-    let r: LzResult = lzma_auto_decompress(s.view_of(), 0u64, 10000000u64)
+    let r: LzResult = lzma_auto_decompress_vec(s.view_of(), 0u64, 10000000u64)
     assert r.ok
     assert r.consumed == 420u64
     assert r.out_len == 1500u64
     assert crc32(r.out.view_of(), 0u64, r.out_len) == 2920257933u64
-    let (ok, consumed, out_len) = lzma_auto_decompress_count(s.view_of(), 0u64, 10000000u64)
+    let (ok, consumed, out_len) = lzma_auto_decompress_count_vec(s.view_of(), 0u64, 10000000u64)
     assert ok
     assert consumed == 420u64
     assert out_len == 1500u64
@@ -74,12 +74,12 @@ test "lzmadec fixture xz_sha256.xz" {
 
 test "lzmadec fixture xz_filter_x86.xz" {
     let s: Vec<u8> = lzdt_hex("fd377a585a000004e6d6b44602010400210116000d86351fe003bf00be5d004839fec00cb380f715fc9866273d2465dba9680ad8ee489701ccf85f4862bef51d4e77d2eee1fac351aa299114674293f0e6519e2b166bc8e3d98c17076c7cf28cb9b668b04fd34922e8cc938b08115e52b22e83fbade8e5516d9db7d4d92ab108235b67cc43757d77720608006c7008811d5a26126ff5730088aafa224476a973dbbb48324983e1c2f40ac8f7b54f59b64f185c933ea46be51c5df98192187b783e4d606d4a4c7beea763740fa73bd8cdd739234c7e39db1780ab176300000000acd507d1237140ca0001da01c0070000a73a923eb1c467fb020000000004595a")
-    let r: LzResult = lzma_auto_decompress(s.view_of(), 0u64, 10000000u64)
+    let r: LzResult = lzma_auto_decompress_vec(s.view_of(), 0u64, 10000000u64)
     assert r.ok
     assert r.consumed == 256u64
     assert r.out_len == 960u64
     assert crc32(r.out.view_of(), 0u64, r.out_len) == 143004033u64
-    let (ok, consumed, out_len) = lzma_auto_decompress_count(s.view_of(), 0u64, 10000000u64)
+    let (ok, consumed, out_len) = lzma_auto_decompress_count_vec(s.view_of(), 0u64, 10000000u64)
     assert ok
     assert consumed == 256u64
     assert out_len == 960u64
@@ -87,12 +87,12 @@ test "lzmadec fixture xz_filter_x86.xz" {
 
 test "lzmadec fixture xz_filter_delta4.xz" {
     let s: Vec<u8> = lzdt_hex("fd377a585a000004e6d6b4460201030103210116978f71fce004af01375d001d96944732e12dfb783a005d21115ab91dc117e5aebd6e1e245a44325657bb271baecd60fc980d81e9a7c33e10cbc0a37b7f30cd37cba3fb6dbe4806e8fee78fb8f3bcf5ea9d73d0ebb93eec6e3965899c7cd999a796b6566e067eef0f464c5b39a6258f22f3f4a862d32d05f30c7b0c73c6977e1311c90501d997aa6cea923d7853bc4f60b71d86ad540a45321ce60060253b121e5ec023765e7ebd10e5bbfc225e705ba4b99a5b51da55ea6b4f1f919baeb420157ca96a7e4a254e05423bea459f5f0cd4df737e1bc348e87ac9ad221c23cea467397bee798cdeb01f60aaf002d534e025e71cca9d82d47aadd5ef9bf0c152431d713336058e5cd4925678c6fc4bc7d98659c2cf77ff14d8f0698404dcf1c2485bcc0d9c8edfdd6a14611422ddb0dd7fbea89564b82b1660476d8a3588ed8cd586a0000000f5ed3ed48c84a8f50001d302b0090000299c9c3fb1c467fb020000000004595a")
-    let r: LzResult = lzma_auto_decompress(s.view_of(), 0u64, 10000000u64)
+    let r: LzResult = lzma_auto_decompress_vec(s.view_of(), 0u64, 10000000u64)
     assert r.ok
     assert r.consumed == 376u64
     assert r.out_len == 1200u64
     assert crc32(r.out.view_of(), 0u64, r.out_len) == 1360782842u64
-    let (ok, consumed, out_len) = lzma_auto_decompress_count(s.view_of(), 0u64, 10000000u64)
+    let (ok, consumed, out_len) = lzma_auto_decompress_count_vec(s.view_of(), 0u64, 10000000u64)
     assert ok
     assert consumed == 376u64
     assert out_len == 1200u64
@@ -100,12 +100,12 @@ test "lzmadec fixture xz_filter_delta4.xz" {
 
 test "lzmadec fixture xz_filter_arm64.xz" {
     let s: Vec<u8> = lzdt_hex("fd377a585a000004e6d6b44604c19401b0090a002101160000000000bead537ae004af008c5d00006823639bf5d06a390290c3f388f05092febf448e4a36883500ccd6de066c0b1af88b61a11f2203d002f0fcaa9d11a17c86dc4e5ce8beefc22daa2b778d9e8fb13c327acd59daacf4719377a6276a028e4b32c2890a49c6e78097db91690b7b1d67b24986312e31d998b26e940147be755f8d36ffb6fb25c46d21ed82716fd4e06e113b6d0a4442a6347725009abeb9097c4029f90001b001b00900000d9b5cf6b1c467fb020000000004595a")
-    let r: LzResult = lzma_auto_decompress(s.view_of(), 0u64, 10000000u64)
+    let r: LzResult = lzma_auto_decompress_vec(s.view_of(), 0u64, 10000000u64)
     assert r.ok
     assert r.consumed == 212u64
     assert r.out_len == 1200u64
     assert crc32(r.out.view_of(), 0u64, r.out_len) == 3368427466u64
-    let (ok, consumed, out_len) = lzma_auto_decompress_count(s.view_of(), 0u64, 10000000u64)
+    let (ok, consumed, out_len) = lzma_auto_decompress_count_vec(s.view_of(), 0u64, 10000000u64)
     assert ok
     assert consumed == 212u64
     assert out_len == 1200u64
@@ -113,12 +113,12 @@ test "lzmadec fixture xz_filter_arm64.xz" {
 
 test "lzmadec fixture xz_filter_riscv.xz" {
     let s: Vec<u8> = lzdt_hex("fd377a585a000004e6d6b44604c18c01a0060b002101160000000000e0fd9a5fe0031f00845d0077803002e017436856fe8443485f616a5ed7eff963d4143f689567bad390acca4a814355d7b888e0bdef124c2ff9eb5d0043200874bcafde0e540a3807c8cd440d3342c92932c9ba1a0a550815ca62dad9da0b1630e8488b84c571e8451ace2771f5d2c14252c8cb71a702132d86396d56b98c37dc3b4dc9285631317e6494dc42011a000081eb306a5498ed880001a801a0060000590b9c42b1c467fb020000000004595a")
-    let r: LzResult = lzma_auto_decompress(s.view_of(), 0u64, 10000000u64)
+    let r: LzResult = lzma_auto_decompress_vec(s.view_of(), 0u64, 10000000u64)
     assert r.ok
     assert r.consumed == 204u64
     assert r.out_len == 800u64
     assert crc32(r.out.view_of(), 0u64, r.out_len) == 1082895337u64
-    let (ok, consumed, out_len) = lzma_auto_decompress_count(s.view_of(), 0u64, 10000000u64)
+    let (ok, consumed, out_len) = lzma_auto_decompress_count_vec(s.view_of(), 0u64, 10000000u64)
     assert ok
     assert consumed == 204u64
     assert out_len == 800u64
@@ -126,12 +126,12 @@ test "lzmadec fixture xz_filter_riscv.xz" {
 
 test "lzmadec fixture xz_multiblock_crc32.xz" {
     let s: Vec<u8> = lzdt_hex("fd377a585a0000016922de3604c08f02940a21011600000000000000adc70b89e0051301075d00036e1c00da59b4d31c2f516b0d3ec362dd2cd3d55a2925c032d471061b48b6f346bf92029caf04f6311bd136d5cd15d508e5fda8da041ed837a498d4e949fd381819ee9f1eb7714cea1b87c44fb0ae29ca13582fafafe64d4104b04a0a4c5683f6f461ac7f1256ae5a3c4188626d25b87bbce99f4aebaf54b18e0d35a7aed2ac4582928bef6d1cd293c56bdcc7267b13008dee0f46d9a61f9b93c7ade8ace7d9facce6f67bbeaef6937f6ecd3a0be8f871717295ff5aeca72e997cb1c9ee579edc89dd2de0a291d132a3938c5c547f656109c39c88229f2a72eda1b43f01ba83eadee0543e7340b6771b1320b15fae8a8c7127c6c29ba407148b4788f3ed2ea673abc17f0006c00000d1ab4f4c0481c007040021011600000000000000b44d797ee003bf00be5d004839fec00cb380f715fc9866273d2465dba9680ad8ee489701ccf85f4862bef51d4e77d2eee1fac351aa299114674293f0e6519e2b166bc8e3d98c17076c7cf28cb9b668b04fd34922e8cc938b08115e52b22e83fbade8e5516d9db7d4d92ab108235b67cc43757d77720608006c7008811d5a26126ff5730088aafa224476a973dbbb48324983e1c2f40ac8f7b54f59b64f185c933ea46be51c5df98192187b783e4d606d4a4c7beea763740fa73bd8cdd739234c7e39db1780ab176300000000811186080441bf020301032101160000000000001584ee55e004af01375d001d96944732e12dfb783a005d21115ab91dc117e5aebd6e1e245a44325657bb271baecd60fc980d81e9a7c33e10cbc0a37b7f30cd37cba3fb6dbe4806e8fee78fb8f3bcf5ea9d73d0ebb93eec6e3965899c7cd999a796b6566e067eef0f464c5b39a6258f22f3f4a862d32d05f30c7b0c73c6977e1311c90501d997aa6cea923d7853bc4f60b71d86ad540a45321ce60060253b121e5ec023765e7ebd10e5bbfc225e705ba4b99a5b51da55ea6b4f1f919baeb420157ca96a7e4a254e05423bea459f5f0cd4df737e1bc348e87ac9ad221c23cea467397bee798cdeb01f60aaf002d534e025e71cca9d82d47aadd5ef9bf0c152431d713336058e5cd4925678c6fc4bc7d98659c2cf77ff14d8f0698404dcf1c2485bcc0d9c8edfdd6a14611422ddb0dd7fbea89564b82b1660476d8a3588ed8cd586a0000000fae51b510003a702940ade01c007d702b00900009890ccb523d3545d040000000001595a")
-    let r: LzResult = lzma_auto_decompress(s.view_of(), 0u64, 10000000u64)
+    let r: LzResult = lzma_auto_decompress_vec(s.view_of(), 0u64, 10000000u64)
     assert r.ok
     assert r.consumed == 908u64
     assert r.out_len == 3460u64
     assert crc32(r.out.view_of(), 0u64, r.out_len) == 375177765u64
-    let (ok, consumed, out_len) = lzma_auto_decompress_count(s.view_of(), 0u64, 10000000u64)
+    let (ok, consumed, out_len) = lzma_auto_decompress_count_vec(s.view_of(), 0u64, 10000000u64)
     assert ok
     assert consumed == 908u64
     assert out_len == 3460u64
@@ -139,12 +139,12 @@ test "lzmadec fixture xz_multiblock_crc32.xz" {
 
 test "lzmadec fixture lzma_noeos.lzma" {
     let s: Vec<u8> = lzdt_hex("5d00008000e803000000000000003316caa831c7cf7f5ce6ce58e55491efad1bff6acaaecba4170180c38d30c2e1b6a8380f35141a2952f740b5fca7efd9e99e1c46bd9647c33722ff2628998be4a3d48dfaa5a1489d361ca08cfec6cb85d95df13a648e6b899f13cdee78a516e2075f8e81d3cb7678795e3269f651ef4316b685d5e307b2166b2846455c04917bf0e16a7923feeaf58cd4aec6f08fe5db904a58059882a6773b2b2544c5f283771807c21a2e5ed5d0f5174884387af1d4305c6c1199476cbad3f76b2b41845264468382cfc8b1c33a98cce132bcc4e983eea4001a899f5e42908216cc35f8287c90f42622994a38df21954d4d4e4999dc16dca7e475ab82e5df31467175efff72f5de716e1991da46aef417719aea267bb43310e0a0c749388aff83c75d078cfe3d98ff52bc1a5ed82dd0c5c700")
-    let r: LzResult = lzma_auto_decompress(s.view_of(), 0u64, 10000000u64)
+    let r: LzResult = lzma_auto_decompress_vec(s.view_of(), 0u64, 10000000u64)
     assert r.ok
     assert r.consumed == 315u64
     assert r.out_len == 1000u64
     assert crc32(r.out.view_of(), 0u64, r.out_len) == 4064588745u64
-    let (ok, consumed, out_len) = lzma_auto_decompress_count(s.view_of(), 0u64, 10000000u64)
+    let (ok, consumed, out_len) = lzma_auto_decompress_count_vec(s.view_of(), 0u64, 10000000u64)
     assert ok
     assert consumed == 315u64
     assert out_len == 1000u64
@@ -152,12 +152,12 @@ test "lzmadec fixture lzma_noeos.lzma" {
 
 test "lzmadec fixture xz_unsupported2.xz" {
     let s: Vec<u8> = lzdt_hex("fd377a585a000002d373d7af04c09701bc0521011600000000000000f9d0efece002bb008f5d0000688254fd213cbf1e29b9eee6e967a724557de1a58ed686da90b621f4e981bcf4c07bedb3699bc3b9888d1186d6a7d7fa68ae2885f74bcf616d21ee027afdd0a1c3ce9897ab20fb53340f02bfbe1fd962509524faf30233ba6c4a4a8ea8062dc02abcaec9f942cca9b485cdaeee502d0b01741aa4aff7110e4155411ee082a993f0e497610b94b93c62343dffc00000000b30557a0001af01bc0500009f6d104784610412020000000002595a")
-    let r: LzResult = lzma_auto_decompress(s.view_of(), 0u64, 10000000u64)
+    let r: LzResult = lzma_auto_decompress_vec(s.view_of(), 0u64, 10000000u64)
     assert r.ok
     assert r.consumed == 212u64
     assert r.out_len == 700u64
     assert crc32(r.out.view_of(), 0u64, r.out_len) == 24264770u64
-    let (ok, consumed, out_len) = lzma_auto_decompress_count(s.view_of(), 0u64, 10000000u64)
+    let (ok, consumed, out_len) = lzma_auto_decompress_count_vec(s.view_of(), 0u64, 10000000u64)
     assert ok
     assert consumed == 212u64
     assert out_len == 700u64
@@ -165,9 +165,9 @@ test "lzmadec fixture xz_unsupported2.xz" {
 
 test "lzmadec fixture xz_dict40.xz rejected" {
     let s: Vec<u8> = lzdt_hex("fd377a585a0000016922de3604c0af01a00621012800000000000000480dd774e0031f00a75d00311b0a572a7c063be6d6c6f324b6da34d62bfef34847fe6a029289d81327c61be3a41681d167fcbeb60ea65fc362f198ad1a81e6b6451c661980a55d7565089f9977a6e071f924f75b06063ac24065565372862cce49373d5d94b08d8176708754128a4650188def71013015ed0b740e63b3fc9546d86ac4907131e8a7851979dd5b0a8b42925e2df03b44468ed6c9d173322bd004587335ef8ecc4d0bcfea0fda8156cd660ecc0000355db5470001c701a0060000d6b63ebb3e300d8b020000000001595a")
-    let r: LzResult = lzma_auto_decompress(s.view_of(), 0u64, 10000000u64)
+    let r: LzResult = lzma_auto_decompress_vec(s.view_of(), 0u64, 10000000u64)
     assert !r.ok
-    let (ok, consumed, out_len) = lzma_auto_decompress_count(s.view_of(), 0u64, 10000000u64)
+    let (ok, consumed, out_len) = lzma_auto_decompress_count_vec(s.view_of(), 0u64, 10000000u64)
     assert !ok
 }
 
@@ -175,11 +175,11 @@ test "lzmadec: corrupt check byte and truncated stream fail without trapping" {
     let s: Vec<u8> = lzdt_hex("fd377a585a000004e6d6b44604c00a06210116000000000000000000aa308ea601000568656c6c6f0a000000a56097f194f6fde0000126063a933b0a1fb6f37d010000000004595a")
     let bad: Vec<u8> = s.clone()
     bad[58u64] = bad[58u64] ^ 0x01u8
-    assert !lzma_auto_decompress(bad.view_of(), 0u64, 100000u64).ok
+    assert !lzma_auto_decompress_vec(bad.view_of(), 0u64, 100000u64).ok
     let n: u64 = 0u64
     while n < s.len() {
         let cut: Vec<u8> = s.slice(0u64, n)
-        assert !lzma_auto_decompress(cut.view_of(), 0u64, 100000u64).ok
+        assert !lzma_auto_decompress_vec(cut.view_of(), 0u64, 100000u64).ok
         n = n + 1u64
     }
 }
@@ -187,6 +187,8 @@ test "lzmadec: corrupt check byte and truncated stream fail without trapping" {
 
 test "lzmadec streaming: multi-step flush through x86 filter and checks" {
     let s: Vec<u8> = lzdt_hex("fd377a585a000004e6d6b44602010400210116000d86351fe003bf00be5d004839fec00cb380f715fc9866273d2465dba9680ad8ee489701ccf85f4862bef51d4e77d2eee1fac351aa299114674293f0e6519e2b166bc8e3d98c17076c7cf28cb9b668b04fd34922e8cc938b08115e52b22e83fbade8e5516d9db7d4d92ab108235b67cc43757d77720608006c7008811d5a26126ff5730088aafa224476a973dbbb48324983e1c2f40ac8f7b54f59b64f185c933ea46be51c5df98192187b783e4d606d4a4c7beea763740fa73bd8cdd739234c7e39db1780ab176300000000acd507d1237140ca0001da01c0070000a73a923eb1c467fb020000000004595a")
+    let input: std.ReadMap = std.ReadMap.from_vec(s.clone())
+    defer close_input(move input)
     let stream: LzStream = lzma_stream_start(s.view_of(), 0u64)
     let all: Vec<u8> = Vec.new<u8>()
     let steps: u64 = 0u64
@@ -195,7 +197,7 @@ test "lzmadec streaming: multi-step flush through x86 filter and checks" {
     let consumed: u64 = 0u64
     let out_len: u64 = 0u64
     while !done {
-        let step: LzStreamStep = lzma_stream_next(s.view_of(), mut stream, 64u64)
+        let step: LzStreamStep = lzma_stream_next(input, mut stream, 64u64)
         for b in step.out.view_of() { all.push(b) }
         steps = steps + 1u64
         done = step.done
@@ -213,8 +215,10 @@ test "lzmadec streaming: multi-step flush through x86 filter and checks" {
 
 test "lzmadec streaming: empty XZ stream succeeds with zero output" {
     let s: Vec<u8> = lzdt_hex("fd377a585a000004e6d6b446000000001cdf44211fb6f37d010000000004595a")
+    let input: std.ReadMap = std.ReadMap.from_vec(s.clone())
+    defer close_input(move input)
     let stream: LzStream = lzma_stream_start(s.view_of(), 0u64)
-    let step: LzStreamStep = lzma_stream_next(s.view_of(), mut stream, 64u64)
+    let step: LzStreamStep = lzma_stream_next(input, mut stream, 64u64)
     assert step.done
     assert !step.ok
     assert step.out.len() == 0u64

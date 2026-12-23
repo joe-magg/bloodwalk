@@ -47,7 +47,7 @@ test "zlib: hand-built stored-block stream at nonzero offset parses with exact s
     let buf: Vec<u8> = Vec.new<u8>()
     zlib_t_append(mut buf, [0xaa, 0xbb, 0xcc])
     zlib_t_push(mut buf, body)
-    let hit = sig_zlib_parse(buf.view_of(), 3u64)
+    let hit = parse_slice("zlib", buf.view_of(), 3u64)
     let .Some(h) = hit else { assert false; return }
     assert h.name == "zlib"
     assert h.offset == 3u64
@@ -60,20 +60,20 @@ test "zlib: all three registered header magics parse; trailing bytes are ignored
     let base: Vec<u8> = zlib_t_valid()
     let da: Vec<u8> = base.clone()
     da[1u64] = 0xdau8
-    let hit = sig_zlib_parse(da.view_of(), 0u64)
+    let hit = parse_slice("zlib", da.view_of(), 0u64)
     let .Some(h) = hit else { assert false; return }
     assert h.size == 16u64
 
     let five_e: Vec<u8> = base.clone()
     five_e[1u64] = 0x5eu8
-    let hit2 = sig_zlib_parse(five_e.view_of(), 0u64)
+    let hit2 = parse_slice("zlib", five_e.view_of(), 0u64)
     let .Some(h2) = hit2 else { assert false; return }
     assert h2.size == 16u64
 
     // Trailing junk after the Adler-32 checksum does not change the size.
     let trailing: Vec<u8> = base.clone()
     zlib_t_append(mut trailing, [0xdeu8, 0xadu8, 0xbeu8, 0xefu8, 0x00u8])
-    let hit3 = sig_zlib_parse(trailing.view_of(), 0u64)
+    let hit3 = parse_slice("zlib", trailing.view_of(), 0u64)
     let .Some(h3) = hit3 else { assert false; return }
     assert h3.size == 16u64
     assert h3.description == "Zlib compressed file, total size: 16 bytes"
@@ -88,7 +88,7 @@ test "zlib: multi-block deflate stream consumes all blocks and verifies Adler-32
     zlib_t_append(mut v, [0x01u8, 0x02u8, 0x00u8, 0xfdu8, 0xffu8, 0x64u8, 0x65u8])
     zlib_t_append(mut v, [0x05u8, 0xc8u8, 0x01u8, 0xf0u8])
     assert v.len() == 21u64
-    let hit = sig_zlib_parse(v.view_of(), 0u64)
+    let hit = parse_slice("zlib", v.view_of(), 0u64)
     let .Some(h) = hit else { assert false; return }
     assert h.size == 21u64
     assert h.description == "Zlib compressed file, total size: 21 bytes"
@@ -100,27 +100,27 @@ test "zlib: bad Adler-32/header are ignored; bad deflate/empty output rejected" 
     // Corrupt Adler-32: upstream zlib_parser never reads or checks it.
     let bad_adler: Vec<u8> = base.clone()
     bad_adler[15u64] = bad_adler[15u64] ^ 0x01u8
-    let .Some(ah) = sig_zlib_parse(bad_adler.view_of(), 0u64) else { assert false; return }
+    let .Some(ah) = parse_slice("zlib", bad_adler.view_of(), 0u64) else { assert false; return }
     assert ah.size == 16u64
 
     // Truncated stored block payload (deflate stream itself is incomplete).
     let trunc: Vec<u8> = Vec.new<u8>()
     let i: u64 = 0
     while i < 11u64 { trunc.push(base[i]); i = i + 1u64 }
-    assert sig_zlib_parse(trunc.view_of(), 0u64).is_none()
+    assert parse_slice("zlib", trunc.view_of(), 0u64).is_none()
 
     // Missing checksum bytes: the parser reports the nominal size; the
     // scanner rejects it later because it extends beyond EOF.
     let no_adler: Vec<u8> = Vec.new<u8>()
     let j: u64 = 0
     while j < 15u64 { no_adler.push(base[j]); j = j + 1u64 }
-    let .Some(nh) = sig_zlib_parse(no_adler.view_of(), 0u64) else { assert false; return }
+    let .Some(nh) = parse_slice("zlib", no_adler.view_of(), 0u64) else { assert false; return }
     assert nh.size == 16u64
 
     // Unregistered zlib header magic: Rust's parser never inspects it.
     let bad_magic: Vec<u8> = base.clone()
     bad_magic[1u64] = 0x01u8
-    let .Some(bh) = sig_zlib_parse(bad_magic.view_of(), 0u64) else { assert false; return }
+    let .Some(bh) = parse_slice("zlib", bad_magic.view_of(), 0u64) else { assert false; return }
     assert bh.size == 16u64
 
     // Valid empty stored block: decompressed output is empty, Rust requires > 0.
@@ -128,7 +128,7 @@ test "zlib: bad Adler-32/header are ignored; bad deflate/empty output rejected" 
     zlib_t_append(mut empty_stream, [0x78u8, 0x9cu8])
     zlib_t_append(mut empty_stream, [0x01u8, 0x00u8, 0x00u8, 0xffu8, 0xffu8])
     zlib_t_append(mut empty_stream, [0x00u8, 0x00u8, 0x00u8, 0x01u8])
-    assert sig_zlib_parse(empty_stream.view_of(), 0u64).is_none()
+    assert parse_slice("zlib", empty_stream.view_of(), 0u64).is_none()
 }
 
 test "zlib: every prefix truncation and garbage never traps" {
@@ -139,7 +139,7 @@ test "zlib: every prefix truncation and garbage never traps" {
     let n: u64 = 0
     while n <= buf.len() {
         let slice = buf.view_of()[0u64..n]
-        let r: Option<Hit> = sig_zlib_parse(slice, 3u64)
+        let r: Option<Hit> = parse_slice("zlib", slice, 3u64)
         if n < 15u64 {
             assert r.is_none()
         } else {
@@ -157,8 +157,8 @@ test "zlib: every prefix truncation and garbage never traps" {
         g.push(((i * 43u64 + 9u64) % 256u64).to_u8())
         i = i + 1u64
     }
-    assert sig_zlib_parse(g.view_of(), 0u64).is_none()
+    assert parse_slice("zlib", g.view_of(), 0u64).is_none()
     let empty: Vec<u8> = Vec.new<u8>()
-    assert sig_zlib_parse(empty.view_of(), 0u64).is_none()
-    assert sig_zlib_parse(body.view_of(), 0xffffffffffffffffu64).is_none()
+    assert parse_slice("zlib", empty.view_of(), 0u64).is_none()
+    assert parse_slice("zlib", body.view_of(), 0xffffffffffffffffu64).is_none()
 }

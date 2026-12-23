@@ -64,7 +64,7 @@ test "ext_arcadyan dry-run validates and reports consumed stream size" {
         let rel: Vec<u8> = arx_make(0x200u64, stream.view_of())
         let base: u64 = 3u64
         let buf: Vec<u8> = arx_prepend(rel.view_of(), base, 0xeeu8)
-        let r: ExtrResult = ext_arcadyan(buf.view_of(), base, 0u64, "/out", true)
+        let r: ExtrResult = extract_slice("arcadyan", buf.view_of(), base, 0u64, "/out", true)
         assert r.success
         assert r.size == 34u64
         assert r.out_dir == "/out"
@@ -79,18 +79,18 @@ test "ext_arcadyan rejects undersized containers and invalid streams" {
         let base: u64 = 5u64
         let too_small: Vec<u8> = arx_make(0x100u64, stream.view_of())
         let b1: Vec<u8> = arx_prepend(too_small.view_of(), base, 0x11u8)
-        assert !ext_arcadyan(b1.view_of(), base, 0u64, "/out", true).success
+        assert !extract_slice("arcadyan", b1.view_of(), base, 0u64, "/out", true).success
 
         let bad_stream: Vec<u8> = stream.clone()
         bad_stream[20u64] = bad_stream[20u64] ^ 0xFFu8
         let bad: Vec<u8> = arx_make(0x200u64, bad_stream.view_of())
         let b2: Vec<u8> = arx_prepend(bad.view_of(), base, 0x11u8)
-        assert !ext_arcadyan(b2.view_of(), base, 0u64, "/out", true).success
+        assert !extract_slice("arcadyan", b2.view_of(), base, 0u64, "/out", true).success
 
         let short_stream: Vec<u8> = stream.slice(0u64, 14u64)
         let short: Vec<u8> = arx_make(0x200u64, short_stream.view_of())
         let b3: Vec<u8> = arx_prepend(short.view_of(), base, 0x11u8)
-        assert !ext_arcadyan(b3.view_of(), base, 0u64, "/out", true).success
+        assert !extract_slice("arcadyan", b3.view_of(), base, 0u64, "/out", true).success
     }
 }
 
@@ -100,7 +100,7 @@ test "ext_arcadyan wet writes decompressed.bin" {
         let rel: Vec<u8> = arx_make(0x200u64, stream.view_of())
         let base: u64 = 2u64
         let buf: Vec<u8> = arx_prepend(rel.view_of(), base, 0x33u8)
-        let r: ExtrResult = ext_arcadyan(buf.view_of(), base, 0u64, "/out", false)
+        let r: ExtrResult = extract_slice("arcadyan", buf.view_of(), base, 0u64, "/out", false)
         assert r.success
         assert r.size == 34u64
         let data: Vec<u8> = std.sys.Fs.read("/out/decompressed.bin")?

@@ -565,15 +565,15 @@ priv fn lzdec_compact(mut d: LzDec) {
 /// Longest match, plus what a copy of it may write past its end.
 priv const LZD_SLACK: u64 = 320u64
 
-/// Make room for at least `n` more bytes and the slack. Streams that prove
-/// longer than a small first window get their full one, up to a point: unused
-/// room is only address space, while growing in steps would copy the window.
+/// Make room for at least `n` more bytes and the slack. Most candidates fail
+/// early, so the window starts small, but soon takes its full size, up to a
+/// point: unused room is only address space, and every step copies the window.
 @overflow(wrap)
 priv fn lzdec_grow(mut d: LzDec, n: u64) {
     let least: u64 = d.fill + n + LZD_SLACK
     let old: u64 = d.win.len()
     if old >= least { return }
-    let size: u64 = if old == 0u64 { 65536u64 } else if old < 67108864u64 { 67108864u64 } else { old * 2u64 }
+    let size: u64 = if old == 0u64 { 65536u64 } else if old < 524288u64 { old * 8u64 } else if old < 67108864u64 { 67108864u64 } else { old * 2u64 }
     if size > d.compact_limit + 2u64 * LZD_SLACK { size = d.compact_limit + 2u64 * LZD_SLACK }
     if size < least { size = least }
     let bigger: Vec<u8> = Vec.zeroed_u8(size)
@@ -937,7 +937,8 @@ priv fn lz_alone_picky_dict(dict: u64) -> bool {
     dd == dict
 }
 
-priv fn lzma_alone_core(data: [u8], off: u64, max_out: u64) -> LzResult {
+priv fn lzma_alone_core(input: std.ReadMap, off: u64, max_out: u64) -> LzResult {
+    let data: [u8] = input.view_of()
     let fail: LzResult = LzResult {
         ok: false,
         out: Vec.new<u8>(),
@@ -965,8 +966,12 @@ priv fn lzma_alone_core(data: [u8], off: u64, max_out: u64) -> LzResult {
     let dec: LzDec = lzdec_new(dict_aligned, max_out)
     if !lzdec_set_props(mut dec, props) { return fail }
     if !lzdec_begin(data, start, data.len(), size, true, mut dec) { return fail }
+    // Come back often enough to release input.
+    dec.emit_granule = RELEASE_STEP
+    let mark: u64 = start
     while true {
         let st: u64 = lzdec_run(data, mut dec)
+        release_behind(input, mut mark, dec.pos)
         if st == 1u64 {
             return LzResult {
                 ok: true,
@@ -982,7 +987,8 @@ priv fn lzma_alone_core(data: [u8], off: u64, max_out: u64) -> LzResult {
     fail
 }
 
-pub fn lzma_auto_decompress(data: [u8], off: u64, max_out: u64) -> LzResult {
+pub fn lzma_auto_decompress(input: std.ReadMap, off: u64, max_out: u64) -> LzResult {
+    let data: [u8] = input.view_of()
     let fail: LzResult = LzResult {
         ok: false,
         out: Vec.new<u8>(),
@@ -993,7 +999,7 @@ pub fn lzma_auto_decompress(data: [u8], off: u64, max_out: u64) -> LzResult {
     let stream: LzStream = lzma_stream_start(data, off)
     let out: Vec<u8> = Vec.new<u8>()
     while true {
-        let step: LzStreamStep = lzma_stream_next(data, mut stream, 1048576u64)
+        let step: LzStreamStep = lzma_stream_next(input, mut stream, 1048576u64)
         if step.out_len > max_out { return fail }
         if step.out.len() > 0u64 {
             out.push_bytes(step.out.view_of())
@@ -1012,12 +1018,13 @@ pub fn lzma_auto_decompress(data: [u8], off: u64, max_out: u64) -> LzResult {
     fail
 }
 
-pub fn lzma_auto_decompress_count(data: [u8], off: u64, max_out: u64) -> (bool, u64, u64) {
+pub fn lzma_auto_decompress_count(input: std.ReadMap, off: u64, max_out: u64) -> (bool, u64, u64) {
+    let data: [u8] = input.view_of()
     if off >= data.len() { return (false, 0u64, 0u64) }
     if data[off] == 0xFDu8 {
         let stream: LzStream = lzma_stream_start(data, off)
         while true {
-            let step: LzStreamStep = lzma_stream_next(data, mut stream, 1048576u64)
+            let step: LzStreamStep = lzma_stream_next(input, mut stream, 1048576u64)
             if step.out_len > max_out { return (false, 0u64, 0u64) }
             if step.done {
                 if !step.ok || step.out_len == 0u64 { return (false, 0u64, 0u64) }
@@ -1027,7 +1034,7 @@ pub fn lzma_auto_decompress_count(data: [u8], off: u64, max_out: u64) -> (bool, 
         }
         return (false, 0u64, 0u64)
     }
-    let r: LzResult = lzma_alone_core(data, off, max_out)
+    let r: LzResult = lzma_alone_core(input, off, max_out)
     if !r.ok { return (false, 0u64, 0u64) }
     (true, r.consumed, r.out_len)
 }
@@ -1786,6 +1793,7 @@ pub struct LzStream {
     xz_need_dict_reset: bool
     xz_props_set: bool
     xz_filters: Vec<LzFilterStage>
+    mark: u64 = 0u64
 }
 
 @overflow(wrap)
@@ -1915,7 +1923,8 @@ priv fn lzx_process_raw(mut filters: Vec<LzFilterStage>, mut check: LzCheck,
 }
 
 @overflow(wrap)
-priv fn lzx_stream_next(data: [u8], mut s: LzStream, flush_limit: u64) -> LzStreamStep {
+priv fn lzx_stream_next(input: std.ReadMap, mut s: LzStream, flush_limit: u64) -> LzStreamStep {
+    let data: [u8] = input.view_of()
     let out: Vec<u8> = Vec.new<u8>()
     while true {
         if !s.xz_in_block {
@@ -2083,6 +2092,7 @@ priv fn lzx_stream_next(data: [u8], mut s: LzStream, flush_limit: u64) -> LzStre
                 return lzx_step_fail(mut s)
             }
             s.xz_pos = s.xz_pos + compressed
+            release_behind(input, mut s.mark, s.xz_pos)
             if out.len() >= flush_limit {
                 return LzStreamStep {
                     ok: true,
@@ -2137,7 +2147,8 @@ priv fn lzx_stream_next(data: [u8], mut s: LzStream, flush_limit: u64) -> LzStre
 }
 
 @overflow(wrap)
-pub fn lzma_stream_next(data: [u8], mut s: LzStream, flush_limit: u64) -> LzStreamStep {
+pub fn lzma_stream_next(input: std.ReadMap, mut s: LzStream, flush_limit: u64) -> LzStreamStep {
+    let data: [u8] = input.view_of()
     if s.done {
         return LzStreamStep {
             ok: s.ok,
@@ -2148,10 +2159,11 @@ pub fn lzma_stream_next(data: [u8], mut s: LzStream, flush_limit: u64) -> LzStre
         }
     }
     if s.mode == 1u64 {
-        return lzx_stream_next(data, mut s, flush_limit)
+        return lzx_stream_next(input, mut s, flush_limit)
     }
     s.dec.emit_granule = if flush_limit == 0u64 { 1u64 } else { flush_limit }
     let st: u64 = lzdec_run(data, mut s.dec)
+    release_behind(input, mut s.mark, s.dec.pos)
     let start: u64 = s.dec.emitted
     let endb: u64 = s.dec.fill
     let chunk: Vec<u8> = Vec.with_capacity<u8>(if endb > start { endb - start } else { 0u64 })

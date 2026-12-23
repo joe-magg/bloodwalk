@@ -101,7 +101,7 @@ pub fn magic_table() -> Vec<Magic> {
 pub fn parse_sig(name: str, input: std.ReadMap, off: u64) -> Option<Hit> {
     let data: [u8] = input.view_of()
     match name {
-        "gzip" => sig_gzip_parse(data, off),
+        "gzip" => sig_gzip_parse(input, off),
         "png" => sig_png_parse(data, off),
         "jpeg" => sig_jpeg_parse(data, off),
         "zip" => sig_zip_parse(input, off),
@@ -110,7 +110,7 @@ pub fn parse_sig(name: str, input: std.ReadMap, off: u64) -> Option<Hit> {
         "gif" => sig_gif_parse(data, off),
         "tarball" => sig_tar_parse(data, off),
         "xz" => sig_xz_parse(input, off),
-        "bzip2" => sig_bzip2_parse(data, off),
+        "bzip2" => sig_bzip2_parse(input, off),
         "zstd" => sig_zstd_parse(data, off),
         "7zip" => sig_7z_parse(data, off),
         "riff" => sig_riff_parse(data, off),
@@ -152,17 +152,17 @@ pub fn parse_sig(name: str, input: std.ReadMap, off: u64) -> Option<Hit> {
         "pem_certificate" => sig_pem_certificate_parse(data, off),
         "pem_public_key" => sig_pem_public_key_parse(data, off),
         "pem_private_key" => sig_pem_private_key_parse(data, off),
-        "gpg_signed" => sig_gpg_parse(data, off),
+        "gpg_signed" => sig_gpg_parse(input, off),
         "openssl" => sig_openssl_parse(data, off),
         "rsa" => sig_rsa_parse(data, off),
         "cab" => sig_cab_parse(data, off),
         "rar" => sig_rar_parse(data, off),
         "dmg" => sig_dmg_parse(data, off),
         "pjl" => sig_pjl_parse(data, off),
-        "lzma" => sig_lzma_parse(data, off),
+        "lzma" => sig_lzma_parse(input, off),
         "lz4" => sig_lz4_parse(data, off),
         "lzop" => sig_lzop_parse(data, off),
-        "zlib" => sig_zlib_parse(data, off),
+        "zlib" => sig_zlib_parse(input, off),
         "compressd" => sig_compressd_parse(data, off),
         "apfs" => sig_apfs_parse(data, off),
         "btrfs" => sig_btrfs_parse(data, off),
@@ -300,6 +300,7 @@ pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |str, u64| -> O
     // pattern ending at a byte is tried. A confident hit of known size restarts
     // the automaton just past that hit; the outer loop ends once a pass makes
     // no forward progress.
+    let released: u64 = 0u64
     let started: bool = false
     let prev_valid: u64 = 0u64
     while next_valid < available && (!started || next_valid > prev_valid) {
@@ -308,7 +309,7 @@ pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |str, u64| -> O
         let i: u64 = next_valid
         let node: u64 = 0u64
         let restart: bool = false
-        let released: u64 = i
+        release_behind(input, mut released, i)
         while !restart {
             let stop: u64 = if available - released > RELEASE_STEP { released + RELEASE_STEP } else { available }
             let (at, reached): (u64, u64) = ac_advance(data[0u64..stop], state.ac, i, node)
@@ -331,8 +332,7 @@ pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |str, u64| -> O
                 let skip: bool = hit.confidence >= CONF_MED && hit.size > 0u64
                 hits.push(hit.clone())
                 if skip {
-                    if hit.size > RELEASE_STEP { release_pages(input) }
-                    next_valid = end
+                                        next_valid = end
                     restart = true
                     break
                 }

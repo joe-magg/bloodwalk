@@ -125,45 +125,22 @@ pub fn sig_jffs2_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
         jffs2_bytes([0x85u8, 0x19u8])
     }
 
-    // Manual overlapping scan equivalent to AhoCorasick over
-    // &file_data[grep_offset..] with a single two-byte pattern.
+    // Upstream looks at every later magic, but one inside a valid node's data
+    // is ignored, and one too far past the known end stops the search.
     let pos: u64 = grep_offset
-    let released: u64 = pos
-    let stop: bool = false
-    while !stop && pos + 2u64 <= data.len() {
-        if data[pos] == magic[0u64] && data[pos + 1u64] == magic[1u64] {
-            let header_start: u64 = pos
-            // Skip false positives inside an already valid node's data.
-            if header_start >= jffs2_eof {
-                // Quit when the next candidate is too far past the known end.
-                if header_start - jffs2_eof > MAX_PAGE_SIZE {
-                    stop = true
-                } else if !has_bytes(data, header_start, 12u64) {
-                    // Rust breaks when the 12-byte header slice is out of bounds.
-                    stop = true
-                } else {
-                    match jffs2_parse_node(data, header_start) {
-                        .Some(node) => match jffs2_roundup(node.size) {
-                            .Some(rounded) => {
-                                if header_start > 18446744073709551615u64 - rounded {
-                                    stop = true
-                                } else {
-                                    node_count = node_count + 1u64
-                                    jffs2_eof = header_start + rounded
-                                }
-                            }
-                            .None => {}
-                        },
-                        .None => {}
-                    }
-                }
-            }
-        }
-        pos = pos + 1u64
-        if pos - released >= RELEASE_STEP {
-            release_pages(input)
-            released = pos
-        }
+    let mark: u64 = off
+    while true {
+        let room: u64 = data.len() - (if jffs2_eof < data.len() { jffs2_eof } else { data.len() })
+        let limit: u64 = data.len() - room + (if room < MAX_PAGE_SIZE + 2u64 { room } else { MAX_PAGE_SIZE + 2u64 })
+        let .Some(at) = find_from(data[0u64..limit], pos, magic.view_of()) else { break }
+        release_behind(input, mut mark, at)
+        if !has_bytes(data, at, 12u64) { break }
+        pos = at + 1u64
+        let .Some(node) = jffs2_parse_node(data, at) else { continue }
+        let .Some(rounded) = jffs2_roundup(node.size) else { continue }
+        node_count = node_count + 1u64
+        jffs2_eof = at + rounded
+        if jffs2_eof > pos { pos = jffs2_eof }
     }
 
     if node_count <= MIN_VALID_NODE_COUNT { return .None }

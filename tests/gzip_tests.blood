@@ -54,7 +54,7 @@ test "gzip magic registry entry is 1f 8b 08 and not short" {
 
 test "minimal hand-built gzip with name parses at nonzero offset" {
     let buf: Vec<u8> = valid_with_name()
-    let r: Option<Hit> = sig_gzip_parse(buf.view_of(), 3u64)
+    let r: Option<Hit> = parse_slice("gzip", buf.view_of(), 3u64)
     let .Some(hit) = r else {
         assert false
         return
@@ -68,7 +68,7 @@ test "minimal hand-built gzip with name parses at nonzero offset" {
 
 test "all optional gzip header fields advance size correctly" {
     let buf: Vec<u8> = valid_all_fields()
-    let r: Option<Hit> = sig_gzip_parse(buf.view_of(), 2u64)
+    let r: Option<Hit> = parse_slice("gzip", buf.view_of(), 2u64)
     let .Some(hit) = r else {
         assert false
         return
@@ -85,15 +85,15 @@ test "bad compression method, reserved flags and unknown OS are rejected" {
 
     let bad_method: Vec<u8> = base.clone()
     bad_method[5u64] = 9u8
-    assert sig_gzip_parse(bad_method.view_of(), 3u64).is_none()
+    assert parse_slice("gzip", bad_method.view_of(), 3u64).is_none()
 
     let bad_flags: Vec<u8> = base.clone()
     bad_flags[6u64] = bad_flags[6u64] | 0x40u8
-    assert sig_gzip_parse(bad_flags.view_of(), 3u64).is_none()
+    assert parse_slice("gzip", bad_flags.view_of(), 3u64).is_none()
 
     let bad_os: Vec<u8> = base.clone()
     bad_os[12u64] = 128u8
-    assert sig_gzip_parse(bad_os.view_of(), 3u64).is_none()
+    assert parse_slice("gzip", bad_os.view_of(), 3u64).is_none()
 }
 
 test "truncated header or deflate stream and garbage are rejected" {
@@ -103,25 +103,25 @@ test "truncated header or deflate stream and garbage are rejected" {
     let short_hdr: Vec<u8> = Vec.new<u8>()
     let i: u64 = 0
     while i < 12u64 { short_hdr.push(full[i]); i = i + 1u64 }
-    assert sig_gzip_parse(short_hdr.view_of(), 3u64).is_none()
+    assert parse_slice("gzip", short_hdr.view_of(), 3u64).is_none()
 
     // Header complete (ends at absolute 16) but no deflate data.
     let no_deflate: Vec<u8> = Vec.new<u8>()
     let j: u64 = 0
     while j < 16u64 { no_deflate.push(full[j]); j = j + 1u64 }
-    assert sig_gzip_parse(no_deflate.view_of(), 3u64).is_none()
+    assert parse_slice("gzip", no_deflate.view_of(), 3u64).is_none()
 
     // Deflate stored block cut short (missing last payload byte).
     let short_deflate: Vec<u8> = Vec.new<u8>()
     let k: u64 = 0
     while k < 22u64 { short_deflate.push(full[k]); k = k + 1u64 }
-    assert sig_gzip_parse(short_deflate.view_of(), 3u64).is_none()
+    assert parse_slice("gzip", short_deflate.view_of(), 3u64).is_none()
 
     // Random/garbage bytes without a gzip header.
     let junk: Vec<u8> = Vec.new<u8>()
     let junk_bytes: [u8; 12] = [0x00, 0x11, 0x22, 0x33, 0x44, 0x1f, 0x00, 0x8b, 0x00, 0x08, 0x00, 0x03]
     for b in junk_bytes { junk.push(b) }
-    assert sig_gzip_parse(junk.view_of(), 0u64).is_none()
+    assert parse_slice("gzip", junk.view_of(), 0u64).is_none()
 }
 
 test "every prefix truncation of the valid fixture never traps" {
@@ -131,7 +131,7 @@ test "every prefix truncation of the valid fixture never traps" {
         let p: Vec<u8> = Vec.new<u8>()
         let i: u64 = 0
         while i < n { p.push(full[i]); i = i + 1u64 }
-        let r: Option<Hit> = sig_gzip_parse(p.view_of(), 3u64)
+        let r: Option<Hit> = parse_slice("gzip", p.view_of(), 3u64)
         // Up through the last byte of the deflate block (n < 23) must reject.
         let ok = if n < 23u64 {
             r.is_none()
@@ -154,7 +154,7 @@ test "gzip accepts miniz wrapping-window corruptions from the oracle fixture" {
     for off in [55u64, 56u64] {
         let buf: Vec<u8> = std.text.from_hex("1f8b080844f4246700036c73622d72656c656173650073f10c0e09f2748af774b10d4d2acd2b29e572818a04b9fab83a06bbda1a19e91998c0459dfd5d5cfd1c7d5d6db31273732be1c22eaec1ce419e01219efe7eb64a108314c01af54c157c428295b800ea364ea068000000") ?? Vec.new<u8>()
         buf[off] = 12u8
-        let r: Option<Hit> = sig_gzip_parse(buf.view_of(), 0u64)
+        let r: Option<Hit> = parse_slice("gzip", buf.view_of(), 0u64)
         let .Some(hit) = r else { assert false; return }
         assert hit.name == "gzip"
         assert hit.size == 109u64

@@ -51,7 +51,7 @@ test "bzip2: magics register all nine level patterns in order" {
 test "bzip2: real hello stream at nonzero offset reports exact size and description" {
     let s: Vec<u8> = bzt_hello()
     let buf: Vec<u8> = bzt_prefixed(7u64, s.view_of())
-    let hit = sig_bzip2_parse(buf.view_of(), 7u64)
+    let hit = parse_slice("bzip2", buf.view_of(), 7u64)
     let .Some(h) = hit else { assert false; return }
     assert h.name == "bzip2"
     assert h.offset == 7u64
@@ -63,7 +63,7 @@ test "bzip2: real hello stream at nonzero offset reports exact size and descript
 test "bzip2: larger streams report exact consumed sizes" {
     let rnd: Vec<u8> = bzt_random()
     let buf: Vec<u8> = bzt_prefixed(3u64, rnd.view_of())
-    let hit = sig_bzip2_parse(buf.view_of(), 3u64)
+    let hit = parse_slice("bzip2", buf.view_of(), 3u64)
     let .Some(h) = hit else { assert false; return }
     assert h.name == "bzip2"
     assert h.offset == 3u64
@@ -72,7 +72,7 @@ test "bzip2: larger streams report exact consumed sizes" {
     assert h.confidence == CONF_HIGH
 
     let rep: Vec<u8> = bzt_repetitive()
-    let hit2 = sig_bzip2_parse(rep.view_of(), 0u64)
+    let hit2 = parse_slice("bzip2", rep.view_of(), 0u64)
     let .Some(h2) = hit2 else { assert false; return }
     assert h2.offset == 0u64
     assert h2.size == 110u64
@@ -85,7 +85,7 @@ test "bzip2: all header levels 1..9 accepted with exact size" {
     while lvl <= 0x39u8 {
         let s: Vec<u8> = base.clone()
         s[3u64] = lvl
-        let hit = sig_bzip2_parse(s.view_of(), 0u64)
+        let hit = parse_slice("bzip2", s.view_of(), 0u64)
         let .Some(h) = hit else { assert false; return }
         assert h.offset == 0u64
         assert h.size == 42u64
@@ -97,7 +97,7 @@ test "bzip2: all header levels 1..9 accepted with exact size" {
 
 test "bzip2: empty stream validated like Rust dry-run (size 14)" {
     let e: Vec<u8> = bzt_empty()
-    let hit = sig_bzip2_parse(e.view_of(), 0u64)
+    let hit = parse_slice("bzip2", e.view_of(), 0u64)
     let .Some(h) = hit else { assert false; return }
     assert h.name == "bzip2"
     assert h.offset == 0u64
@@ -113,7 +113,7 @@ test "bzip2: every truncated prefix is rejected" {
     let total: u64 = buf.len()
     while n < total {
         let slice = buf.view_of()[0u64..n]
-        let hit = sig_bzip2_parse(slice, 5u64)
+        let hit = parse_slice("bzip2", slice, 5u64)
         if n < 5u64 + 42u64 {
             assert hit is .None
         } else {
@@ -135,31 +135,31 @@ test "bzip2: corrupt stream fields are rejected" {
 
     let bad_hdr: Vec<u8> = base.clone()
     bad_hdr[0u64] = 0x41u8
-    assert sig_bzip2_parse(bad_hdr.view_of(), 0u64).is_none()
+    assert parse_slice("bzip2", bad_hdr.view_of(), 0u64).is_none()
 
     let bad_lvl: Vec<u8> = base.clone()
     bad_lvl[3u64] = 0x30u8
-    assert sig_bzip2_parse(bad_lvl.view_of(), 0u64).is_none()
+    assert parse_slice("bzip2", bad_lvl.view_of(), 0u64).is_none()
 
     let bad_bmagic: Vec<u8> = base.clone()
     bad_bmagic[4u64] = 0x32u8
-    assert sig_bzip2_parse(bad_bmagic.view_of(), 0u64).is_none()
+    assert parse_slice("bzip2", bad_bmagic.view_of(), 0u64).is_none()
 
     let bad_bcrc: Vec<u8> = base.clone()
     bad_bcrc[10u64] = bad_bcrc[10u64] ^ 0x01u8
-    assert sig_bzip2_parse(bad_bcrc.view_of(), 0u64).is_none()
+    assert parse_slice("bzip2", bad_bcrc.view_of(), 0u64).is_none()
 
     let bad_body: Vec<u8> = base.clone()
     bad_body[22u64] = bad_body[22u64] ^ 0x40u8
-    assert sig_bzip2_parse(bad_body.view_of(), 0u64).is_none()
+    assert parse_slice("bzip2", bad_body.view_of(), 0u64).is_none()
 
     let bad_eof: Vec<u8> = base.clone()
     bad_eof[32u64] = bad_eof[32u64] ^ 0x01u8
-    assert sig_bzip2_parse(bad_eof.view_of(), 0u64).is_none()
+    assert parse_slice("bzip2", bad_eof.view_of(), 0u64).is_none()
 
     let bad_combined: Vec<u8> = base.clone()
     bad_combined[38u64] = bad_combined[38u64] ^ 0x01u8
-    assert sig_bzip2_parse(bad_combined.view_of(), 0u64).is_none()
+    assert parse_slice("bzip2", bad_combined.view_of(), 0u64).is_none()
 }
 
 test "bzip2: trailing bytes ignored for size; garbage and OOB rejected" {
@@ -170,7 +170,7 @@ test "bzip2: trailing bytes ignored for size; garbage and OOB rejected" {
         mut_buf.push(0x99u8)
         k = k + 1u64
     }
-    let hit = sig_bzip2_parse(mut_buf.view_of(), 4u64)
+    let hit = parse_slice("bzip2", mut_buf.view_of(), 4u64)
     let .Some(h) = hit else { assert false; return }
     assert h.offset == 4u64
     assert h.size == 42u64
@@ -182,10 +182,10 @@ test "bzip2: trailing bytes ignored for size; garbage and OOB rejected" {
         g.push(((i * 37u64 + 11u64) % 256u64).to_u8())
         i = i + 1u64
     }
-    assert sig_bzip2_parse(g.view_of(), 0u64).is_none()
+    assert parse_slice("bzip2", g.view_of(), 0u64).is_none()
     let empty: Vec<u8> = Vec.new<u8>()
-    assert sig_bzip2_parse(empty.view_of(), 0u64).is_none()
-    assert sig_bzip2_parse(s.view_of(), 10u64).is_none()
-    assert sig_bzip2_parse(s.view_of(), 1000000u64).is_none()
-    assert sig_bzip2_parse(s.view_of(), 0xFFFFFFFFFFFFFFFFu64).is_none()
+    assert parse_slice("bzip2", empty.view_of(), 0u64).is_none()
+    assert parse_slice("bzip2", s.view_of(), 10u64).is_none()
+    assert parse_slice("bzip2", s.view_of(), 1000000u64).is_none()
+    assert parse_slice("bzip2", s.view_of(), 0xFFFFFFFFFFFFFFFFu64).is_none()
 }

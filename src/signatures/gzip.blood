@@ -103,7 +103,8 @@ pub fn sig_gzip_magics() -> Vec<Magic> {
     t
 }
 
-pub fn sig_gzip_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_gzip_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     // Dry-run parse of the header and raw inflate of the deflate stream,
     // mirroring Binwalk's gzip_decompress dry run + parse_gzip_header.
     let hdr = match parse_gzip_header(data, off) { .Some(h) => h, .None => return .None }
@@ -111,7 +112,7 @@ pub fn sig_gzip_parse(data: [u8], off: u64) -> Option<Hit> {
     let deflate_start: u64 = off + hdr.size
     if deflate_start >= data.len() { return .None }
 
-    let inf: DfResult = deflate_inflate(data, deflate_start)
+    let inf: DfResult = deflate_inflate(input, deflate_start)
     if !inf.ok || inf.out_len == 0u64 { return .None }
     sig_gzip_hit(data, off, inf.consumed)
 }

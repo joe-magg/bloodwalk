@@ -29,7 +29,7 @@ test "gpg magic is 2 bytes, short, at offset 0 under gpg_signed" {
 
 test "gpg signed fixture parses at offset and reports total size" {
     let buf: Vec<u8> = gpg_t_valid()
-    let r: Option<Hit> = sig_gpg_parse(buf.view_of(), 2u64)
+    let r: Option<Hit> = parse_slice("gpg_signed", buf.view_of(), 2u64)
     let .Some(hit) = r else {
         assert false
         return
@@ -45,7 +45,7 @@ test "gpg size ignores trailing bytes after the deflate stream" {
     let buf: Vec<u8> = gpg_t_valid()
     buf.push(0x99u8)
     buf.push(0x88u8)
-    let r: Option<Hit> = sig_gpg_parse(buf.view_of(), 2u64)
+    let r: Option<Hit> = parse_slice("gpg_signed", buf.view_of(), 2u64)
     let .Some(hit) = r else {
         assert false
         return
@@ -64,7 +64,7 @@ test "gpg truncated stream, empty output and garbage are rejected" {
         no_data.push(full[i])
         i = i + 1u64
     }
-    assert sig_gpg_parse(no_data.view_of(), 2u64).is_none()
+    assert parse_slice("gpg_signed", no_data.view_of(), 2u64).is_none()
 
     // Deflate stream truncated (missing final payload byte).
     let short: Vec<u8> = Vec.new<u8>()
@@ -73,24 +73,24 @@ test "gpg truncated stream, empty output and garbage are rejected" {
         short.push(full[j])
         j = j + 1u64
     }
-    assert sig_gpg_parse(short.view_of(), 2u64).is_none()
+    assert parse_slice("gpg_signed", short.view_of(), 2u64).is_none()
 
     // Valid empty raw deflate stream: BFINAL stored block len 0.
     let empty: Vec<u8> = Vec.new<u8>()
     gpg_t_push_bytes(mut empty, [0x00u8, 0x00u8, 0xa3u8, 0x01u8, 0x01u8, 0x00u8, 0x00u8, 0xffu8, 0xffu8])
-    assert sig_gpg_parse(empty.view_of(), 2u64).is_none()
+    assert parse_slice("gpg_signed", empty.view_of(), 2u64).is_none()
 
     // Magic-only / short buffer.
     let tiny: Vec<u8> = Vec.new<u8>()
     gpg_t_push_bytes(mut tiny, [0xa3u8, 0x01u8])
-    assert sig_gpg_parse(tiny.view_of(), 0u64).is_none()
-    assert sig_gpg_parse(tiny.view_of(), 1u64).is_none()
+    assert parse_slice("gpg_signed", tiny.view_of(), 0u64).is_none()
+    assert parse_slice("gpg_signed", tiny.view_of(), 1u64).is_none()
 
     // Garbage bytes in the deflate position.
     let junk: Vec<u8> = Vec.new<u8>()
     gpg_t_push_bytes(mut junk, [0x00u8, 0x11u8, 0xa3u8, 0x01u8, 0xffu8, 0xffu8, 0xffu8, 0xffu8])
-    assert sig_gpg_parse(junk.view_of(), 2u64).is_none()
-    assert sig_gpg_parse(junk.view_of(), 0u64).is_none()
+    assert parse_slice("gpg_signed", junk.view_of(), 2u64).is_none()
+    assert parse_slice("gpg_signed", junk.view_of(), 0u64).is_none()
 }
 
 test "every prefix truncation of the valid gpg fixture never traps" {
@@ -103,13 +103,13 @@ test "every prefix truncation of the valid gpg fixture never traps" {
             p.push(full[i])
             i = i + 1u64
         }
-        let r: Option<Hit> = sig_gpg_parse(p.view_of(), 2u64)
+        let r: Option<Hit> = parse_slice("gpg_signed", p.view_of(), 2u64)
         // Full deflate stream ends at length 11; all shorter prefixes reject.
         assert r.is_none()
         n = n + 1u64
     }
     // Complete fixture itself succeeds.
-    let r: Option<Hit> = sig_gpg_parse(full.view_of(), 2u64)
+    let r: Option<Hit> = parse_slice("gpg_signed", full.view_of(), 2u64)
     let .Some(hit) = r else {
         assert false
         return

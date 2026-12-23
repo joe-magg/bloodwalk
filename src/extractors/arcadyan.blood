@@ -39,8 +39,9 @@ pub fn extarcadyan_deobfuscate(data: [u8], off: u64, available: u64) -> Vec<u8> 
     out
 }
 
-pub fn ext_arcadyan(data: [u8], off: u64, size: u64, outdir: str, dry: bool)
+pub fn ext_arcadyan(input: std.ReadMap, off: u64, size: u64, outdir: str, dry: bool)
         -> ExtrResult needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
     let _ = size
     let fail: ExtrResult = ExtrResult {
         success: false,
@@ -56,9 +57,11 @@ pub fn ext_arcadyan(data: [u8], off: u64, size: u64, outdir: str, dry: bool)
 
     let deobf: Vec<u8> = extarcadyan_deobfuscate(data, off, available)
     if deobf.len() <= 4u64 { return fail }
+    let plain: std.ReadMap = std.ReadMap.from_bytes(std.bytes.Bytes.from_vec(move deobf))
+    defer close_input(move plain)
     if dry {
         let (ok, consumed, out_len) =
-            lzma_auto_decompress_count(deobf.view_of(), 4u64, LZDEC_UNKNOWN)
+            lzma_auto_decompress_count(plain, 4u64, LZDEC_UNKNOWN)
         if !ok || out_len == 0u64 { return fail }
         return ExtrResult {
             success: true,
@@ -67,9 +70,9 @@ pub fn ext_arcadyan(data: [u8], off: u64, size: u64, outdir: str, dry: bool)
             do_not_recurse: false,
         }
     }
-    let stream: LzStream = lzma_stream_start(deobf.view_of(), 4u64)
+    let stream: LzStream = lzma_stream_start(plain.view_of(), 4u64)
     while true {
-        let step: LzStreamStep = lzma_stream_next(deobf.view_of(), mut stream, EXT_ARC_FLUSH)
+        let step: LzStreamStep = lzma_stream_next(plain, mut stream, EXT_ARC_FLUSH)
         if step.out.len() > 0u64 {
             if !append_file_under(outdir, "decompressed.bin", step.out.view_of()) {
                 return fail

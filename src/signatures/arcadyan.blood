@@ -27,8 +27,10 @@ pub fn sig_arcadyan_parse(data: [u8], off: u64) -> Option<Hit> {
 
     let deobf: Vec<u8> = extarcadyan_deobfuscate(data, start, available)
     if deobf.len() <= 4u64 { return .None }
+    let plain: std.ReadMap = std.ReadMap.from_bytes(std.bytes.Bytes.from_vec(move deobf))
+    defer close_input(move plain)
     let (ok, consumed, out_len) =
-        lzma_auto_decompress_count(deobf.view_of(), 4u64, LZDEC_UNKNOWN)
+        lzma_auto_decompress_count(plain, 4u64, LZDEC_UNKNOWN)
     let _ = consumed
     if !ok || out_len == 0u64 { return .None }
 

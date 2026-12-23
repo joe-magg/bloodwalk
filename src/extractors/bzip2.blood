@@ -9,7 +9,8 @@
 /// `outdir/decompressed.bin`.
 namespace bloodwalk
 
-pub fn ext_bzip2(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+pub fn ext_bzip2(input: std.ReadMap, off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
     let fail: ExtrResult = ExtrResult {
         success: false,
         size: 0u64,
@@ -19,7 +20,7 @@ pub fn ext_bzip2(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> Ext
     let _ = size
 
     if dry {
-        let (ok, consumed, out_len) = bzip2_decompress_count(data, off, 18446744073709551615u64)
+        let (ok, consumed, out_len) = bzip2_decompress_count(input, off, 18446744073709551615u64)
         let _ = out_len
         if !ok { return fail }
         return ExtrResult {
@@ -30,7 +31,7 @@ pub fn ext_bzip2(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> Ext
         }
     }
 
-    let r: BzResult = bzip2_decompress_stream(data, off, outdir)
+    let r: BzResult = bzip2_decompress_stream(input, off, outdir)
     if !r.ok {
         fail.write_failed = r.write_failed
         return fail

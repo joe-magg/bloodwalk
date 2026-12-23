@@ -19,7 +19,7 @@ priv fn extz_fixture() -> Vec<u8> {
 test "ext_zlib dry-run validates and reports zlib stream size without writing" {
     provide { std.sys.MemFs } {
         let buf: Vec<u8> = extz_fixture()
-        let r: ExtrResult = ext_zlib(buf.view_of(), 3u64, 13u64, "/out", true)
+        let r: ExtrResult = extract_slice("zlib", buf.view_of(), 3u64, 13u64, "/out", true)
         assert r.success
         assert r.size == 13u64
         assert r.out_dir == "/out"
@@ -31,7 +31,7 @@ test "ext_zlib dry-run validates and reports zlib stream size without writing" {
 test "ext_zlib dry=false writes decompressed.bin under outdir" {
     provide { std.sys.MemFs } {
         let buf: Vec<u8> = extz_fixture()
-        let r: ExtrResult = ext_zlib(buf.view_of(), 3u64, 13u64, "/out", false)
+        let r: ExtrResult = extract_slice("zlib", buf.view_of(), 3u64, 13u64, "/out", false)
         assert r.success
         assert r.size == 13u64
         let data: Vec<u8> = std.sys.Fs.read("/out/decompressed.bin")?
@@ -45,7 +45,7 @@ test "ext_zlib size 0 uses the remainder of data and ignores trailing bytes" {
     provide { std.sys.MemFs } {
         let buf: Vec<u8> = extz_fixture()
         buf.push(0x99u8)
-        let r: ExtrResult = ext_zlib(buf.view_of(), 3u64, 0u64, "/out", true)
+        let r: ExtrResult = extract_slice("zlib", buf.view_of(), 3u64, 0u64, "/out", true)
         assert r.success
         assert r.size == 13u64
         assert !(std.sys.Fs.exists("/out/decompressed.bin")?)
@@ -55,7 +55,7 @@ test "ext_zlib size 0 uses the remainder of data and ignores trailing bytes" {
 test "ext_zlib ignores header/Adler-32 and rejects garbage/truncation" {
     provide { std.sys.MemFs } {
         let junk: Vec<u8> = [0x00u8, 0x11u8, 0x22u8, 0x33u8]
-        let jr: ExtrResult = ext_zlib(junk.view_of(), 0u64, 4u64, "/out", true)
+        let jr: ExtrResult = extract_slice("zlib", junk.view_of(), 0u64, 4u64, "/out", true)
         assert !jr.success
         assert jr.size == 0u64
 
@@ -63,14 +63,14 @@ test "ext_zlib ignores header/Adler-32 and rejects garbage/truncation" {
         // reads or checks the trailing checksum, so extraction succeeds.
         let bad_adler: Vec<u8> = extz_fixture()
         bad_adler[15u64] = 0xd3u8
-        let ar: ExtrResult = ext_zlib(bad_adler.view_of(), 3u64, 13u64, "/out", true)
+        let ar: ExtrResult = extract_slice("zlib", bad_adler.view_of(), 3u64, 13u64, "/out", true)
         assert ar.success
         assert ar.size == 13u64
 
         // Wrong 2-byte zlib header: Rust's extractor skips the header unread.
         let bad_hdr: Vec<u8> = extz_fixture()
         bad_hdr[4u64] = 0x01u8
-        let hr: ExtrResult = ext_zlib(bad_hdr.view_of(), 3u64, 13u64, "/out", true)
+        let hr: ExtrResult = extract_slice("zlib", bad_hdr.view_of(), 3u64, 13u64, "/out", true)
         assert hr.success
         assert hr.size == 13u64
 
@@ -80,7 +80,7 @@ test "ext_zlib ignores header/Adler-32 and rejects garbage/truncation" {
         let i: u64 = 0u64
         while i <= n {
             let cut: Vec<u8> = full.slice(0u64, i)
-            let r: ExtrResult = ext_zlib(cut.view_of(), 0u64, 0u64, "/out", true)
+            let r: ExtrResult = extract_slice("zlib", cut.view_of(), 0u64, 0u64, "/out", true)
             if i < 16u64 {
                 assert !r.success
             }
