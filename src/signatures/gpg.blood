@@ -25,13 +25,16 @@ pub fn sig_gpg_parse(data: [u8], off: u64) -> Option<Hit> {
     let inf: DfResult = deflate_inflate(data, start)
     if !inf.ok || inf.out_len == 0u64 { return .None }
 
-    let total_size: u64 = 2u64 + inf.consumed
+    .Some(sig_gpg_hit(off, 2u64 + inf.consumed))
+}
+
+pub fn sig_gpg_hit(off: u64, total_size: u64) -> Hit {
     let description: str = "GPG signed file, total size: ${total_size} bytes"
-    .Some(Hit {
+    Hit {
         name: "gpg_signed",
         offset: off,
         size: total_size,
         description: description,
         confidence: CONF_HIGH,
-    })
+    }
 }

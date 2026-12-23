@@ -64,6 +64,15 @@ pub fn sig_lzma_magics() -> Vec<Magic> {
 }
 
 pub fn sig_lzma_parse(data: [u8], off: u64) -> Option<Hit> {
+    let .Some(decompressed_size) = sig_lzma_header(data, off) else { return .None }
+    let (ok, consumed, out_len) =
+        lzma_auto_decompress_count(data, off, LZDEC_UNKNOWN)
+    if !ok || out_len == 0u64 { return .None }
+    .Some(sig_lzma_hit(data, off, decompressed_size, consumed))
+}
+
+/// The decompressed size field of a plausible header.
+pub fn sig_lzma_header(data: [u8], off: u64) -> Option<u64> {
     if !has_bytes(data, off, 14u64) { return .None }
 
     let .Some(properties) = get_u8(data, off) else { return .None }
@@ -81,21 +90,24 @@ pub fn sig_lzma_parse(data: [u8], off: u64) -> Option<Hit> {
         return .None
     }
 
-    let (ok, consumed, out_len) =
-        lzma_auto_decompress_count(data, off, LZDEC_UNKNOWN)
-    if !ok || out_len == 0u64 { return .None }
+    .Some(decompressed_size)
+}
 
+/// The hit for a stream already known to be valid, of `consumed` bytes.
+pub fn sig_lzma_hit(data: [u8], off: u64, decompressed_size: u64, consumed: u64) -> Hit {
+    let properties: u8 = data[off]
+    let dictionary_size: u64 = get_u32le(data, off + 1u64) ?? 0u64
     let usize_text: str = if decompressed_size == 0xffffffffffffffffu64 {
         "-1"
     } else {
         "${decompressed_size}"
     }
     let desc: str = "LZMA compressed data, properties: 0x${hex_upper(properties.to_u64())}, dictionary size: ${dictionary_size} bytes, compressed size: ${consumed} bytes, uncompressed size: ${usize_text} bytes"
-    .Some(Hit {
+    Hit {
         name: "lzma",
         offset: off,
         size: consumed,
         description: desc,
         confidence: CONF_HIGH,
-    })
+    }
 }

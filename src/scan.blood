@@ -271,6 +271,11 @@ pub fn scan(data: [u8], include: [str], exclude: [str], search_all: bool) -> Vec
 }
 
 pub fn scan_input(state: ScanState, input: std.ReadMap) -> Vec<Hit> {
+    scan_parsing(state, input) { name, off => parse_sig(name, input, off) }
+}
+
+/// `scan_input` with something else in place of `parse_sig`.
+pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |str, u64| -> Option<Hit> from { parse }) -> Vec<Hit> {
     let data: [u8] = input.view_of()
     let hits: Vec<Hit> = Vec.new<Hit>()
     let available: u64 = data.len()
@@ -284,7 +289,7 @@ pub fn scan_input(state: ScanState, input: std.ReadMap) -> Vec<Hit> {
         if m.name == done { continue }
         if available <= m.magic_offset + m.pat.len() { continue }
         if !starts_with(data, m.magic_offset, m.pat.view_of()) { continue }
-        if parse_sig(m.name, input, m.magic_offset) is .Some(hit) {
+        if parse(m.name, m.magic_offset) is .Some(hit) {
             if hit.confidence >= CONF_HIGH { next_valid = hit.offset + hit.size }
             done = m.name.clone()
             hits.push(hit.clone())
@@ -319,7 +324,7 @@ pub fn scan_input(state: ScanState, input: std.ReadMap) -> Vec<Hit> {
             i = at + 1u64
             for pi in state.ac.out[node].view_of() {
                 let moff: u64 = i - state.ac.pat_len[pi]
-                let found: Option<Hit> = parse_sig(state.patterns[pi].name, input, moff)
+                let found: Option<Hit> = parse(state.patterns[pi].name, moff)
                 let .Some(hit) = found else { continue }
                 if hit.size > available || hit.offset > available - hit.size { continue }
                 let end: u64 = hit.offset + hit.size

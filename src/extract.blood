@@ -49,3 +49,39 @@ pub fn extract_sig(name: str, input: std.ReadMap, off: u64, size: u64, outdir: s
         _ => ExtrResult { success: false, size: 0u64, out_dir: outdir.clone(), do_not_recurse: false },
     }
 }
+
+/// `parse_sig` for a scan whose hits will be extracted to `outdir`. Parsers of
+/// compressed streams decode all of the data just to validate it. Here that
+/// output is kept, which saves extraction from decoding everything again.
+/// Returns the hit, and the extraction if it is already done. Nothing is left
+/// in `outdir` otherwise.
+pub fn parse_extracting(name: str, input: std.ReadMap, off: u64, outdir: str) -> (Option<Hit>, Option<ExtrResult>) needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
+    let lzma_size: u64 = 0u64
+    let r: ExtrResult = match name {
+        "gzip" => ext_gzip(data, off, 0u64, outdir, false),
+        "zlib" => ext_zlib(data, off, 0u64, outdir, false),
+        "gpg_signed" => ext_gpg(data, off, 0u64, outdir, false),
+        "bzip2" => ext_bzip2(data, off, 0u64, outdir, false),
+        "lzma" => {
+            let .Some(size) = sig_lzma_header(data, off) else { return (.None, .None) }
+            lzma_size = size
+            ext_lzma(data, off, 0u64, outdir, false)
+        }
+        _ => return (parse_sig(name, input, off), .None),
+    }
+    if !r.success || !dir_has_any_entry(outdir) {
+        // Streams rejected before their first output were never written.
+        if std.sys.Fs.exists(outdir.clone()) ?? true { remove_tree_quiet(outdir) }
+        return (if r.success || r.write_failed { parse_sig(name, input, off) } else { .None }, .None)
+    }
+    let hit: Option<Hit> = match name {
+        "gzip" => sig_gzip_hit(data, off, r.size),
+        "zlib" => .Some(sig_zlib_hit(off, r.size)),
+        // Upstream counts a checksum in this extractor's size, but not in the hit's.
+        "gpg_signed" => .Some(sig_gpg_hit(off, r.size - 4u64)),
+        "bzip2" => .Some(sig_bzip2_hit(off, r.size)),
+        _ => .Some(sig_lzma_hit(data, off, lzma_size, r.size)),
+    }
+    (hit, .Some(r))
+}

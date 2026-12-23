@@ -6,7 +6,7 @@
 /// `size = decompressor.total_in()`. This port runs the pure Blood decoder in
 /// bzip2dec.blood with bounded streaming output (no output cap). `dry=true`
 /// validates in count-only mode; `dry=false` streams pieces to
-/// `outdir/decompressed.bin` and leaves partial output on mid-stream failure.
+/// `outdir/decompressed.bin`.
 namespace bloodwalk
 
 pub fn ext_bzip2(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
@@ -31,7 +31,10 @@ pub fn ext_bzip2(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> Ext
     }
 
     let r: BzResult = bzip2_decompress_stream(data, off, outdir)
-    if !r.ok { return fail }
+    if !r.ok {
+        fail.write_failed = r.write_failed
+        return fail
+    }
     ExtrResult {
         success: true,
         size: r.consumed,

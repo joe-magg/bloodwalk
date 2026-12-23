@@ -3,9 +3,7 @@
 /// Streams `decompressed.bin` in bounded pieces through `append_file_under`;
 /// success requires a valid gzip header followed by a raw DEFLATE stream that
 /// inflates to at least one byte (`total_out > 0`). Reported size is the
-/// consumed DEFLATE byte count, matching Rust's inflate_decompressor result.
-/// On a mid-stream failure the partial output written so far is left in the
-/// output directory (the caller removes the directory on failure).
+/// consumed DEFLATE byte count, as in Rust's inflate_decompressor.
 namespace bloodwalk
 
 pub fn ext_gzip(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
@@ -27,6 +25,9 @@ pub fn ext_gzip(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> Extr
     }
 
     let inf: DfResult = deflate_inflate_stream(data, deflate_start, outdir)
-    if !inf.ok || inf.out_len == 0u64 { return fail }
+    if !inf.ok || inf.out_len == 0u64 {
+        fail.write_failed = inf.write_failed
+        return fail
+    }
     ExtrResult { success: true, size: inf.consumed, out_dir: outdir.clone(), do_not_recurse: false }
 }

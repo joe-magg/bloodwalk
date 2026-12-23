@@ -34,12 +34,15 @@ pub fn sig_bzip2_parse(data: [u8], off: u64) -> Option<Hit> {
     let (ok, consumed, out_len) = bzip2_decompress_count(data, off, 18446744073709551615u64)
     let _ = out_len
     if !ok { return .None }
-    let bzip2_size: u64 = consumed
-    .Some(Hit {
+    .Some(sig_bzip2_hit(off, consumed))
+}
+
+pub fn sig_bzip2_hit(off: u64, bzip2_size: u64) -> Hit {
+    Hit {
         name: "bzip2",
         offset: off,
         size: bzip2_size,
         description: "bzip2 compressed data, total size: ${bzip2_size} bytes",
         confidence: CONF_HIGH,
-    })
+    }
 }

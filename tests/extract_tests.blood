@@ -108,35 +108,35 @@ test "run_external carves the hit, honors exit codes and removes the carved file
     }
 }
 
-/// Build gzip header + one 40000-byte non-final stored block + optional
-/// corrupt final block. 40000 bytes crosses miniz_oxide's 32 KiB dict window.
-priv fn extg_delayed_corrupt(with_corrupt: bool) -> Vec<u8> {
-    let v: Vec<u8> = Vec.with_capacity<u8>(40020u64)
-    for b in [0x1fu8, 0x8bu8, 0x08u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8] { v.push(b) }
-    // Non-final stored block: header byte 0 (BFINAL=0, BTYPE=00), LEN=40000, NLEN=~40000.
-    for b in [0x00u8, 0x40u8, 0x9cu8, 0xbfu8, 0x63u8] { v.push(b) }
-    let i: u64 = 0u64
-    while i < 40000u64 { v.push(0x41u8); i = i + 1u64 }
-    if with_corrupt { v.push(0x07u8) } // BFINAL=1, BTYPE=11 (reserved)
+/// A gzip header, `blocks` stored blocks of 40000 bytes, and an invalid block.
+priv fn extg_corrupt_tail(blocks: u64) -> Vec<u8> {
+    let v: Vec<u8> = [0x1fu8, 0x8bu8, 0x08u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8]
+    for _b in 0u64..blocks {
+        v.push_bytes([0x00u8, 0x40u8, 0x9cu8, 0xbfu8, 0x63u8])
+        for _i in 0u64..40000u64 { v.push(0x41u8) }
+    }
+    v.push(0x07u8) // BFINAL=1, BTYPE=11 (reserved)
     v
 }
 
-test "ext_gzip streaming leaves miniz-compatible partial output on failure" {
+test "parse_extracting keeps the output of valid streams and nothing of others" {
     provide { std.sys.MemFs } {
-        // Data error after 40000 bytes: only the flushed 32 KiB dict window remains.
-        let bad: Vec<u8> = extg_delayed_corrupt(true)
-        let r: ExtrResult = ext_gzip(bad.view_of(), 0u64, 0u64, "/partbad", false)
-        assert !r.success
-        assert std.sys.Fs.exists("/partbad/decompressed.bin")?
-        let d1: Vec<u8> = std.sys.Fs.read("/partbad/decompressed.bin")?
-        assert d1.len() == 32768u64
+        let gz: std.ReadMap = std.ReadMap.from_vec(extg_fixture())
+        defer close_input(move gz)
+        let (hit, done) = parse_extracting("gzip", gz, 3u64, "/good")
+        let .Some(h) = hit else { assert false; return }
+        let .Some(plain) = parse_sig("gzip", gz, 3u64) else { assert false; return }
+        assert h.size == plain.size && h.description == plain.description
+        assert done is .Some(_)
+        assert dir_has_any_entry("/good")
 
-        // Input exhaustion (truncation): all output produced so far was flushed.
-        let tr: Vec<u8> = extg_delayed_corrupt(false)
-        let r2: ExtrResult = ext_gzip(tr.view_of(), 0u64, 0u64, "/parttrunc", false)
-        assert !r2.success
-        assert std.sys.Fs.exists("/parttrunc/decompressed.bin")?
-        let d2: Vec<u8> = std.sys.Fs.read("/parttrunc/decompressed.bin")?
-        assert d2.len() == 40000u64
+        // Rejected both before and after the first piece of output is written.
+        for blocks in [1u64, 20u64] {
+            let bad: std.ReadMap = std.ReadMap.from_vec(extg_corrupt_tail(blocks))
+            defer close_input(move bad)
+            let (none, nothing) = parse_extracting("gzip", bad, 0u64, "/bad")
+            assert none is .None && nothing is .None
+            assert !(std.sys.Fs.exists("/bad")?)
+        }
     }
 }

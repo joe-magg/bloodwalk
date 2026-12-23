@@ -113,8 +113,12 @@ pub fn sig_gzip_parse(data: [u8], off: u64) -> Option<Hit> {
 
     let inf: DfResult = deflate_inflate(data, deflate_start)
     if !inf.ok || inf.out_len == 0u64 { return .None }
+    sig_gzip_hit(data, off, inf.consumed)
+}
 
-    let deflate_data_size: u64 = inf.consumed
+/// The hit for a stream already known to be valid, of `deflate_data_size` bytes.
+pub fn sig_gzip_hit(data: [u8], off: u64, deflate_data_size: u64) -> Option<Hit> {
+    let .Some(hdr) = parse_gzip_header(data, off) else { return .None }
     let total_size: u64 = hdr.size + deflate_data_size + 4u64 + 4u64
 
     let original_file_name_text: str = ""

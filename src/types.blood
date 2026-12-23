@@ -37,4 +37,6 @@ pub struct ExtrResult {
     size: u64
     out_dir: str
     do_not_recurse: bool
+    /// Writing the output failed, which says nothing about the stream.
+    write_failed: bool = false
 }

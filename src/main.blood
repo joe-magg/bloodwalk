@@ -835,6 +835,12 @@ priv fn in_order<T>(move parts: Vec<Vec<(u64, T)>>) -> Vec<T> {
     out
 }
 
+/// The extraction of `hit` if the scan already did it.
+priv fn earlier_extraction(kept: [(u64, HitExtraction)], hit: Hit) -> Option<HitExtraction> {
+    for (off, st) in kept { if off == hit.offset && st.extractor == "${hit.name}_built_in" { return .Some(st.clone()) } }
+    .None
+}
+
 /// Scan, and optionally carve and extract, one file. `source` is what to read;
 /// `file_path` names the outputs (they differ only for the first file). Hits
 /// have distinct offsets, hence distinct output directories, so up to `jobs`
@@ -843,9 +849,32 @@ priv fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, 
     let .Some(data) = read_input(use_stdin, source.clone()) else {
         return Analysis { readable: false, hits: Vec.new<Hit>(), statuses: Vec.new<HitExtraction>() }
     }
-    let hits: Vec<Hit> = scan_input(state, data)
+    // Extractions the scan has already done, by offset.
+    let kept: Vec<(u64, HitExtraction)> = Vec.new<(u64, HitExtraction)>()
+    let base: str = "${file_path}.extracted"
+    // Anything already there came out of an archive, and must survive a rejected hit.
+    let keep: bool = o.extract && !(std.sys.Fs.exists(base.clone()) ?? true)
+    let hits: Vec<Hit> = if keep {
+        scan_parsing(state, data) { name, off =>
+            if kept.len() > 0u64 && kept[kept.len() - 1u64].0 == off { return parse_sig(name, data, off) }
+            let outdir: str = extraction_output_dir(file_path, off)
+            let (hit, done) = parse_extracting(name, data, off, outdir.clone())
+            if done is .Some(r) {
+                kept.push((off, HitExtraction { attempted: true, success: true, output_dir: outdir, do_not_recurse: false, extractor: "${name}_built_in", size: .Some(r.size) }))
+            }
+            hit
+        }
+    } else { scan_input(state, data) }
     release_pages(data)
     if o.carve { let _ = carve_blocks(data.view_of(), hits.view_of(), file_path.clone()) }
+    // The scan can still reject a hit after its parser accepted it.
+    let unused: Vec<str> = Vec.new<str>()
+    for i in 0u64..kept.len() {
+        let used: bool = hits.any() { h => earlier_extraction(kept[i..i + 1u64], h) is .Some(_) }
+        if !used { unused.push(kept[i].1.output_dir.clone()) }
+    }
+    for dir in unused.view_of() { remove_tree_quiet(dir.clone()) }
+    if keep && unused.len() == kept.len() && (std.sys.Fs.exists(base.clone()) ?? true) { remove_tree_quiet(base) }
     let count: u64 = if o.extract { hits.len() } else { 0u64 }
     let next: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
     let statuses: Vec<HitExtraction> = in_order<HitExtraction>(std.tasks.par_map(workers(count, jobs).view_of()) { _w =>
@@ -853,7 +882,7 @@ priv fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, 
         loop {
             let i: u64 = next.fetch_add(1u64, std.sync.Ordering.Relaxed)
             if i >= count { break }
-            done.push((i, extract_hit(data, hits[i], file_path)))
+            done.push((i, earlier_extraction(kept.view_of(), hits[i]) ?? extract_hit(data, hits[i], file_path)))
         }
         done
     })

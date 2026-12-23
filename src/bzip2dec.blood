@@ -21,6 +21,8 @@ pub struct BzResult {
     ok: bool
     out: Vec<u8>
     consumed: u64
+    /// Writing the output failed, which says nothing about the stream.
+    write_failed: bool = false
 }
 
 priv struct BzCore {
@@ -44,7 +46,7 @@ priv struct BzOut {
     max_out: u64
     crc: u64
     ok: bool
-    flushed: u64
+    write_failed: bool = false
 }
 
 priv struct BzFB {
@@ -994,7 +996,6 @@ priv fn bzip2dec_core(data: [u8], off: u64, max_out: u64, collect: bool) -> BzCo
         max_out: max_out,
         crc: 0u64,
         ok: true,
-        flushed: 0u64,
     }
 
     let work: BzWork = bz_work_new(block_max)
@@ -1036,29 +1037,18 @@ priv fn bzip2dec_core(data: [u8], off: u64, max_out: u64, collect: bool) -> BzCo
     BzCore { ok: true, out: move o.bytes, consumed: consumed, out_len: out_len }
 }
 
-/// Upstream bzip2 extractor uses a 900 KiB output buffer, so a failed
-/// mid-stream call discards only the partial buffer while leaving every
-/// previously completed 900 KiB chunk. Stream pieces stay a multiple of that.
-priv const BZ_STREAM_CHUNK: u64 = 921600u64
-priv const BZ_STREAM_PIECE: u64 = 3686400u64
+/// Output is written in pieces of this size.
+priv const BZ_STREAM_PIECE: u64 = 921600u64
 
 @overflow(wrap)
 priv fn bzip2dec_stream_flush(mut o: BzOut, outdir: str) -> bool needs { std.sys.Fs } {
     if o.bytes.len() < BZ_STREAM_PIECE { return true }
-    let n: u64 = (o.bytes.len() / BZ_STREAM_CHUNK) * BZ_STREAM_CHUNK
-    let src: [u8] = o.bytes.view_of()
-    if !append_file_under(outdir, "decompressed.bin", src[0u64..n]) {
+    if !append_file_under(outdir, "decompressed.bin", o.bytes.view_of()) {
         o.ok = false
+        o.write_failed = true
         return false
     }
-    o.flushed = o.flushed + n
-    let rem: u64 = o.bytes.len() - n
-    if rem > 0u64 {
-        std.Vec.copy_within(mut o.bytes, 0u64, n, rem)
-        std.Vec.truncate(mut o.bytes, rem)
-    } else {
-        o.bytes.clear()
-    }
+    o.bytes.clear()
     true
 }
 
@@ -1085,7 +1075,6 @@ pub fn bzip2_decompress_stream(data: [u8], off: u64, outdir: str) -> BzResult ne
         max_out: 18446744073709551615u64,
         crc: 0u64,
         ok: true,
-        flushed: 0u64,
     }
 
     let work: BzWork = bz_work_new(block_max)
@@ -1123,22 +1112,13 @@ pub fn bzip2_decompress_stream(data: [u8], off: u64, outdir: str) -> BzResult ne
     }
 
     if br.bad || !done || !o.ok {
-        let target: u64 = (o.len / BZ_STREAM_CHUNK) * BZ_STREAM_CHUNK
-        if target > o.flushed {
-            let extra: u64 = target - o.flushed
-            let src: [u8] = o.bytes.view_of()
-            let take: u64 = if extra < o.bytes.len() { extra } else { o.bytes.len() }
-            if take > 0u64 {
-                let _ = append_file_under(outdir, "decompressed.bin", src[0u64..take])
-            }
-        }
-        return BzResult { ok: false, out: Vec.new<u8>(), consumed: 0u64 }
+        return BzResult { ok: false, out: Vec.new<u8>(), consumed: 0u64, write_failed: o.write_failed }
     }
     // Upstream appends even a zero-byte final block, creating an empty file
     // for a valid empty bzip2 stream.
     let src: [u8] = o.bytes.view_of()
     if !append_file_under(outdir, "decompressed.bin", src) {
-        return BzResult { ok: false, out: Vec.new<u8>(), consumed: 0u64 }
+        return BzResult { ok: false, out: Vec.new<u8>(), consumed: 0u64, write_failed: true }
     }
     BzResult { ok: true, out: Vec.new<u8>(), consumed: br.loaded }
 }

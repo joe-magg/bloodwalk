@@ -27,13 +27,15 @@ pub fn sig_zlib_parse(data: [u8], off: u64) -> Option<Hit> {
     let inf: DfResult = deflate_inflate(data, deflate_start)
     if !inf.ok || inf.out_len == 0u64 { return .None }
 
-    let consumed: u64 = inf.consumed
-    let total_size: u64 = 2u64 + consumed + 4u64
-    .Some(Hit {
+    .Some(sig_zlib_hit(off, 2u64 + inf.consumed + 4u64))
+}
+
+pub fn sig_zlib_hit(off: u64, total_size: u64) -> Hit {
+    Hit {
         name: "zlib",
         offset: off,
         size: total_size,
         description: "Zlib compressed file, total size: ${total_size} bytes",
         confidence: CONF_HIGH,
-    })
+    }
 }

@@ -33,6 +33,7 @@ pub fn ext_lzma(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> Extr
         let step: LzStreamStep = lzma_stream_next(data, mut stream, EXT_LZMA_FLUSH)
         if step.out.len() > 0u64 {
             if !append_file_under(outdir, "decompressed.bin", step.out.view_of()) {
+                fail.write_failed = true
                 return fail
             }
         }

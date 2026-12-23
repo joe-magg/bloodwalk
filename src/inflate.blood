@@ -25,6 +25,8 @@ pub struct DfResult {
     ok: bool
     consumed: u64
     out_len: u64
+    /// Writing the output failed, which says nothing about the stream.
+    write_failed: bool = false
 }
 
 priv fn df_table_new() -> DfTable {
@@ -372,8 +374,7 @@ priv const DF_PH_DONE: u64 = 2u64
 priv const DF_PH_FAIL: u64 = 3u64
 priv const DF_HIST: u64 = 32768u64
 /// Output is handed over in pieces. Small ones matter: every decoded stream
-/// clears its buffer first, and many streams are tiny. Must be a multiple of
-/// the 32 KiB window, which is the unit upstream loses when a stream fails.
+/// clears its buffer first, and many streams are tiny.
 priv const DF_COUNT_PIECE: u64 = 131072u64
 priv const DF_STREAM_PIECE: u64 = 262144u64
 
@@ -1236,6 +1237,8 @@ pub fn deflate_inflate(data: [u8], start: u64) -> DfResult {
     fail
 }
 
+/// Decode one stream into `outdir/decompressed.bin`. Short streams that turn out
+/// invalid write nothing; longer ones leave what was decoded so far.
 pub fn deflate_inflate_stream(data: [u8], start: u64, outdir: str) -> DfResult needs { std.sys.Fs } {
     let fail: DfResult = DfResult { ok: false, consumed: 0u64, out_len: 0u64 }
     if start > data.len() { return fail }
@@ -1244,34 +1247,14 @@ pub fn deflate_inflate_stream(data: [u8], start: u64, outdir: str) -> DfResult n
     let st: DfState = df_state_new(DF_STREAM_PIECE)
     while true {
         let status: u64 = df_decode_piece(mut st, data, base, avail)
-        if status == 2u64 {
-            // flate2/miniz flushes complete 32 KiB dict windows on a data error
-            // (the failed 8 KiB read is discarded), but on input exhaustion all
-            // produced output was already returned by successful reads.
-            let target: u64 = if st.br.truncated {
-                st.total_len
-            } else {
-                (st.total_len / 32768u64) * 32768u64
-            }
-            if target > st.flushed {
-                let extra: u64 = target - st.flushed
-                let staging: u64 = st.out_pos - DF_HIST
-                let take: u64 = if extra < staging { extra } else { staging }
-                if take > 0u64 {
-                    let flat: [u8] = st.out.view_of()
-                    let src: [u8] = flat[DF_HIST..DF_HIST + take]
-                    let _ = append_file_under(outdir, "decompressed.bin", src)
-                }
-            }
-            return DfResult { ok: false, consumed: 0u64, out_len: st.total_len }
-        }
+        if status == 2u64 { return fail }
         if status == 1u64 {
             let staging: u64 = st.out_pos - DF_HIST
             if staging > 0u64 {
                 let flat: [u8] = st.out.view_of()
                 let src: [u8] = flat[DF_HIST..st.out_pos]
                 if !append_file_under(outdir, "decompressed.bin", src) {
-                    return DfResult { ok: false, consumed: 0u64, out_len: st.total_len }
+                    return DfResult { ok: false, consumed: 0u64, out_len: st.total_len, write_failed: true }
                 }
                 st.flushed = st.flushed + staging
                 st.out_pos = DF_HIST
@@ -1281,7 +1264,7 @@ pub fn deflate_inflate_stream(data: [u8], start: u64, outdir: str) -> DfResult n
             return DfResult { ok: true, consumed: consumed, out_len: st.total_len }
         }
         if !df_stream_flush(mut st, outdir) {
-            return DfResult { ok: false, consumed: 0u64, out_len: st.total_len }
+            return DfResult { ok: false, consumed: 0u64, out_len: st.total_len, write_failed: true }
         }
     }
     fail

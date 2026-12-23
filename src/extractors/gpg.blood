@@ -2,7 +2,7 @@
 /// extractors::zlib::zlib_extractor. The two GPG header bytes are skipped,
 /// raw DEFLATE at off + 2 is inflated with non-empty output required, and the
 /// reported size is `2 + consumed_deflate + 4`. Output is streamed in bounded
-/// pieces; on failure partial output remains for the caller to clean up.
+/// pieces.
 namespace bloodwalk
 
 pub fn ext_gpg(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
@@ -22,7 +22,10 @@ pub fn ext_gpg(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrR
     }
 
     let inf: DfResult = deflate_inflate_stream(data, start, outdir)
-    if !inf.ok || inf.out_len == 0u64 { return fail }
+    if !inf.ok || inf.out_len == 0u64 {
+        fail.write_failed = inf.write_failed
+        return fail
+    }
     let total_size: u64 = 2u64 + inf.consumed + 4u64
     ExtrResult { success: true, size: total_size, out_dir: outdir.clone(), do_not_recurse: false }
 }
