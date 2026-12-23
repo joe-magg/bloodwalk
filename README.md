@@ -14,6 +14,21 @@ Options match Binwalk 3.1.0. As upstream, many formats are extracted by external
 tools (`7z`, `tar`, `sasquatch`, `dtc`, ...); `-L` shows which. A format whose
 tool is missing is still identified, but its extraction fails.
 
+## Performance
+
+Against Binwalk 3.1.0 on a Ryzen 7 3700X, with 32 firmware images (2-42 MB):
+
+| | bloodwalk | Binwalk |
+|---|---|---|
+| Scan all | 0.75 s | 1.63 s |
+| Extract all (`-eM`) | 23.0 s | 70.8 s |
+| Highest memory, scanning | 35 MB | 72 MB |
+| Highest memory, extracting | 59 MB | 117 MB |
+
+Memory excludes the external tools, which take most of the remaining extraction
+time. Files are not kept in memory, so size matters little: a 2 GB image scans in
+about 14 MB. Scanning large LZMA streams is slower than Binwalk, by about 15%.
+
 ## Build
 
 Needs Blood 0.0.19 and Clang 16 or newer:
@@ -44,11 +59,13 @@ changes affect (`tests/t`), or in full (`tests/t --all`). It needs:
 - Files that make upstream loop forever or overflow its stack are handled or
   rejected.
 - An unreadable target exits 1 (upstream 0), and bad arguments exit 2.
+- RomFS symlinks that point outside the image are kept inside the extracted
+  files; upstream's then contain the path of the output directory.
 - The entropy graph has no text and is not rounded to whole bits.
 - Large files are memory mapped instead of read, so memory use stays small. The
   file must not be truncated while it is being scanned.
 
 ## License
 
-This is a port of Binwalk, whose MIT license and copyright notice are in
-`LICENSE-binwalk`.
+MIT, see `LICENSE`. This is a port of Binwalk, whose MIT license and copyright
+notice are in `LICENSE-binwalk`.
