@@ -99,7 +99,8 @@ priv fn jffs2_roundup(size: u64) -> Option<u64> {
 }
 
 /// Port of signatures/jffs2.rs jffs2_parser.
-pub fn sig_jffs2_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_jffs2_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     let MAX_PAGE_SIZE: u64 = 0x10000u64
     let MIN_VALID_NODE_COUNT: u64 = 2u64
 
@@ -127,6 +128,7 @@ pub fn sig_jffs2_parse(data: [u8], off: u64) -> Option<Hit> {
     // Manual overlapping scan equivalent to AhoCorasick over
     // &file_data[grep_offset..] with a single two-byte pattern.
     let pos: u64 = grep_offset
+    let released: u64 = pos
     let stop: bool = false
     while !stop && pos + 2u64 <= data.len() {
         if data[pos] == magic[0u64] && data[pos + 1u64] == magic[1u64] {
@@ -158,6 +160,10 @@ pub fn sig_jffs2_parse(data: [u8], off: u64) -> Option<Hit> {
             }
         }
         pos = pos + 1u64
+        if pos - released >= RELEASE_STEP {
+            release_pages(input)
+            released = pos
+        }
     }
 
     if node_count <= MIN_VALID_NODE_COUNT { return .None }

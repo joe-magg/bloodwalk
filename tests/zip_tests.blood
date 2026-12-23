@@ -127,7 +127,7 @@ test "minimal stored ZIP at nonzero offset parses with exact size and descriptio
     let zip: Vec<u8> = z_minimal_zip()
     assert zip.len() == 113u64
     let buf: Vec<u8> = z_prefixed(7u64, zip)
-    let hit = sig_zip_parse(buf.view_of(), 7u64)
+    let hit = parse_slice("zip", buf.view_of(), 7u64)
     let .Some(h) = hit else { assert false; return }
     assert h.name == "zip"
     assert h.offset == 7u64
@@ -151,7 +151,7 @@ test "EOCD comment length is included in the reported size" {
     out.push(0x79u8)
     out.push(0x7au8)
     assert out.len() == 116u64
-    let hit = sig_zip_parse(out.view_of(), 0u64)
+    let hit = parse_slice("zip", out.view_of(), 0u64)
     let .Some(h) = hit else { assert false; return }
     assert h.size == 116u64
     assert h.description == "ZIP archive, file count: 1, total size: 116 bytes"
@@ -172,7 +172,7 @@ test "no EOCD is rejected like zip_truncated.bin (3.1.0 has no fallback walk)" {
     z_push_bytes(mut buf, local1)
     z_push_bytes(mut buf, local2)
     z_push_bytes(mut buf, junk)
-    assert sig_zip_parse(buf.view_of(), 0u64) is .None
+    assert parse_slice("zip", buf.view_of(), 0u64) is .None
 }
 
 test "truncated EOCD header is rejected" {
@@ -182,7 +182,7 @@ test "truncated EOCD header is rejected" {
     let buf: Vec<u8> = z_prefixed(7u64, zip)
     let cut: u64 = 7u64 + 103u64
     let slice = buf.view_of()[0u64..cut]
-    assert sig_zip_parse(slice, 7u64) is .None
+    assert parse_slice("zip", slice, 7u64) is .None
 }
 
 test "EOCD with mismatched or zero entry counts is rejected" {
@@ -203,7 +203,7 @@ test "EOCD with mismatched or zero entry counts is rejected" {
     z_push_u32le(mut out, cd.len())
     z_push_u32le(mut out, local.len())
     z_push_u16le(mut out, 0u64)
-    assert sig_zip_parse(out.view_of(), 0u64) is .None
+    assert parse_slice("zip", out.view_of(), 0u64) is .None
 }
 
 test "garbage, bad magic and out-of-range offsets return None" {
@@ -213,34 +213,34 @@ test "garbage, bad magic and out-of-range offsets return None" {
         g.push(((i * 73u64 + 19u64) % 256u64).to_u8())
         i = i + 1u64
     }
-    assert sig_zip_parse(g.view_of(), 0u64) is .None
+    assert parse_slice("zip", g.view_of(), 0u64) is .None
     let empty: Vec<u8> = Vec.new<u8>()
-    assert sig_zip_parse(empty.view_of(), 0u64) is .None
+    assert parse_slice("zip", empty.view_of(), 0u64) is .None
     let zip: Vec<u8> = z_minimal_zip()
     // Reserved local-header flag bit (0x0080) must be clear.
     zip[6u64] = 0x80u8
-    assert sig_zip_parse(zip.view_of(), 0u64) is .None
+    assert parse_slice("zip", zip.view_of(), 0u64) is .None
     // Compression method 7 is not in the Rust allow-list.
     let zip2: Vec<u8> = z_minimal_zip()
     zip2[8u64] = 7u8
     zip2[9u64] = 0u8
-    assert sig_zip_parse(zip2.view_of(), 0u64) is .None
+    assert parse_slice("zip", zip2.view_of(), 0u64) is .None
     // 3.1.0 allow-list excludes 20 and 99.
     let zip3: Vec<u8> = z_minimal_zip()
     zip3[8u64] = 20u8
     zip3[9u64] = 0u8
-    assert sig_zip_parse(zip3.view_of(), 0u64) is .None
+    assert parse_slice("zip", zip3.view_of(), 0u64) is .None
     let zip4: Vec<u8> = z_minimal_zip()
     zip4[8u64] = 99u8
     zip4[9u64] = 0u8
-    assert sig_zip_parse(zip4.view_of(), 0u64) is .None
+    assert parse_slice("zip", zip4.view_of(), 0u64) is .None
     // 0 (stored) and 98 are in the 3.1.0 allow-list.
     let zip5: Vec<u8> = z_minimal_zip()
     zip5[8u64] = 98u8
     zip5[9u64] = 0u8
-    assert sig_zip_parse(zip5.view_of(), 0u64) is .Some(_)
+    assert parse_slice("zip", zip5.view_of(), 0u64) is .Some(_)
     // Offset past end of buffer must not trap.
-    assert sig_zip_parse(zip.view_of(), 5000u64) is .None
+    assert parse_slice("zip", zip.view_of(), 5000u64) is .None
 }
 
 test "truncated prefix loop never traps" {
@@ -249,7 +249,7 @@ test "truncated prefix loop never traps" {
     let cut: u64 = 0
     while cut <= buf.len() {
         let slice = buf.view_of()[0u64..cut]
-        let hit = sig_zip_parse(slice, 7u64)
+        let hit = parse_slice("zip", slice, 7u64)
         let ok = match hit {
             .Some(h) => {
                 // Only the complete archive contains a valid EOCD.
@@ -271,7 +271,7 @@ test "all offsets on a valid archive never trap and keep offset invariant" {
     let buf: Vec<u8> = z_prefixed(7u64, zip)
     let off: u64 = 0
     while off <= buf.len() {
-        let hit = sig_zip_parse(buf.view_of(), off)
+        let hit = parse_slice("zip", buf.view_of(), off)
         let ok = match hit {
             .Some(h) => h.name == "zip" && h.offset == off && h.size > 0u64 && h.confidence == CONF_HIGH,
             .None => true,

@@ -96,9 +96,10 @@ priv fn parse_eocd_header(data: [u8], pos: u64) -> Option<ZipEocdHeader> {
 
 /// Port of signatures/zip.rs (v3.1.0) find_zip_eof: scan from `off` to end of
 /// buffer for overlapping occurrences of b"PK\x05\x06\x00\x00\x00\x00".
-priv fn find_zip_eof(data: [u8], off: u64) -> Option<ZipEocdInfo> {
+priv fn find_zip_eof(input: std.ReadMap, off: u64) -> Option<ZipEocdInfo> {
+    let data: [u8] = input.view_of()
     let from: u64 = off
-    while find_from(data, from, b"PK\x05\x06\x00\x00\x00\x00") is .Some(pos) {
+    while find_input(input, from, b"PK\x05\x06\x00\x00\x00\x00") is .Some(pos) {
         if parse_eocd_header(data, pos) is .Some(eocd) {
             return .Some(ZipEocdInfo { eof: pos + eocd.size, file_count: eocd.file_count })
         }
@@ -107,13 +108,14 @@ priv fn find_zip_eof(data: [u8], off: u64) -> Option<ZipEocdInfo> {
     .None
 }
 
-pub fn sig_zip_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_zip_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     // First parse the local file header at the signature start.
     if !parse_zip_header(data, off) { return .None }
 
     // Then locate a valid EOCD after the local file entries; no fallback walk
     // in 3.1.0, so a truncated archive without EOCD is rejected.
-    let .Some(info) = find_zip_eof(data, off) else { return .None }
+    let .Some(info) = find_zip_eof(input, off) else { return .None }
 
     // EOCD was found at or after off; its size is at least 22, so
     // eof > off and result.size > 0.

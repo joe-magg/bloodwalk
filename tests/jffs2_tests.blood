@@ -101,7 +101,7 @@ test "jffs2 registers six node magic patterns" {
 test "jffs2 minimal valid little endian image at nonzero offset" {
     let base: u64 = 5u64
     let v: Vec<u8> = jffs2_t_valid(base, false)
-    match sig_jffs2_parse(v.view_of(), base) {
+    match parse_slice("jffs2", v.view_of(), base) {
         .Some(h) => {
             assert h.name == "jffs2"
             assert h.offset == base
@@ -116,7 +116,7 @@ test "jffs2 minimal valid little endian image at nonzero offset" {
 test "jffs2 minimal valid big endian image at nonzero offset" {
     let base: u64 = 7u64
     let v: Vec<u8> = jffs2_t_valid(base, true)
-    match sig_jffs2_parse(v.view_of(), base) {
+    match parse_slice("jffs2", v.view_of(), base) {
         .Some(h) => {
             assert h.name == "jffs2"
             assert h.offset == base
@@ -134,12 +134,12 @@ test "jffs2 rejects bad CRC, bad magic, too few nodes and oversized first node" 
     // Corrupt first node CRC field.
     let bad_crc: Vec<u8> = jffs2_t_valid(base, false)
     bad_crc[base + 8u64] = bad_crc[base + 8u64] ^ 1u8
-    assert sig_jffs2_parse(bad_crc.view_of(), base) is .None
+    assert parse_slice("jffs2", bad_crc.view_of(), base) is .None
 
     // Corrupt first node magic.
     let bad_magic: Vec<u8> = jffs2_t_valid(base, true)
     bad_magic[base] = 0x00u8
-    assert sig_jffs2_parse(bad_magic.view_of(), base) is .None
+    assert parse_slice("jffs2", bad_magic.view_of(), base) is .None
 
     // Only two valid nodes (node_count must be > 2).
     let two: Vec<u8> = jffs2_t_buf(base + 32u64)
@@ -150,7 +150,7 @@ test "jffs2 rejects bad CRC, bad magic, too few nodes and oversized first node" 
     }
     jffs2_t_write_node(mut two, base, 16u64, false)
     jffs2_t_write_node(mut two, base + 16u64, 16u64, false)
-    assert sig_jffs2_parse(two.view_of(), base) is .None
+    assert parse_slice("jffs2", two.view_of(), base) is .None
 
     // First node size rounds beyond EOF: first jffs2_eof >= len is rejected.
     let huge: Vec<u8> = jffs2_t_buf(base + 48u64)
@@ -160,12 +160,12 @@ test "jffs2 rejects bad CRC, bad magic, too few nodes and oversized first node" 
         k = k + 1u64
     }
     jffs2_t_write_node(mut huge, base, 100u64, false)
-    assert sig_jffs2_parse(huge.view_of(), base) is .None
+    assert parse_slice("jffs2", huge.view_of(), base) is .None
 
     // Corrupt second node CRC leaves only one valid node.
     let bad_second: Vec<u8> = jffs2_t_valid(base, false)
     bad_second[base + 16u64 + 8u64] = bad_second[base + 16u64 + 8u64] ^ 1u8
-    assert sig_jffs2_parse(bad_second.view_of(), base) is .None
+    assert parse_slice("jffs2", bad_second.view_of(), base) is .None
 }
 
 test "jffs2 stops scanning past MAX_PAGE_SIZE gap" {
@@ -182,7 +182,7 @@ test "jffs2 stops scanning past MAX_PAGE_SIZE gap" {
     jffs2_t_write_node(mut okv, base, 16u64, false)
     jffs2_t_write_node(mut okv, ok_gap, 12u64, false)
     jffs2_t_write_node(mut okv, ok_gap + 12u64, 12u64, false)
-    match sig_jffs2_parse(okv.view_of(), base) {
+    match parse_slice("jffs2", okv.view_of(), base) {
         .Some(h) => assert h.size == 16u64 + 0x10000u64 + 24u64,
         .None => assert false,
     }
@@ -199,7 +199,7 @@ test "jffs2 stops scanning past MAX_PAGE_SIZE gap" {
     jffs2_t_write_node(mut v, base, 16u64, false)
     jffs2_t_write_node(mut v, gap_start, 12u64, false)
     jffs2_t_write_node(mut v, gap_start + 12u64, 12u64, false)
-    assert sig_jffs2_parse(v.view_of(), base) is .None
+    assert parse_slice("jffs2", v.view_of(), base) is .None
 }
 
 test "jffs2 every truncated prefix returns None without trapping" {
@@ -209,15 +209,15 @@ test "jffs2 every truncated prefix returns None without trapping" {
     let full: u64 = base + 48u64
     let n: u64 = 0
     while n <= all.len() {
-        let r: Option<Hit> = sig_jffs2_parse(all[0u64..n], base)
+        let r: Option<Hit> = parse_slice("jffs2", all[0u64..n], base)
         if n < full {
             assert r is .None
         }
         n = n + 1u64
     }
     // Offset at/past EOF returns None.
-    assert sig_jffs2_parse(all, all.len()) is .None
-    assert sig_jffs2_parse(all, all.len() + 7u64) is .None
+    assert parse_slice("jffs2", all, all.len()) is .None
+    assert parse_slice("jffs2", all, all.len() + 7u64) is .None
 }
 
 test "jffs2 garbage returns none" {
@@ -227,6 +227,6 @@ test "jffs2 garbage returns none" {
         g[i] = ((i * 73u64 + 19u64) % 256u64).to_u8()
         i = i + 1u64
     }
-    assert sig_jffs2_parse(g.view_of(), 0u64) is .None
-    assert sig_jffs2_parse(g.view_of(), 5u64) is .None
+    assert parse_slice("jffs2", g.view_of(), 0u64) is .None
+    assert parse_slice("jffs2", g.view_of(), 5u64) is .None
 }

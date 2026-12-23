@@ -117,7 +117,7 @@ test "xz: magics register expected pattern" {
 test "xz: standalone valid stream reports exact size and description" {
     let s: Vec<u8> = xzw_fixture_s1()
     assert s.len() == 80u64
-    let hit = sig_xz_parse(s.view_of(), 0u64)
+    let hit = parse_slice("xz", s.view_of(), 0u64)
     let .Some(h) = hit else { assert false; return }
     assert h.name == "xz"
     assert h.offset == 0u64
@@ -129,7 +129,7 @@ test "xz: standalone valid stream reports exact size and description" {
 test "xz: valid stream at nonzero offset (with trailing garbage) keeps exact size" {
     let s: Vec<u8> = xzw_fixture_s1()
     let buf: Vec<u8> = xzw_embed(13u64, s.view_of(), 64u64, 0x55u8)
-    let hit = sig_xz_parse(buf.view_of(), 13u64)
+    let hit = parse_slice("xz", buf.view_of(), 13u64)
     let .Some(h) = hit else { assert false; return }
     assert h.offset == 13u64
     assert h.size == 80u64
@@ -140,7 +140,7 @@ test "xz: valid stream at nonzero offset (with trailing garbage) keeps exact siz
 test "xz: stream without block-header compressed sizes walks LZMA2 framing" {
     let s: Vec<u8> = xzw_fixture_nosizes()
     assert s.len() == 72u64
-    let hit = sig_xz_parse(s.view_of(), 0u64)
+    let hit = parse_slice("xz", s.view_of(), 0u64)
     let .Some(h) = hit else { assert false; return }
     assert h.size == 72u64
     assert h.description == "XZ compressed data, total size: 72 bytes"
@@ -152,12 +152,12 @@ test "xz: concatenated streams report only the first stream size (3.1.0)" {
     let s2: Vec<u8> = xzw_fixture_s2()
     let both: Vec<u8> = xzw_concat(s1.view_of(), s2.view_of())
     assert both.len() == 148u64
-    let hit = sig_xz_parse(both.view_of(), 0u64)
+    let hit = parse_slice("xz", both.view_of(), 0u64)
     let .Some(h) = hit else { assert false; return }
     assert h.size == 80u64
     assert h.description == "XZ compressed data, total size: 80 bytes"
     // The parser called at the second stream's magic reports that stream.
-    let hit2 = sig_xz_parse(both.view_of(), 80u64)
+    let hit2 = parse_slice("xz", both.view_of(), 80u64)
     let .Some(h2) = hit2 else { assert false; return }
     assert h2.offset == 80u64
     assert h2.size == 68u64
@@ -166,7 +166,7 @@ test "xz: concatenated streams report only the first stream size (3.1.0)" {
     let ns: Vec<u8> = xzw_fixture_nosizes()
     let mixed: Vec<u8> = xzw_concat(s1.view_of(), ns.view_of())
     assert mixed.len() == 152u64
-    let hit3 = sig_xz_parse(mixed.view_of(), 0u64)
+    let hit3 = parse_slice("xz", mixed.view_of(), 0u64)
     let .Some(h3) = hit3 else { assert false; return }
     assert h3.size == 80u64
     assert h3.description == "XZ compressed data, total size: 80 bytes"
@@ -177,27 +177,27 @@ test "xz: 3.1.0 has no malformed note; truncated tail of first stream is ignored
     let s2: Vec<u8> = xzw_fixture_s2()
     // First 12 bytes of s2: header valid, body truncated.
     let buf: Vec<u8> = xzw_concat(s1.view_of(), s2.view_of()[0u64..12u64])
-    let hit = sig_xz_parse(buf.view_of(), 0u64)
+    let hit = parse_slice("xz", buf.view_of(), 0u64)
     let .Some(h) = hit else { assert false; return }
     assert h.size == 80u64
     assert h.description == "XZ compressed data, total size: 80 bytes"
 
     // Header-only second stream has no valid footer -> None.
-    let .None = sig_xz_parse(buf.view_of(), 80u64) else { assert false; return }
+    let .None = parse_slice("xz", buf.view_of(), 80u64) else { assert false; return }
 }
 
 test "xz: truncated stream with no valid footer returns None (no malformed path)" {
     let s: Vec<u8> = xzw_fixture_s1()
-    let .None = sig_xz_parse(s.view_of()[0u64..12u64], 0u64) else { assert false; return }
-    let .None = sig_xz_parse(s.view_of()[0u64..40u64], 0u64) else { assert false; return }
-    let .None = sig_xz_parse(s.view_of()[0u64..79u64], 0u64) else { assert false; return }
-    let .None = sig_xz_parse(s.view_of()[0u64..11u64], 0u64) else { assert false; return }
+    let .None = parse_slice("xz", s.view_of()[0u64..12u64], 0u64) else { assert false; return }
+    let .None = parse_slice("xz", s.view_of()[0u64..40u64], 0u64) else { assert false; return }
+    let .None = parse_slice("xz", s.view_of()[0u64..79u64], 0u64) else { assert false; return }
+    let .None = parse_slice("xz", s.view_of()[0u64..11u64], 0u64) else { assert false; return }
 }
 
 test "xz: zero-uncompressed-byte stream is accepted (3.1.0 has no dry-run)" {
     let e: Vec<u8> = xzw_fixture_empty()
     assert e.len() == 32u64
-    let hit = sig_xz_parse(e.view_of(), 0u64)
+    let hit = parse_slice("xz", e.view_of(), 0u64)
     let .Some(h) = hit else { assert false; return }
     assert h.offset == 0u64
     assert h.size == 32u64
@@ -208,17 +208,17 @@ test "xz: zero-uncompressed-byte stream is accepted (3.1.0 has no dry-run)" {
 test "xz: bad header CRC rejected; bad magic with valid CRC accepted via footer scan" {
     let b: Vec<u8> = xzw_fixture_s1()
     b[8u64] = b[8u64] ^ 0x01u8
-    let .None = sig_xz_parse(b.view_of(), 0u64) else { assert false; return }
+    let .None = parse_slice("xz", b.view_of(), 0u64) else { assert false; return }
 
     let b2: Vec<u8> = xzw_fixture_s1()
     b2[6u64] = 0x02u8
-    let .None = sig_xz_parse(b2.view_of(), 0u64) else { assert false; return }
+    let .None = parse_slice("xz", b2.view_of(), 0u64) else { assert false; return }
 
     // 3.1.0 parse_xz_header never compares magic_p1/magic_p2, only the flags
     // CRC, and xz_stream_size accepts the first valid footer.
     let b3: Vec<u8> = xzw_fixture_s1()
     b3[0u64] = 0x00u8
-    let hit = sig_xz_parse(b3.view_of(), 0u64)
+    let hit = parse_slice("xz", b3.view_of(), 0u64)
     let .Some(h) = hit else { assert false; return }
     assert h.size == 80u64
     assert h.description == "XZ compressed data, total size: 80 bytes"
@@ -229,7 +229,7 @@ test "xz: structurally corrupt stream with valid footer accepted (3.1.0 footer s
     // Corrupt the block header (structural walker rejects the block CRC),
     // but leave the stream footer intact; 3.1.0 only checks header + footer.
     b[17u64] = b[17u64] ^ 0xFFu8
-    let hit = sig_xz_parse(b.view_of(), 0u64)
+    let hit = parse_slice("xz", b.view_of(), 0u64)
     let .Some(h) = hit else { assert false; return }
     assert h.size == 80u64
     assert h.description == "XZ compressed data, total size: 80 bytes"
@@ -239,7 +239,7 @@ test "xz: embedded at 4097 with short remainder accepted (no is_offset_safe quir
     let s: Vec<u8> = xzw_fixture_s1()
     let short: Vec<u8> = xzw_embed(4097u64, s.view_of(), 10u64, 0xCCu8)
     assert short.len() == 4187u64
-    let hit = sig_xz_parse(short.view_of(), 4097u64)
+    let hit = parse_slice("xz", short.view_of(), 4097u64)
     let .Some(h) = hit else { assert false; return }
     assert h.offset == 4097u64
     assert h.size == 80u64
@@ -250,13 +250,13 @@ test "xz: embedded at 4097 with short remainder accepted (no is_offset_safe quir
     // are accepted identically in 3.1.0.
     let edge_no: Vec<u8> = xzw_embed(4097u64, s.view_of(), 4017u64, 0xCCu8)
     assert edge_no.len() == 8194u64
-    let hit2 = sig_xz_parse(edge_no.view_of(), 4097u64)
+    let hit2 = parse_slice("xz", edge_no.view_of(), 4097u64)
     let .Some(h2) = hit2 else { assert false; return }
     assert h2.size == 80u64
 
     let edge_yes: Vec<u8> = xzw_embed(4097u64, s.view_of(), 4018u64, 0xCCu8)
     assert edge_yes.len() == 8195u64
-    let hit3 = sig_xz_parse(edge_yes.view_of(), 4097u64)
+    let hit3 = parse_slice("xz", edge_yes.view_of(), 4097u64)
     let .Some(h3) = hit3 else { assert false; return }
     assert h3.size == 80u64
 }
@@ -265,7 +265,7 @@ test "xz: embedded at 4097 with large remainder accepted with exact size" {
     let s: Vec<u8> = xzw_fixture_s1()
     let buf: Vec<u8> = xzw_embed(4097u64, s.view_of(), 4200u64, 0xCCu8)
     assert buf.len() == 8377u64
-    let hit = sig_xz_parse(buf.view_of(), 4097u64)
+    let hit = parse_slice("xz", buf.view_of(), 4097u64)
     let .Some(h) = hit else { assert false; return }
     assert h.offset == 4097u64
     assert h.size == 80u64
@@ -280,7 +280,7 @@ test "xz: prefix truncation loop never traps" {
     let n: u64 = 0u64
     while n <= buf.len() {
         let slice = buf.view_of()[0u64..n]
-        let hit = sig_xz_parse(slice, 5u64)
+        let hit = parse_slice("xz", slice, 5u64)
         if n < 85u64 {
             let .None = hit else { assert false; return }
         } else {
@@ -300,11 +300,11 @@ test "xz: garbage and out-of-bounds input return None safely" {
         g.push(((i * 37u64 + 11u64) % 256u64).to_u8())
         i = i + 1u64
     }
-    assert sig_xz_parse(g.view_of(), 0u64) is .None
+    assert parse_slice("xz", g.view_of(), 0u64) is .None
     let empty: Vec<u8> = Vec.new<u8>()
-    assert sig_xz_parse(empty.view_of(), 0u64) is .None
+    assert parse_slice("xz", empty.view_of(), 0u64) is .None
     let s: Vec<u8> = xzw_fixture_s1()
-    assert sig_xz_parse(s.view_of(), 80u64) is .None
-    assert sig_xz_parse(s.view_of(), 1000000u64) is .None
-    assert sig_xz_parse(s.view_of(), 0xffffffffffffffffu64) is .None
+    assert parse_slice("xz", s.view_of(), 80u64) is .None
+    assert parse_slice("xz", s.view_of(), 1000000u64) is .None
+    assert parse_slice("xz", s.view_of(), 0xffffffffffffffffu64) is .None
 }

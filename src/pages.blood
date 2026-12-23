@@ -65,3 +65,21 @@ pub fn carve_input(root: str, filename: str, input: std.ReadMap, off: u64, size:
         true
     } catch { std.sys.IoError { .. } => false }
 }
+
+/// `find_from` for searches that may run through a large input.
+pub fn find_input(input: std.ReadMap, from: u64, pat: [u8]) -> Option<u64> {
+    let data: [u8] = input.view_of()
+    let at: u64 = from
+    while at < data.len() && data.len() - at > RELEASE_STEP {
+        let stop: u64 = at + RELEASE_STEP
+        if find_from(data[0u64..stop], at, pat) is .Some(found) {
+            // Callers may take many short hops through the file.
+            if found / RELEASE_STEP != from / RELEASE_STEP { release_pages(input) }
+            return .Some(found)
+        }
+        release_pages(input)
+        // A match may straddle the boundary.
+        at = stop - (pat.len() - 1u64)
+    }
+    find_from(data, at, pat)
+}

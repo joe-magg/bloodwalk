@@ -18,10 +18,11 @@ pub fn sig_xz_magics() -> Vec<Magic> {
     t
 }
 
-priv fn xz_stream_size(data: [u8], base: u64) -> Option<u64> {
+priv fn xz_stream_size(input: std.ReadMap, base: u64) -> Option<u64> {
+    let data: [u8] = input.view_of()
     // The footer magic ends the 12-byte footer, which is aligned to 4 bytes.
     let from: u64 = base + 10u64
-    while find_from(data, from, b"YZ") is .Some(p) {
+    while find_input(input, from, b"YZ") is .Some(p) {
         let footer: u64 = p - 10u64
         if (footer - base) % 4u64 == 0u64 {
             let .Some(stored) = get_u32le(data, footer) else { return .None }
@@ -32,7 +33,8 @@ priv fn xz_stream_size(data: [u8], base: u64) -> Option<u64> {
     .None
 }
 
-pub fn sig_xz_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_xz_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     if off >= data.len() { return .None }
     if !has_bytes(data, off, 12u64) { return .None }
     let .Some(stored_crc) = get_u32le(data, off + 8u64) else { return .None }
@@ -40,7 +42,7 @@ pub fn sig_xz_parse(data: [u8], off: u64) -> Option<Hit> {
 
     let base: u64 = off + 12u64
     if base >= data.len() { return .None }
-    let .Some(stream_data_size) = xz_stream_size(data, base) else { return .None }
+    let .Some(stream_data_size) = xz_stream_size(input, base) else { return .None }
     let total: u64 = 12u64 + stream_data_size
     .Some(Hit {
         name: "xz",

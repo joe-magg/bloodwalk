@@ -565,17 +565,20 @@ priv fn lzdec_compact(mut d: LzDec) {
 /// Longest match, plus what a copy of it may write past its end.
 priv const LZD_SLACK: u64 = 320u64
 
-/// Make room for at least `n` more bytes and the slack. Doubling keeps small
-/// streams with large dictionaries cheap.
+/// Make room for at least `n` more bytes and the slack. Streams that prove
+/// longer than a small first window get their full one, up to a point: unused
+/// room is only address space, while growing in steps would copy the window.
 @overflow(wrap)
 priv fn lzdec_grow(mut d: LzDec, n: u64) {
     let least: u64 = d.fill + n + LZD_SLACK
-    if d.win.len() >= least { return }
-    let size: u64 = d.win.len() * 2u64
-    if size < 65536u64 { size = 65536u64 }
+    let old: u64 = d.win.len()
+    if old >= least { return }
+    let size: u64 = if old == 0u64 { 65536u64 } else if old < 67108864u64 { 67108864u64 } else { old * 2u64 }
     if size > d.compact_limit + 2u64 * LZD_SLACK { size = d.compact_limit + 2u64 * LZD_SLACK }
     if size < least { size = least }
-    std.Vec.resize_u8(mut d.win, size, 0u8)
+    let bigger: Vec<u8> = Vec.zeroed_u8(size)
+    std.Vec.copy_from_slice(mut bigger, 0u64, d.win[0u64..d.fill], 0u64, d.fill)
+    d.win = bigger
 }
 
 /// Copy a match of `len` bytes from `dist` back, in steps that may write up to

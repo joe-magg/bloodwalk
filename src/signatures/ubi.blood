@@ -129,7 +129,8 @@ priv fn ubi_parse_volume_header(data: [u8], off: u64) -> bool {
 }
 
 /// Port of signatures/ubi.rs get_ubi_image_size over data[off..].
-priv fn ubi_image_size(data: [u8], off: u64) -> Option<u64> {
+priv fn ubi_image_size(input: std.ReadMap, off: u64) -> Option<u64> {
+    let data: [u8] = input.view_of()
     let vol_magic: Vec<u8> = ubi_vol_magic_bytes()
 
     let block_count: u64 = 0u64
@@ -141,7 +142,7 @@ priv fn ubi_image_size(data: [u8], off: u64) -> Option<u64> {
 
     // Overlapping scan for every "UBI!\x01" occurrence.
     let from: u64 = off
-    while find_from(data, from, vol_magic.view_of()) is .Some(at) {
+    while find_input(input, from, vol_magic.view_of()) is .Some(at) {
         let pos: u64 = at - off
         if ubi_parse_volume_header(data, off + pos) {
             block_count = block_count + 1u64
@@ -187,7 +188,8 @@ priv fn ubi_image_size(data: [u8], off: u64) -> Option<u64> {
 }
 
 /// Port of signatures/ubi.rs ubi_parser.
-pub fn sig_ubi_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_ubi_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     if off >= data.len() { return .None }
     let .Some(ec) = ubi_parse_ec_header(data, off) else { return .None }
 
@@ -195,7 +197,7 @@ pub fn sig_ubi_parse(data: [u8], off: u64) -> Option<Hit> {
     // Rust: file_data.len() > offset + data_offset (and same for volume).
     if !(ec.data_offset < avail && ec.volume_offset < avail) { return .None }
 
-    let .Some(image_size) = ubi_image_size(data, off) else { return .None }
+    let .Some(image_size) = ubi_image_size(input, off) else { return .None }
     let desc: str = "UBI image, version: ${ec.version}, image size: ${image_size} bytes"
     .Some(Hit {
         name: "ubi",
