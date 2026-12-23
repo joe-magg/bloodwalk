@@ -40,3 +40,62 @@ test "ac without patterns or matches finds nothing" {
     assert act_find(["XYZ"], "ABCABC", 0u64) == ""
     assert act_find(["XYZ"], "", 0u64) == ""
 }
+
+/// The definition: at each byte, every pattern ending there, longest first.
+priv fn act_naive(ms: [Magic], data: [u8]) -> Vec<(u64, u64)> {
+    let res: Vec<(u64, u64)> = Vec.new<(u64, u64)>()
+    for end in 1u64..data.len() + 1u64 {
+        for back in 0u64..8u64 {
+            let len: u64 = 8u64 - back
+            if len > end { continue }
+            for pi in 0u64..ms.len() {
+                if ms[pi].pat.len() == len && data[end - len..end] == ms[pi].pat.view_of() { res.push((end - len, pi)) }
+            }
+        }
+    }
+    res
+}
+
+test "ac agrees with a naive search, however the data is split" {
+    let state: u64 = 7u64
+    for round in 0u64..300u64 {
+        // Few distinct bytes, so that matches, near misses and runs are common.
+        let span: u64 = 2u64 + round % 3u64
+        let shortest: u64 = 1u64 + round % 2u64
+        let ms: Vec<Magic> = Vec.new<Magic>()
+        for _p in 0u64..1u64 + round % 7u64 {
+            let pat: Vec<u8> = Vec.new<u8>()
+            state = (state * 1103515245u64 + 12345u64) & 4294967295u64
+            for _b in 0u64..shortest + (state >> 16u64) % (9u64 - shortest) {
+                state = (state * 1103515245u64 + 12345u64) & 4294967295u64
+                pat.push(((state >> 16u64) % span).to_u8())
+            }
+            ms.push(mk_magic("p", pat))
+        }
+        let data: Vec<u8> = Vec.new<u8>()
+        for _b in 0u64..200u64 {
+            state = (state * 1103515245u64 + 12345u64) & 4294967295u64
+            let run: u64 = if (state >> 20u64) % 16u64 == 0u64 { 20u64 } else { 1u64 }
+            for _r in 0u64..run { data.push(((state >> 16u64) % (span + 1u64)).to_u8()) }
+        }
+        let ac: AcState = ac_build(ms.view_of())
+        let expected: Vec<(u64, u64)> = act_naive(ms.view_of(), data.view_of())
+        assert ac_find_all(data.view_of(), ac, 0u64) == expected
+
+        // As the scanner does: stop at an arbitrary point and carry the state on.
+        let cut: u64 = (state >> 16u64) % data.len()
+        let got: Vec<(u64, u64)> = Vec.new<(u64, u64)>()
+        let i: u64 = 0u64
+        let node: u64 = 0u64
+        for stop in [cut, data.len()] {
+            while i < stop {
+                let (at, reached): (u64, u64) = ac_advance(data[0u64..stop], ac, i, node)
+                node = reached
+                i = at + 1u64
+                if at >= stop { i = stop; break }
+                for pi in ac.out[node].view_of() { got.push((i - ac.pat_len[pi], pi)) }
+            }
+        }
+        assert got == expected
+    }
+}

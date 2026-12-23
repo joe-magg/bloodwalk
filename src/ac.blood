@@ -18,9 +18,20 @@ pub struct AcEdge {
 /// state, with failure links already folded in. `out[state]` lists the patterns
 /// ending there, longest first (own patterns, then those of the failure state),
 /// which is the order the Rust `aho-corasick` crate reports them.
+///
+/// Following the table is slow, because each step waits for the one before it.
+/// So where no pattern is under way (`kind` is AC_SHALLOW: at most one byte
+/// matched), the search skips to the next two bytes that start a pattern, whose
+/// bits are set in `pairs`; `mids` does the same for bytes two and three.
+priv const AC_DEEP: u8 = 0u8
+priv const AC_SHALLOW: u8 = 1u8
+priv const AC_ACCEPT: u8 = 2u8
+
 pub struct AcState {
     next: Vec<u32>
-    accepts: Vec<bool>
+    kind: Vec<u8>
+    pairs: [u8; 8192]
+    mids: [u8; 8192]
     out: Vec<Vec<u64>>
     pat_len: Vec<u64>
 }
@@ -145,26 +156,104 @@ pub fn ac_build(magics: [Magic]) -> AcState {
         while c < 256u64 { next[row + c] = next[frow + c]; c = c + 1u64 }
         for e in goto[st].view_of() { next[row + e.b.to_u64()] = e.to.to_u32() }
     }
-    let accepts: Vec<bool> = Vec.with_capacity<bool>(nstates)
-    for o in out.view_of() { accepts.push(o.len() > 0u64) }
+    let kind: Vec<u8> = Vec.filled<u8>(nstates, AC_DEEP)
+    kind[0] = AC_SHALLOW
+    let pairs: [u8; 8192] = [0u8; 8192]
+    let mids: [u8; 8192] = [0u8; 8192]
+    for first in goto[0].view_of() {
+        kind[first.to] = AC_SHALLOW
+        if out[first.to].len() > 0u64 {
+            // A one-byte pattern may be followed by anything. (None exist now.)
+            for second in 0u64..256u64 {
+                let p: u64 = first.b.to_u64() | (second << 8u64)
+                pairs[p >> 3u64] = pairs[p >> 3u64] | (1u64 << (p & 7u64)).to_u8()
+            }
+            mids = [255u8; 8192]
+        }
+        for second in goto[first.to].view_of() {
+            let p: u64 = first.b.to_u64() | (second.b.to_u64() << 8u64)
+            pairs[p >> 3u64] = pairs[p >> 3u64] | (1u64 << (p & 7u64)).to_u8()
+            for third in 0u64..256u64 {
+                // A two-byte pattern may be followed by anything.
+                if out[second.to].len() == 0u64 && ac_edge_find(goto[second.to].view_of(), third.to_u8()) is .None { continue }
+                let m: u64 = second.b.to_u64() | (third << 8u64)
+                mids[m >> 3u64] = mids[m >> 3u64] | (1u64 << (m & 7u64)).to_u8()
+            }
+        }
+    }
+    for st in 0u64..nstates { if out[st].len() > 0u64 { kind[st] = AC_ACCEPT } }
 
-    AcState { next: next, accepts: accepts, out: out, pat_len: pat_len }
+    AcState { next: next, kind: kind, pairs: pairs, mids: mids, out: out, pat_len: pat_len }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn ac_pair(pairs: [u8; 8192], word: u64, shift: u64) -> u64 {
+    let p: u64 = (word >> shift) & 0xFFFFu64
+    (pairs[p >> 3u64].to_u64() >> (p & 7u64)) & 1u64
+}
+
+/// First position from `from` where a pattern may start, judging by its first
+/// three bytes; near the end of `data` by two, and failing that the last byte.
+@overflow(wrap)
+priv fn ac_next_start(data: [u8], ac: AcState, from: u64) -> u64 {
+    let n: u64 = data.len()
+    let i: u64 = from
+    while i + 10u64 <= n {
+        let even: u64 = std.bytes.load_u64_le(data, i)
+        let odd: u64 = std.bytes.load_u64_le(data, i + 1u64)
+        let found: u64 = ac_pair(ac.pairs, even, 0u64) | (ac_pair(ac.pairs, odd, 0u64) << 1u64)
+            | (ac_pair(ac.pairs, even, 16u64) << 2u64) | (ac_pair(ac.pairs, odd, 16u64) << 3u64)
+            | (ac_pair(ac.pairs, even, 32u64) << 4u64) | (ac_pair(ac.pairs, odd, 32u64) << 5u64)
+            | (ac_pair(ac.pairs, even, 48u64) << 6u64) | (ac_pair(ac.pairs, odd, 48u64) << 7u64)
+        while found != 0u64 {
+            let at: u64 = i + found.trailing_zeros()
+            if ac_pair(ac.mids, data[at + 1u64].to_u64() | (data[at + 2u64].to_u64() << 8u64), 0u64) != 0u64 { return at }
+            found = found & (found - 1u64)
+        }
+        i = i + 8u64
+    }
+    while i + 2u64 <= n {
+        if ac_pair(ac.pairs, data[i].to_u64() | (data[i + 1u64].to_u64() << 8u64), 0u64) != 0u64 { return i }
+        i = i + 1u64
+    }
+    i
+}
+
+/// End of the run of `b` that starts at `from`.
+@overflow(wrap)
+priv fn ac_run_end(data: [u8], from: u64, b: u8) -> u64 {
+    let same: u64 = b.to_u64() * 0x0101010101010101u64
+    let i: u64 = from
+    while i + 8u64 <= data.len() && std.bytes.load_u64_le(data, i) == same { i = i + 8u64 }
+    while i < data.len() && data[i] == b { i = i + 1u64 }
+    i
 }
 
 /// Run the automaton from byte `from` in state `node` to the next byte where at
 /// least one pattern ends. Returns that byte's index and the state reached, or
 /// `(data.len(), node)` when the input is exhausted.
+@overflow(wrap)
 pub fn ac_advance(data: [u8], ac: AcState, from: u64, node: u64) -> (u64, u64) {
     let i: u64 = from
     let s: u64 = node
     let n: u64 = data.len()
     let next: [u32] = ac.next.view_of()
+    let kind: [u8] = ac.kind.view_of()
     while i < n {
-        s = next[s * 256u64 + data[i].to_u64()].to_u64()
-        // Accepting states are flagged in a table rather than by asking
-        // `out[s].len()`, which would chase a pointer for every input byte.
-        if ac.accepts[s] { return (i, s) }
-        i = i + 1u64
+        if kind[s] == AC_SHALLOW {
+            // A one-byte match is found again by starting over at that byte.
+            i = ac_next_start(data, ac, if s == 0u64 { i } else { i - 1u64 })
+            s = next[data[i].to_u64()].to_u64()
+            if kind[s] == AC_ACCEPT { return (i, s) }
+            i = i + 1u64
+            if i >= n { break }
+        }
+        let to: u64 = next[s * 256u64 + data[i].to_u64()].to_u64()
+        if kind[to] == AC_ACCEPT { return (i, to) }
+        // Long runs of one byte, usually padding, settle in one state.
+        i = if to == s { ac_run_end(data, i, data[i]) } else { i + 1u64 }
+        s = to
     }
     (n, s)
 }
