@@ -757,10 +757,6 @@ priv fn run_entropy(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
 priv fn write_log(o: Options, entries: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     if o.log_file.len() == 0u64 { return true }
     let text: str = json_log(entries)
-    if o.log_file == "-" {
-        emit("${text}\n")
-        return true
-    }
     if write_user_file(o.log_file.clone(), std.bytes.of_str(text).view_of()) { return true }
     eemit("error: failed to write log ${o.log_file}\n")
     false

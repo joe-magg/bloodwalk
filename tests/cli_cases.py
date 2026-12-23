@@ -7,7 +7,7 @@ GZ, ZIP, TAR, ELF, PNG = (os.path.join(C, n) for n in ("gzip.gz", "zipdeflate.zi
 
 # Arguments, then the exit codes (bloodwalk, oracle) when they differ on purpose.
 SAME = [
-    ([ZIP],), ([ELF],), (["-Me", ELF],), (["-e", PNG],), (["-e", "-C", "out", GZ],), (["-q", GZ],),
+    ([ZIP],), ([ELF],), (["-Me", ELF],), (["-e", PNG],), (["-e", "-C", "out", GZ],), (["-q", GZ],), (["-q", "-l", "-", GZ],),
     ([GZ, "-y", "GZIP"],), ([GZ, "-x", "gzip,zip"],), (["-a", GZ],), (["-t4", GZ],), (["--", GZ],),
     (["-L"],), (["-qL"],), (["-E", GZ],), (["-eM", ZIP],), (["--search-all", "--quiet", GZ],),
     (["--bad", GZ],), (["--carve", GZ],), (["--stdin"],), (["-E", "--png", "x", GZ],), (["-x", "a", "-y", "b", GZ],), (["-eE", GZ],), (["-q", "-q", GZ],), ([GZ, ZIP],),

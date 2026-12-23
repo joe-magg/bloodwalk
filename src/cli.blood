@@ -4,7 +4,7 @@ namespace bloodwalk
 
 pub const VERSION: str = "bloodwalk 0.1.0"
 
-pub const HELP: str = "Analyzes data for embedded file types (Binwalk v3.1.0 in Blood)\n\nUsage: bloodwalk [OPTIONS] [FILE_NAME]\n\nArguments:\n  [FILE_NAME]  Path to the file to analyze\n\nOptions:\n  -L, --list                   List supported signatures and extractors\n  -q, --quiet                  Suppress output to stdout\n  -v, --verbose                During recursive extraction display *all* results\n  -e, --extract                Automatically extract known file types\n  -M, --matryoshka             Recursively scan extracted files\n  -a, --search-all             Search for all signatures at all offsets\n  -E, --entropy                Plot the entropy of the specified file\n  -l, --log <LOG>              Log JSON results to a file ('-' for stdout)\n  -t, --threads <THREADS>      Manually specify the number of threads to use\n  -x, --exclude <EXCLUDE>...   Do not scan for these signatures\n  -y, --include <INCLUDE>...   Only scan for these signatures\n  -C, --directory <DIRECTORY>  Extract files/folders to a custom directory [default: extractions]\n  -h, --help                   Print help\n  -V, --version                Print version\n"
+pub const HELP: str = "Analyzes data for embedded file types (Binwalk v3.1.0 in Blood)\n\nUsage: bloodwalk [OPTIONS] [FILE_NAME]\n\nArguments:\n  [FILE_NAME]  Path to the file to analyze\n\nOptions:\n  -L, --list                   List supported signatures and extractors\n  -q, --quiet                  Suppress output to stdout\n  -v, --verbose                During recursive extraction display *all* results\n  -e, --extract                Automatically extract known file types\n  -M, --matryoshka             Recursively scan extracted files\n  -a, --search-all             Search for all signatures at all offsets\n  -E, --entropy                Plot the entropy of the specified file\n  -l, --log <LOG>              Log JSON results to a file\n  -t, --threads <THREADS>      Manually specify the number of threads to use\n  -x, --exclude <EXCLUDE>...   Do not scan for these signatures\n  -y, --include <INCLUDE>...   Only scan for these signatures\n  -C, --directory <DIRECTORY>  Extract files/folders to a custom directory [default: extractions]\n  -h, --help                   Print help\n  -V, --version                Print version\n"
 
 pub struct Options {
     quiet: bool = false
@@ -131,7 +131,7 @@ pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
                             values.push(args[i].clone())
                             i = i + 1u64
                         }
-                        // '-' (stdout) is a legal value for --log.
+                        // '-' is a legal value: for --log, a file of that name.
                         if values.len() == 0u64 && i < args.len() && args[i] == "-" {
                             values.push("-")
                             i = i + 1u64
