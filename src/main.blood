@@ -724,57 +724,21 @@ pub fn signature_list_text(width: u64, color: bool) -> str {
 }
 
 
-pub fn read_all_stdin() -> std.bytes.Bytes needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let b: std.bytes.Bytes = std.bytes.Bytes.new()
-    while try { std.sys.Stdio.read_in(mut b)? } catch { e => fail e } > 0u64 {}
-    b
-}
-
-/// Carve known hits and the unknown gaps between them to
-/// `<prefix>_<offset>_<name>.raw` files. Returns how many were written.
-pub fn carve_blocks(input: std.ReadMap, hits: [Hit], prefix: str) -> u64 needs { std.sys.Fs } {
-    let count: u64 = 0u64
-    let last_end: u64 = 0u64
-    for h in hits {
-        if h.offset > last_end { count = count + carve_one(input, prefix, "unknown", last_end, h.offset) }
-        let end: u64 = h.offset + h.size
-        count = count + carve_one(input, prefix, h.name, h.offset, end)
-        if end > last_end { last_end = end }
-    }
-    count + carve_one(input, prefix, "unknown", last_end, input.len())
-}
-
-priv fn carve_one(input: std.ReadMap, prefix: str, name: str, start: u64, end: u64) -> u64 needs { std.sys.Fs } {
-    if end <= start || end > input.len() { return 0u64 }
-    if carve_input("/", "${prefix}_${start}_${name}.raw", input, start, end - start) { 1u64 } else { 0u64 }
-}
-
 /// Close with `close_input`.
-priv fn read_input(use_stdin: bool, path: str) -> Option<std.ReadMap> needs { std.sys.Fs, std.sys.Stdio } {
-    try {
-        if use_stdin { .Some(std.ReadMap.from_bytes(read_all_stdin()?)) } else { .Some(open_input(path)?) }
-    } catch { std.sys.IoError { .. } => .None }
-}
-
-/// Save standard input as `<dir>/stdin`; fails if that already exists.
-priv fn save_stdin(dir: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
-    let .Some(data) = read_input(true, "") else { return .None }
-    let saved: bool = write_file_under(dir, "stdin", data.view_of())
-    close_input(move data)
-    if saved { .Some(safe_join(dir, "stdin")) } else { .None }
+priv fn read_input(path: str) -> Option<std.ReadMap> needs { std.sys.Fs } {
+    try { .Some(open_input(path)?) } catch { std.sys.IoError { .. } => .None }
 }
 
 /// `-E`: plot the file's entropy and log the blocks.
 priv fn run_entropy(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if !o.quiet { emit("Calculating file entropy...") }
-    let .Some(data) = read_input(o.use_stdin, o.file_name.clone()) else {
+    let .Some(data) = read_input(o.file_name.clone()) else {
         eemit("error: failed to read ${o.file_name}\n")
         return 1u8
     }
-    let input_name: str = if o.use_stdin { "stdin" } else { path_basename(o.file_name) }
     defer close_input(move data)
-    let png: str = if o.png_file.len() > 0u64 { o.png_file.clone() } else { "${input_name}.png" }
-    // Upstream refuses to overwrite its default output name too.
+    let png: str = "${path_basename(o.file_name)}.png"
+    // Like upstream, never overwrite.
     if std.sys.Fs.exists(png.clone()) ?? true {
         eemit("error: cannot create entropy graph ${png}: file exists\n")
         return 1u8
@@ -851,12 +815,12 @@ priv fn earlier_extraction(kept: [(u64, HitExtraction)], hit: Hit) -> Option<Hit
     .None
 }
 
-/// Scan, and optionally carve and extract, one file. `source` is what to read;
+/// Scan, and optionally extract, one file. `source` is what to read;
 /// `file_path` names the outputs (they differ only for the first file). Hits
 /// have distinct offsets, hence distinct output directories, so up to `jobs`
 /// are extracted at once.
-priv fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, use_stdin: bool, jobs: u64) -> Analysis needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
-    let .Some(data) = read_input(use_stdin, source.clone()) else {
+priv fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, jobs: u64) -> Analysis needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
+    let .Some(data) = read_input(source.clone()) else {
         return Analysis { readable: false, hits: Vec.new<Hit>(), statuses: Vec.new<HitExtraction>() }
     }
     // Extractions the scan has already done, by offset.
@@ -876,7 +840,6 @@ priv fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, 
         }
     } else { scan_input(state, data) }
     release_pages(data)
-    if o.carve { let _ = carve_blocks(data, hits.view_of(), file_path.clone()) }
     // The scan can still reject a hit after its parser accepted it.
     let unused: Vec<str> = Vec.new<str>()
     for i in 0u64..kept.len() {
@@ -902,7 +865,7 @@ priv fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, 
 
 /// Analyze `files` using up to `--threads` workers in total: across files when
 /// there are many, within each file when there are few.
-priv fn analyze_all(state: ScanState, o: Options, sources: [str], files: [str], use_stdin: bool) -> Vec<Analysis> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
+priv fn analyze_all(state: ScanState, o: Options, sources: [str], files: [str]) -> Vec<Analysis> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
     // Each worker holds a file and decoder windows in memory. A few large files
     // gain nothing beyond four workers; many small ones do.
     let width: u64 = std.tasks.Tasks.width()
@@ -914,7 +877,7 @@ priv fn analyze_all(state: ScanState, o: Options, sources: [str], files: [str], 
         loop {
             let i: u64 = next.fetch_add(1u64, std.sync.Ordering.Relaxed)
             if i >= files.len() { break }
-            done.push((i, analyze_file(state, o, sources[i], files[i], use_stdin, jobs)))
+            done.push((i, analyze_file(state, o, sources[i], files[i], jobs)))
         }
         done
     })
@@ -930,22 +893,15 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
     }
     if o.entropy { return run_entropy(o) }
 
-    let input_path: str = display_file_path(if o.use_stdin { "stdin" } else { o.file_name.clone() })
+    let input_path: str = display_file_path(o.file_name.clone())
     let top_path: str = input_path.clone()
-    let from_stdin: bool = o.use_stdin
-    if o.extract || o.carve {
-        // Extractors need a file to point at, so standard input becomes one.
+    if o.extract {
         let dir: str = display_file_path(o.directory.clone())
-        let base_opt: Option<str> = if from_stdin { save_stdin(dir) } else { init_extraction_directory(dir, input_path.clone()) }
-        let .Some(base) = base_opt else {
+        let .Some(base) = init_extraction_directory(dir, input_path.clone()) else {
             eemit("error: failed to initialize extraction directory ${o.directory}: it is not writable or already has results for this file\n")
             return 1u8
         }
         top_path = base
-        if from_stdin {
-            input_path = top_path.clone()
-            from_stdin = false
-        }
     }
 
     let state: ScanState = scan_state_new(o.include.view_of(), o.exclude.view_of(), o.search_all)
@@ -959,7 +915,7 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
         // results come back in queue order, which keeps output deterministic.
         let batch: Vec<str> = queue[file_count..].to_vec()
         let sources: Vec<str> = if file_count == 0u64 { [input_path.clone()] } else { batch.clone() }
-        let results: Vec<Analysis> = analyze_all(state, o, sources.view_of(), batch.view_of(), from_stdin && file_count == 0u64)
+        let results: Vec<Analysis> = analyze_all(state, o, sources.view_of(), batch.view_of())
         for i in 0u64..batch.len() {
             let first: bool = file_count == 0u64
             file_count = file_count + 1u64

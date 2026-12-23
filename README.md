@@ -47,7 +47,6 @@ changes affect (`tests/t`), or in full (`tests/t --all`). It needs:
 - The entropy graph has no text and is not rounded to whole bits.
 - Large files are memory mapped instead of read, so memory use stays small. The
   file must not be truncated while it is being scanned.
-- `--carve`, `--png FILE` and `--stdin` are additions.
 
 ## License
 

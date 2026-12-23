@@ -1,13 +1,10 @@
 /// Command line parsing: the v3.1.0 `cliparser.rs` options with the clap
 /// conventions they rely on (`-eM`, `-t4`, `--log=F`, `--`, no repeats).
-///
-/// Additions over 3.1.0, all long-only so they cannot clash with it:
-/// `--carve`, `--png FILE` and `--stdin`.
 namespace bloodwalk
 
 pub const VERSION: str = "bloodwalk 0.1.0"
 
-pub const HELP: str = "Analyzes data for embedded file types (Binwalk v3.1.0 in Blood)\n\nUsage: bloodwalk [OPTIONS] [FILE_NAME]\n\nArguments:\n  [FILE_NAME]  Path to the file to analyze\n\nOptions:\n  -L, --list                   List supported signatures and extractors\n  -q, --quiet                  Suppress output to stdout\n  -v, --verbose                During recursive extraction display *all* results\n  -e, --extract                Automatically extract known file types\n  -M, --matryoshka             Recursively scan extracted files\n  -a, --search-all             Search for all signatures at all offsets\n  -E, --entropy                Plot the entropy of the specified file\n  -l, --log <LOG>              Log JSON results to a file ('-' for stdout)\n  -t, --threads <THREADS>      Manually specify the number of threads to use\n  -x, --exclude <EXCLUDE>...   Do not scan for these signatures\n  -y, --include <INCLUDE>...   Only scan for these signatures\n  -C, --directory <DIRECTORY>  Extract files/folders to a custom directory [default: extractions]\n      --carve                  Carve known and unknown blocks to <FILE>_<offset>_<name>.raw\n      --png <FILE>             Entropy graph path [default: <FILE_NAME>.png]\n      --stdin                  Read the data to analyze from standard input\n  -h, --help                   Print help\n  -V, --version                Print version\n"
+pub const HELP: str = "Analyzes data for embedded file types (Binwalk v3.1.0 in Blood)\n\nUsage: bloodwalk [OPTIONS] [FILE_NAME]\n\nArguments:\n  [FILE_NAME]  Path to the file to analyze\n\nOptions:\n  -L, --list                   List supported signatures and extractors\n  -q, --quiet                  Suppress output to stdout\n  -v, --verbose                During recursive extraction display *all* results\n  -e, --extract                Automatically extract known file types\n  -M, --matryoshka             Recursively scan extracted files\n  -a, --search-all             Search for all signatures at all offsets\n  -E, --entropy                Plot the entropy of the specified file\n  -l, --log <LOG>              Log JSON results to a file ('-' for stdout)\n  -t, --threads <THREADS>      Manually specify the number of threads to use\n  -x, --exclude <EXCLUDE>...   Do not scan for these signatures\n  -y, --include <INCLUDE>...   Only scan for these signatures\n  -C, --directory <DIRECTORY>  Extract files/folders to a custom directory [default: extractions]\n  -h, --help                   Print help\n  -V, --version                Print version\n"
 
 pub struct Options {
     quiet: bool = false
@@ -15,14 +12,11 @@ pub struct Options {
     search_all: bool = false
     entropy: bool = false
     list: bool = false
-    carve: bool = false
     extract: bool = false
     matryoshka: bool = false
     /// 0 = pick automatically.
     threads: u64 = 0u64
     directory: str = "extractions"
-    use_stdin: bool = false
-    png_file: str = ""
     log_file: str = ""
     exclude: Vec<str> = Vec.new<str>()
     include: Vec<str> = Vec.new<str>()
@@ -42,7 +36,7 @@ priv fn long_name(short: u8) -> str {
 
 priv fn takes_value(name: str) -> bool {
     match name {
-        "log" | "threads" | "exclude" | "include" | "directory" | "png" => true,
+        "log" | "threads" | "exclude" | "include" | "directory" => true,
         _ => false,
     }
 }
@@ -65,10 +59,7 @@ priv fn apply_option(mut o: Options, name: str, values: [str]) -> str {
         "matryoshka" => o.matryoshka = true,
         "search-all" => o.search_all = true,
         "entropy" => o.entropy = true,
-        "carve" => o.carve = true,
-        "stdin" => o.use_stdin = true,
         "log" => o.log_file = values[0u64].clone(),
-        "png" => o.png_file = values[0u64].clone(),
         "directory" => o.directory = values[0u64].clone(),
         "exclude" => { for v in values { push_split(mut o.exclude, v) } },
         "include" => { for v in values { push_split(mut o.include, v) } },
@@ -161,7 +152,7 @@ pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
         return .Err("error: the argument '--include' cannot be used with '--exclude'")
     }
     if o.entropy && o.extract { return .Err("error: the argument '--entropy' cannot be used with '--extract'") }
-    if !o.list && !o.use_stdin && o.file_name.len() == 0u64 {
+    if !o.list && o.file_name.len() == 0u64 {
         let hint: str = if o.include.len() + o.exclude.len() > 0u64 { " (--include/--exclude take every argument that follows; put the file first)" } else { "" }
         return .Err("error: No target file name specified! Try --help.${hint}")
     }

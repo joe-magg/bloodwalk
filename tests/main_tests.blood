@@ -57,13 +57,10 @@ priv fn mt_opts(dir: str, file: str, extract: bool, matryoshka: bool, verbose: b
         search_all: false,
         entropy: false,
         list: false,
-        carve: false,
         extract: extract,
         matryoshka: matryoshka,
         threads: 0u64,
         directory: dir.clone(),
-        use_stdin: false,
-        png_file: "",
         log_file: log_file.clone(),
         exclude: Vec.new<str>(),
         include: Vec.new<str>(),
@@ -87,7 +84,7 @@ priv fn mt_parse_err(args: Vec<str>) -> str {
 
 test "parse_args follows clap conventions" {
     let o: Options = parse_args(["-eM", "-t4", "-C", "out", "--log=l.json", "x.bin"]).value()?
-    assert o.extract && o.matryoshka && !o.carve
+    assert o.extract && o.matryoshka
     assert o.threads == 4u64 && o.directory == "out" && o.log_file == "l.json" && o.file_name == "x.bin"
     let p: Options = parse_args(["f", "-y", "gzip,ZIP", "png", "-l", "-"]).value()?
     assert p.include.len() == 3u64 && p.log_file == "-" && p.directory == "extractions"

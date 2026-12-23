@@ -10,7 +10,7 @@ SAME = [
     ([ZIP],), ([ELF],), (["-Me", ELF],), (["-e", PNG],), (["-e", "-C", "out", GZ],), (["-q", GZ],),
     ([GZ, "-y", "GZIP"],), ([GZ, "-x", "gzip,zip"],), (["-a", GZ],), (["-t4", GZ],), (["--", GZ],),
     (["-L"],), (["-qL"],), (["-E", GZ],), (["-eM", ZIP],), (["--search-all", "--quiet", GZ],),
-    (["--bad", GZ],), (["-x", "a", "-y", "b", GZ],), (["-eE", GZ],), (["-q", "-q", GZ],), ([GZ, ZIP],),
+    (["--bad", GZ],), (["--carve", GZ],), (["--stdin"],), (["-E", "--png", "x", GZ],), (["-x", "a", "-y", "b", GZ],), (["-eE", GZ],), (["-q", "-q", GZ],), ([GZ, ZIP],),
     (["-t", "0", GZ], 2, 101), ([], 2, 101), (["-y", "gzip", GZ], 2, 101), (["nonexistent"], 1, 0),
 ]
 
@@ -68,17 +68,6 @@ def recursive_log(tool):
     return ("ok", []) if len(log) == 3 else ("FAIL", [f"  {len(log)} entries, expected 3"])
 
 
-def stdin(tool):
-    d = tempfile.mkdtemp(prefix="bwt-")
-    try:
-        with open(ZIP, "rb") as f:
-            subprocess.run([tool, "-q", "--stdin", "-e"], cwd=d, stdin=f, capture_output=True, timeout=30)
-        got = sorted(os.listdir(os.path.join(d, "extractions/stdin.extracted/0")))
-        return ("ok", []) if got == ["data.bin", "hello.txt"] else ("FAIL", [f"  extracted {got}"])
-    finally:
-        shutil.rmtree(d, ignore_errors=True)
-
-
 def threads(tool):
     """Output and extracted files must not depend on the number of threads."""
     fw = sorted(os.listdir(os.path.join(H.SAMPLES, "firmware")))[0]
@@ -95,5 +84,4 @@ def cases(tool):
     for args in ([ZIP], ["-e", ZIP], ["-e", PNG], ["-E", ELF]):
         yield "log of " + " ".join(os.path.basename(x) for x in args), lambda a=args: same_log(tool, a)
     yield "recursive log is valid JSON", lambda: recursive_log(tool)
-    yield "--stdin -e", lambda: stdin(tool)
     yield "any number of threads", lambda: threads(tool)
