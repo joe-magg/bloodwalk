@@ -68,6 +68,17 @@ def recursive_log(tool):
     return ("ok", []) if len(log) == 3 else ("FAIL", [f"  {len(log)} entries, expected 3"])
 
 
+def unreadable(tool):
+    """Files whose names are not UTF-8 are reported, not skipped."""
+    path = os.path.join(H.SAMPLES, "generated", "archive", "zip_name_not_utf8.zip")
+    names = lambda t: sorted(re.findall(r"(?:read|open file) .*?/0/(\S*?):?(?: .*)?$", once(t, ["-eM", path], {})[3], re.M))
+    mine = names(tool)
+    for _ in range(8):
+        if len(mine) == 4 and mine == names(H.REF):
+            return "ok", []
+    return "DIFF", [f"  {names(H.REF)} vs {mine}"]
+
+
 def threads(tool):
     """Output and extracted files must not depend on the number of threads."""
     fw = sorted(os.listdir(os.path.join(H.SAMPLES, "firmware")))[0]
@@ -84,4 +95,5 @@ def cases(tool):
     for args in ([ZIP], ["-e", ZIP], ["-e", PNG], ["-E", ELF]):
         yield "log of " + " ".join(os.path.basename(x) for x in args), lambda a=args: same_log(tool, a)
     yield "recursive log is valid JSON", lambda: recursive_log(tool)
+    yield "names that are not UTF-8", lambda: unreadable(tool)
     yield "any number of threads", lambda: threads(tool)

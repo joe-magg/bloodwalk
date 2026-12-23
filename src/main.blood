@@ -425,8 +425,9 @@ pub fn init_extraction_directory(extraction_dir: str, target_file: str) -> Optio
 /// Every entry below `directory`, breadth first, with its own (not a symlink
 /// target's) metadata. Archives can hold names that are not UTF-8. Like
 /// upstream, those get replacement characters: they count as extracted, but
-/// cannot be opened again by that name.
-priv fn walk_tree(directory: str) -> Vec<(str, std.sys.Stat)> needs { std.sys.Fs } {
+/// cannot be opened again by that name. `Fs` cannot list directories with such
+/// names, so those are put in `odd_dirs`.
+priv fn walk_tree(directory: str, mut odd_dirs: Vec<std.path.OsPath>) -> Vec<(str, std.sys.Stat)> needs { std.sys.Fs } {
     let found: Vec<(str, std.sys.Stat)> = Vec.new<(str, std.sys.Stat)>()
     let dirs: Vec<str> = Vec.new<str>()
     dirs.push(directory.clone())
@@ -452,6 +453,7 @@ priv fn walk_tree(directory: str) -> Vec<(str, std.sys.Stat)> needs { std.sys.Fs
                 std.sys.IoError { .. } => continue,
             }
             found.push((p.to_str_lossy(), st))
+            if st.kind is std.sys.FileKind.Dir { odd_dirs.push(p) }
         }
     }
     found
@@ -460,7 +462,8 @@ priv fn walk_tree(directory: str) -> Vec<(str, std.sys.Stat)> needs { std.sys.Fs
 /// Port of `was_something_extracted`: any entry of non-zero length counts,
 /// including directories and symlinks.
 pub fn dir_has_any_entry(directory: str) -> bool needs { std.sys.Fs } {
-    for (_, st) in walk_tree(directory).view_of() { if st.len > 0u64 { return true } }
+    let odd_dirs: Vec<std.path.OsPath> = Vec.new<std.path.OsPath>()
+    for (_, st) in walk_tree(directory, mut odd_dirs).view_of() { if st.len > 0u64 { return true } }
     false
 }
 
@@ -505,11 +508,39 @@ pub fn extract_hit(input: std.ReadMap, hit: Hit, file_path: str) -> HitExtractio
     attempt_extraction(input, file_path, hit, remaining)
 }
 
+/// The names in a directory whose path need not be UTF-8; empty if unreadable.
+priv fn list_raw(path: std.path.OsPath) -> Vec<Vec<u8>> needs { std.os.Libc } {
+    let names: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    try {
+        let dir: std.os.DirFd = std.os.DirFd.open_dir_nofollow_bytes(path.view_of())?
+        defer std.os.DirFd.close_quiet(move dir)
+        let cursor: std.os.DirCursor = std.os.DirCursor.new()
+        let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+        while cursor.next(dir, mut buf, 32768u64)? is .Some(e) {
+            names.push(buf.view_of()[e.name_off..e.name_off + e.name_len].to_vec())
+        }
+    } catch { std.os.Errno { .. } => {} }
+    names
+}
+
 /// Non-empty regular files below an extraction directory, to scan next.
-pub fn get_extracted_files(directory: str) -> Vec<str> needs { std.sys.Fs } {
+pub fn get_extracted_files(directory: str) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
     let files: Vec<str> = Vec.new<str>()
-    for (path, st) in walk_tree(directory).view_of() {
+    let odd_dirs: Vec<std.path.OsPath> = Vec.new<std.path.OsPath>()
+    for (path, st) in walk_tree(directory, mut odd_dirs).view_of() {
         if st.kind is std.sys.FileKind.File && st.len > 0u64 { files.push(path.clone()) }
+    }
+    // Files in here cannot be opened by name either, but the attempt reports them.
+    let i: u64 = 0u64
+    while i < odd_dirs.len() {
+        let dir: std.path.OsPath = odd_dirs[i].clone()
+        i = i + 1u64
+        for name in list_raw(dir).view_of() {
+            let p: std.path.OsPath = dir.join(name.view_of())
+            let st: std.sys.Stat = try { std.sys.Fs.stat_os(p)? } catch { std.sys.IoError { .. } => continue }
+            if st.kind is std.sys.FileKind.Dir { odd_dirs.push(p) }
+            else if st.kind is std.sys.FileKind.File && st.len > 0u64 { files.push(p.to_str_lossy()) }
+        }
     }
     files
 }

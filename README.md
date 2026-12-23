@@ -14,6 +14,24 @@ Options match Binwalk 3.1.0. As upstream, many formats are extracted by external
 tools (`7z`, `tar`, `sasquatch`, `dtc`, ...); `-L` shows which. A format whose
 tool is missing is still identified, but its extraction fails.
 
+## Install
+
+The easiest way to get bloodwalk with all of its tools is a container image. From
+a clone of this repository, with Docker or Podman installed:
+
+    ./build_docker.sh
+    docker run --rm -t -v "$PWD":/analysis bloodwalk -eM firmware.bin
+
+The image works in `/analysis` as user 1000; add `-u 1001`, for example, to write
+files as another user. With Podman, use this instead (`:Z` is for SELinux systems
+such as Fedora, and relabels the directory):
+
+    podman run --rm -t --userns=keep-id -v "$PWD":/analysis:Z bloodwalk -eM firmware.bin
+
+To install the tools directly on Ubuntu or a similar system, run
+`sudo dependencies/ubuntu.sh`, then build bloodwalk as below. See
+[dependencies](dependencies/README.md).
+
 ## Performance
 
 Against Binwalk 3.1.0 on a Ryzen 7 3700X, with 32 firmware images (2-42 MB):
@@ -31,8 +49,10 @@ about 14 MB. Scanning large LZMA streams is slower than Binwalk, by about 15%.
 
 ## Build
 
-Needs Blood 0.0.19 and Clang 16 or newer:
+Needs [Blood](https://github.com/anomalyco/blood) 0.0.19, Clang 16 or newer, Git,
+and a CPU no older than Intel Haswell or AMD Zen:
 
+    blood pkg fetch    # once
     blood build --release bloodwalk.main -o bloodwalk
 
 ## Test

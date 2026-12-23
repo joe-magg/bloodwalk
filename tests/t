@@ -79,7 +79,7 @@ def affected():
             owners = {f for f, spec in FORMATS.items() if any(s.startswith(f"generated/{g}/") for s in spec["samples"])}
         elif c in ("src/cli.blood", "src/json.blood", "src/entropy.blood", "tests/cli_cases.py") or "display" in c:
             owners = {"cli"}
-        elif c.endswith(".md") or c.startswith("tests/bench") or c in ("LICENSE-binwalk", "tests/fetch", "tests/downloads.txt", "tests/gen_corpus.py", "tests/t", "tests/harness.py", "tests/cost.py", "tests/formats.toml", "tests/costs.json", ".gitignore", "env.sh"):
+        elif c.endswith(".md") or c.startswith(("tests/bench", "dependencies/")) or c in ("LICENSE-binwalk", "tests/fetch", "tests/downloads.txt", "tests/gen_corpus.py", "tests/t", "tests/harness.py", "tests/cost.py", "tests/formats.toml", "tests/costs.json", ".gitignore", "env.sh", "LICENSE", "Dockerfile", ".dockerignore", "build_docker.sh"):
             continue
         if not owners:
             print(f"{c} is shared: testing everything")
