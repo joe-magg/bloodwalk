@@ -423,7 +423,9 @@ pub fn init_extraction_directory(extraction_dir: str, target_file: str) -> Optio
 }
 
 /// Every entry below `directory`, breadth first, with its own (not a symlink
-/// target's) metadata.
+/// target's) metadata. Archives can hold names that are not UTF-8. Like
+/// upstream, those get replacement characters: they count as extracted, but
+/// cannot be opened again by that name.
 priv fn walk_tree(directory: str) -> Vec<(str, std.sys.Stat)> needs { std.sys.Fs } {
     let found: Vec<(str, std.sys.Stat)> = Vec.new<(str, std.sys.Stat)>()
     let dirs: Vec<str> = Vec.new<str>()
@@ -432,16 +434,24 @@ priv fn walk_tree(directory: str) -> Vec<(str, std.sys.Stat)> needs { std.sys.Fs
     while di < dirs.len() {
         let d: str = dirs[di].clone()
         di = di + 1u64
-        let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(d.clone())? } catch {
+        let listing: std.os.DirListing = try { std.sys.Fs.list_lossless(d.clone())? } catch {
             std.sys.IoError { .. } => continue,
         }
-        for e in entries.view_of() {
+        listing.entries.sort_by_key() { e => e.name.clone() }
+        for e in listing.entries.view_of() {
             let p: str = join_path_component(d.clone(), e.name.clone())
             let st: std.sys.Stat = try { std.sys.Fs.stat(p.clone())? } catch {
                 std.sys.IoError { .. } => continue,
             }
             if st.kind is std.sys.FileKind.Dir { dirs.push(p.clone()) }
             found.push((p, st))
+        }
+        for raw in listing.invalid.view_of() {
+            let p: std.path.OsPath = std.path.OsPath.from_str(d).join(raw.view_of())
+            let st: std.sys.Stat = try { std.sys.Fs.stat_os(p)? } catch {
+                std.sys.IoError { .. } => continue,
+            }
+            found.push((p.to_str_lossy(), st))
         }
     }
     found
@@ -722,21 +732,21 @@ pub fn read_all_stdin() -> std.bytes.Bytes needs { std.sys.Stdio } fails { std.s
 
 /// Carve known hits and the unknown gaps between them to
 /// `<prefix>_<offset>_<name>.raw` files. Returns how many were written.
-pub fn carve_blocks(data: [u8], hits: [Hit], prefix: str) -> u64 needs { std.sys.Fs } {
+pub fn carve_blocks(input: std.ReadMap, hits: [Hit], prefix: str) -> u64 needs { std.sys.Fs } {
     let count: u64 = 0u64
     let last_end: u64 = 0u64
     for h in hits {
-        if h.offset > last_end { count = count + carve_one(data, prefix, "unknown", last_end, h.offset) }
+        if h.offset > last_end { count = count + carve_one(input, prefix, "unknown", last_end, h.offset) }
         let end: u64 = h.offset + h.size
-        count = count + carve_one(data, prefix, h.name, h.offset, end)
+        count = count + carve_one(input, prefix, h.name, h.offset, end)
         if end > last_end { last_end = end }
     }
-    count + carve_one(data, prefix, "unknown", last_end, data.len())
+    count + carve_one(input, prefix, "unknown", last_end, input.len())
 }
 
-priv fn carve_one(data: [u8], prefix: str, name: str, start: u64, end: u64) -> u64 needs { std.sys.Fs } {
-    if end <= start || end > data.len() { return 0u64 }
-    if write_file_under("/", "${prefix}_${start}_${name}.raw", data[start..end]) { 1u64 } else { 0u64 }
+priv fn carve_one(input: std.ReadMap, prefix: str, name: str, start: u64, end: u64) -> u64 needs { std.sys.Fs } {
+    if end <= start || end > input.len() { return 0u64 }
+    if carve_input("/", "${prefix}_${start}_${name}.raw", input, start, end - start) { 1u64 } else { 0u64 }
 }
 
 /// Close with `close_input`.
@@ -769,7 +779,7 @@ priv fn run_entropy(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         eemit("error: cannot create entropy graph ${png}: file exists\n")
         return 1u8
     }
-    let blocks: Vec<BlockEntropy> = entropy_blocks(data.view_of())
+    let blocks: Vec<BlockEntropy> = entropy_blocks(data)
     if !entropy_png(data.len(), blocks.view_of(), png.clone()) {
         eemit("error: failed to write entropy graph ${png}\n")
         return 1u8
@@ -866,7 +876,7 @@ priv fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, 
         }
     } else { scan_input(state, data) }
     release_pages(data)
-    if o.carve { let _ = carve_blocks(data.view_of(), hits.view_of(), file_path.clone()) }
+    if o.carve { let _ = carve_blocks(data, hits.view_of(), file_path.clone()) }
     // The scan can still reject a hit after its parser accepted it.
     let unused: Vec<str> = Vec.new<str>()
     for i in 0u64..kept.len() {

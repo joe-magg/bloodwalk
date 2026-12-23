@@ -123,7 +123,7 @@ test "dmg magics register koly + version 4 + header_size 512 under dmg" {
 
 test "dmg parses valid footer at end of buffer and locates XML blkx" {
     let buf: Vec<u8> = t_dmg_valid()
-    match sig_dmg_parse(buf.view_of(), 1056u64) {
+    match parse_slice("dmg", buf.view_of(), 1056u64) {
         .Some(h) => {
             assert h.name == "dmg"
             assert h.offset == 16u64 // xml_offset 32 - data_length 16
@@ -140,7 +140,7 @@ test "dmg footer is parsed from the magic offset, not the end of the input" {
     // 512-byte footer starting at the magic offset and reports size off+512.
     let mut_buf: Vec<u8> = t_dmg_valid()
     t_dmg_fill(mut mut_buf, 100u64, 0x00u8)
-    match sig_dmg_parse(mut_buf.view_of(), 1056u64) {
+    match parse_slice("dmg", mut_buf.view_of(), 1056u64) {
         .Some(h) => {
             assert h.offset == 16u64
             assert h.size == 1568u64
@@ -154,27 +154,27 @@ test "dmg rejects corrupt footer, XML and truncation" {
     // Bad magic at footer.
     let bad_magic: Vec<u8> = t_dmg_valid()
     bad_magic[1056u64] = 0x00u8
-    assert sig_dmg_parse(bad_magic.view_of(), 1056u64) is .None
+    assert parse_slice("dmg", bad_magic.view_of(), 1056u64) is .None
 
     // Footer header_size != 512.
     let bad_hs: Vec<u8> = t_dmg_valid()
     bad_hs[1056u64 + 10u64] = 0x01u8 // 0x0200 -> 0x0100 (256)
-    assert sig_dmg_parse(bad_hs.view_of(), 1056u64) is .None
+    assert parse_slice("dmg", bad_hs.view_of(), 1056u64) is .None
 
     // data_length pushes data_length + xml_length over footer offset.
     let big_data: Vec<u8> = t_dmg_valid()
     big_data[1056u64 + 32u64 + 6u64] = 0x08u8 // data_fork_length 16 -> 2048? high byte
-    assert sig_dmg_parse(big_data.view_of(), 1056u64) is .None
+    assert parse_slice("dmg", big_data.view_of(), 1056u64) is .None
 
     // xml_length too large for footer offset.
     let big_xml: Vec<u8> = t_dmg_valid()
     big_xml[1056u64 + 224u64 + 6u64] = 0x05u8 // xml_length = 0x0500 = 1280
-    assert sig_dmg_parse(big_xml.view_of(), 1056u64) is .None
+    assert parse_slice("dmg", big_xml.view_of(), 1056u64) is .None
 
     // data_length (72) + xml_length <= offset, but xml_offset 32 < data_length.
     let data_after_xml: Vec<u8> = t_dmg_valid()
     data_after_xml[1056u64 + 32u64 + 7u64] = 72u8
-    assert sig_dmg_parse(data_after_xml.view_of(), 1056u64) is .None
+    assert parse_slice("dmg", data_after_xml.view_of(), 1056u64) is .None
 
     // XML window has no <key>blkx</key>.
     let no_blkx: Vec<u8> = t_dmg_valid()
@@ -183,24 +183,24 @@ test "dmg rejects corrupt footer, XML and truncation" {
         no_blkx[i] = 0x41u8
         i = i + 1u64
     }
-    assert sig_dmg_parse(no_blkx.view_of(), 1056u64) is .None
+    assert parse_slice("dmg", no_blkx.view_of(), 1056u64) is .None
 
     // XML window is not valid UTF-8.
     let bad_utf8: Vec<u8> = t_dmg_valid()
     bad_utf8[500u64] = 0xffu8
-    assert sig_dmg_parse(bad_utf8.view_of(), 1056u64) is .None
+    assert parse_slice("dmg", bad_utf8.view_of(), 1056u64) is .None
 
     // Truncated before the full 512-byte footer.
     let full: Vec<u8> = t_dmg_valid()
-    assert sig_dmg_parse(full.view_of()[0u64..1567u64], 1056u64) is .None
+    assert parse_slice("dmg", full.view_of()[0u64..1567u64], 1056u64) is .None
 
     // Empty / garbage / huge offset.
     let empty: Vec<u8> = Vec.new<u8>()
-    assert sig_dmg_parse(empty.view_of(), 0u64) is .None
+    assert parse_slice("dmg", empty.view_of(), 0u64) is .None
     let junk: Vec<u8> = Vec.new<u8>()
     t_dmg_fill(mut junk, 128u64, 0x5au8)
-    assert sig_dmg_parse(junk.view_of(), 0u64) is .None
-    assert sig_dmg_parse(full.view_of(), 18446744073709551615u64) is .None
+    assert parse_slice("dmg", junk.view_of(), 0u64) is .None
+    assert parse_slice("dmg", full.view_of(), 18446744073709551615u64) is .None
 }
 
 test "dmg length sum wraps like release usize addition" {
@@ -212,7 +212,7 @@ test "dmg length sum wraps like release usize addition" {
         wrapped_xml[1056u64 + 224u64 + i] = 0xffu8
         i = i + 1u64
     }
-    match sig_dmg_parse(wrapped_xml.view_of(), 1056u64) {
+    match parse_slice("dmg", wrapped_xml.view_of(), 1056u64) {
         .Some(h) => {
             assert h.offset == 16u64
             assert h.size == 1568u64
@@ -229,14 +229,14 @@ test "dmg length sum wraps like release usize addition" {
         wrapped_data[1056u64 + 32u64 + j] = 0xffu8
         j = j + 1u64
     }
-    assert sig_dmg_parse(wrapped_data.view_of(), 1056u64) is .None
+    assert parse_slice("dmg", wrapped_data.view_of(), 1056u64) is .None
 }
 
 test "dmg prefix truncations never trap" {
     let full: Vec<u8> = t_dmg_valid()
     let n: u64 = 0u64
     while n <= full.len() {
-        match sig_dmg_parse(full.view_of()[0u64..n], 1056u64) {
+        match parse_slice("dmg", full.view_of()[0u64..n], 1056u64) {
             .Some(h) => {
                 assert h.name == "dmg"
                 assert h.offset == 16u64

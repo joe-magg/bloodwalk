@@ -84,7 +84,7 @@ priv fn ep_test_pixel(inflated: [u8], x: u64, y: u64) -> u64 {
 
 /// `entropy_png` of `data`.
 priv fn ep_test_draw(data: [u8], path: str) -> bool needs { std.sys.Fs } {
-    entropy_png(data.len(), entropy_blocks(data).view_of(), path)
+    entropy_png(data.len(), entropy_blocks_vec(data).view_of(), path)
 }
 
 priv fn ep_test_data(n: u64) -> Vec<u8> {

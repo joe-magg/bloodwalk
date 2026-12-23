@@ -34,7 +34,8 @@ pub fn sig_linux_kernel_magics() -> Vec<Magic> {
 
 /// Rust has_linux_symbol_table: count overlapping occurrences of
 /// NUL '0' NUL '1' ... NUL '9' NUL (21 bytes); true iff exactly one.
-priv fn linux_kernel_has_symtab(data: [u8]) -> bool {
+priv fn linux_kernel_has_symtab(input: std.ReadMap) -> bool {
+    let data: [u8] = input.view_of()
     let pat: Vec<u8> = Vec.new<u8>()
     let d: u64 = 0x30u64 // '0'
     while d <= 0x39u64 { // '9'
@@ -44,11 +45,12 @@ priv fn linux_kernel_has_symtab(data: [u8]) -> bool {
     }
     pat.push(0x00u8)
 
-    let .Some(first) = find_from(data, 0u64, pat.view_of()) else { return false }
-    find_from(data, first + 1u64, pat.view_of()) is .None
+    let .Some(first) = find_input(input, 0u64, pat.view_of()) else { return false }
+    find_input(input, first + 1u64, pat.view_of()) is .None
 }
 
-pub fn sig_linux_kernel_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_linux_kernel_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     // Sanity check file size; eliminates small text files matching the magic.
     let file_size: u64 = data.len()
     if file_size <= 102400u64 { return .None }
@@ -66,7 +68,7 @@ pub fn sig_linux_kernel_parse(data: [u8], off: u64) -> Option<Hit> {
     if version.byte(15u64) != 0x2eu8 { return .None }
     if version.byte(17u64) != 0x2eu8 { return .None }
 
-    let symtab_present: bool = linux_kernel_has_symtab(data)
+    let symtab_present: bool = linux_kernel_has_symtab(input)
     let sym: str = if symtab_present { "true" } else { "false" }
     let trimmed: str = trim_unicode(version)
     let desc: str = "${trimmed}, has symbol table: ${sym}"

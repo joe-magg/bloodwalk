@@ -71,7 +71,7 @@ test "pem magics registry has 7 patterns (3.1.0) with correct names and flags" {
 
 test "minimal certificate at nonzero offset parses with CRLF trailing size" {
     let buf: Vec<u8> = pem_t_valid_cert()
-    let r: Option<Hit> = sig_pem_certificate_parse(buf.view_of(), 3u64)
+    let r: Option<Hit> = parse_slice("pem_certificate", buf.view_of(), 3u64)
     let .Some(hit) = r else {
         assert false
         return
@@ -85,7 +85,7 @@ test "minimal certificate at nonzero offset parses with CRLF trailing size" {
 
 test "minimal public and private key blocks parse at nonzero offsets" {
     let pub_buf: Vec<u8> = pem_t_valid_public()
-    let r1: Option<Hit> = sig_pem_public_key_parse(pub_buf.view_of(), 2u64)
+    let r1: Option<Hit> = parse_slice("pem_public_key", pub_buf.view_of(), 2u64)
     let .Some(h1) = r1 else {
         assert false
         return
@@ -98,7 +98,7 @@ test "minimal public and private key blocks parse at nonzero offsets" {
     assert h1.confidence == CONF_HIGH
 
     let priv_buf: Vec<u8> = pem_t_valid_private()
-    let r2: Option<Hit> = sig_pem_private_key_parse(priv_buf.view_of(), 1u64)
+    let r2: Option<Hit> = parse_slice("pem_private_key", priv_buf.view_of(), 1u64)
     let .Some(h2) = r2 else {
         assert false
         return
@@ -127,9 +127,9 @@ test "every registered key magic prefix is recognized for its type" {
         // Extractor accepts any END marker, not necessarily the matching one.
         pem_t_push_str(mut buf, "-----END PUBLIC KEY-----\n")
         let r: Option<Hit> = if m.name == "pem_public_key" {
-            sig_pem_public_key_parse(buf.view_of(), 1u64)
+            parse_slice("pem_public_key", buf.view_of(), 1u64)
         } else {
-            sig_pem_private_key_parse(buf.view_of(), 1u64)
+            parse_slice("pem_private_key", buf.view_of(), 1u64)
         }
         let .Some(hit) = r else {
             assert false
@@ -151,7 +151,7 @@ test "truncated, bad base64, non-utf8 and garbage PEM candidates are rejected" {
         no_end.push(full[i])
         i = i + 1u64
     }
-    assert sig_pem_certificate_parse(no_end.view_of(), 3u64).is_none()
+    assert parse_slice("pem_certificate", no_end.view_of(), 3u64).is_none()
 
     // BEGIN + END present, but invalid base64 body.
     let bad: Vec<u8> = Vec.new<u8>()
@@ -159,7 +159,7 @@ test "truncated, bad base64, non-utf8 and garbage PEM candidates are rejected" {
     pem_t_push_str(mut bad, "-----BEGIN CERTIFICATE-----\n")
     pem_t_push_str(mut bad, "!!!!\n")
     pem_t_push_str(mut bad, "-----END CERTIFICATE-----\n")
-    assert sig_pem_certificate_parse(bad.view_of(), 2u64).is_none()
+    assert parse_slice("pem_certificate", bad.view_of(), 2u64).is_none()
 
     // Unpadded/misaligned base64 body.
     let bad2: Vec<u8> = Vec.new<u8>()
@@ -167,40 +167,40 @@ test "truncated, bad base64, non-utf8 and garbage PEM candidates are rejected" {
     pem_t_push_str(mut bad2, "-----BEGIN CERTIFICATE-----\n")
     pem_t_push_str(mut bad2, "aGVsbG8\n")
     pem_t_push_str(mut bad2, "-----END CERTIFICATE-----\n")
-    assert sig_pem_certificate_parse(bad2.view_of(), 1u64).is_none()
+    assert parse_slice("pem_certificate", bad2.view_of(), 1u64).is_none()
 
     // Non-zero trailing bits with canonical padding.
     let bad3: Vec<u8> = Vec.new<u8>()
     pem_t_push_str(mut bad3, "-----BEGIN CERTIFICATE-----\n")
     pem_t_push_str(mut bad3, "aGVsbG9=\n")
     pem_t_push_str(mut bad3, "-----END CERTIFICATE-----\n")
-    assert sig_pem_certificate_parse(bad3.view_of(), 0u64).is_none()
+    assert parse_slice("pem_certificate", bad3.view_of(), 0u64).is_none()
 
     // Empty base64 body.
     let bad4: Vec<u8> = Vec.new<u8>()
     pem_t_push_str(mut bad4, "-----BEGIN CERTIFICATE-----\n")
     pem_t_push_str(mut bad4, "-----END CERTIFICATE-----\n")
-    assert sig_pem_certificate_parse(bad4.view_of(), 0u64).is_none()
+    assert parse_slice("pem_certificate", bad4.view_of(), 0u64).is_none()
 
     // Invalid UTF-8 byte inside the block.
     let bad5: Vec<u8> = Vec.new<u8>()
     pem_t_push_str(mut bad5, "-----BEGIN CERTIFICATE-----\n")
     bad5.push(0xffu8)
     pem_t_push_str(mut bad5, "\n-----END CERTIFICATE-----\n")
-    assert sig_pem_certificate_parse(bad5.view_of(), 0u64).is_none()
+    assert parse_slice("pem_certificate", bad5.view_of(), 0u64).is_none()
 
     // Wrong type for the parser.
     let pub_buf: Vec<u8> = pem_t_valid_public()
-    assert sig_pem_certificate_parse(pub_buf.view_of(), 2u64).is_none()
-    assert sig_pem_private_key_parse(pub_buf.view_of(), 2u64).is_none()
+    assert parse_slice("pem_certificate", pub_buf.view_of(), 2u64).is_none()
+    assert parse_slice("pem_private_key", pub_buf.view_of(), 2u64).is_none()
 
     // Garbage.
     let junk: Vec<u8> = Vec.new<u8>()
     pem_t_push_bytes(mut junk, [0x00u8, 0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8])
-    assert sig_pem_certificate_parse(junk.view_of(), 0u64).is_none()
-    assert sig_pem_public_key_parse(junk.view_of(), 0u64).is_none()
-    assert sig_pem_private_key_parse(junk.view_of(), 0u64).is_none()
-    assert sig_pem_certificate_parse(junk.view_of(), 3u64).is_none()
+    assert parse_slice("pem_certificate", junk.view_of(), 0u64).is_none()
+    assert parse_slice("pem_public_key", junk.view_of(), 0u64).is_none()
+    assert parse_slice("pem_private_key", junk.view_of(), 0u64).is_none()
+    assert parse_slice("pem_certificate", junk.view_of(), 3u64).is_none()
 }
 
 test "every prefix truncation of the valid certificate fixture never traps" {
@@ -216,7 +216,7 @@ test "every prefix truncation of the valid certificate fixture never traps" {
             p.push(full[i])
             i = i + 1u64
         }
-        let r: Option<Hit> = sig_pem_certificate_parse(p.view_of(), 3u64)
+        let r: Option<Hit> = parse_slice("pem_certificate", p.view_of(), 3u64)
         if n < min_ok_len {
             assert r.is_none()
         } else {
@@ -246,7 +246,7 @@ test "every prefix truncation of the valid public key fixture never traps" {
             p.push(full[i])
             i = i + 1u64
         }
-        let r: Option<Hit> = sig_pem_public_key_parse(p.view_of(), 2u64)
+        let r: Option<Hit> = parse_slice("pem_public_key", p.view_of(), 2u64)
         if n < min_ok_len {
             assert r.is_none()
         } else {

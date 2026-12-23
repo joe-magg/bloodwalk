@@ -51,10 +51,11 @@ pub fn sig_srec_magics() -> Vec<Magic> {
     t
 }
 
-pub fn sig_srec_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_srec_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     let available: u64 = data.len()
     let from: u64 = off
-    while find_from(data, from, b"\nS") is .Some(p) {
+    while find_input(input, from, b"\nS") is .Some(p) {
         let is_footer: bool = p + 2u64 < available &&
             (data[p + 2u64] == 55u8 || data[p + 2u64] == 56u8 || data[p + 2u64] == 57u8)
         if is_footer {
@@ -104,8 +105,9 @@ pub fn sig_srecord_magics() -> Vec<Magic> {
     t
 }
 
-pub fn sig_srecord_parse(data: [u8], off: u64) -> Option<Hit> {
-    match sig_srec_parse(data, off) {
+pub fn sig_srecord_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
+    match sig_srec_parse(input, off) {
         .Some(h) => .Some(Hit { name: "srecord", offset: h.offset, size: h.size, description: h.description, confidence: h.confidence }),
         .None => .None,
     }
@@ -118,8 +120,9 @@ pub fn sig_srecord_generic_magics() -> Vec<Magic> {
     t
 }
 
-pub fn sig_srecord_generic_parse(data: [u8], off: u64) -> Option<Hit> {
-    match sig_srec_parse(data, off) {
+pub fn sig_srecord_generic_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
+    match sig_srec_parse(input, off) {
         .Some(h) => .Some(Hit { name: "srecord_generic", offset: h.offset, size: h.size, description: h.description, confidence: h.confidence }),
         .None => .None,
     }

@@ -73,16 +73,18 @@ priv fn sig_dmg_wrapping_add(a: u64, b: u64) -> u64 {
 }
 
 /// Manual port of Aho-Corasick overlapping search for `<?xml`.
-priv fn sig_dmg_find_xml_property_list(data: [u8]) -> Option<u64> {
+priv fn sig_dmg_find_xml_property_list(input: std.ReadMap) -> Option<u64> {
+    let data: [u8] = input.view_of()
     let from: u64 = 0u64
-    while find_from(data, from, b"<?xml") is .Some(pos) {
+    while find_input(input, from, b"<?xml") is .Some(pos) {
         if sig_dmg_xml_window_matches(data, pos) { return .Some(pos) }
         from = pos + 1u64
     }
     .None
 }
 
-pub fn sig_dmg_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_dmg_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     // Redundant after the scan magic match; keeps direct calls self-contained.
     let magic_bytes: Vec<u8> = sig_dmg_magic_bytes()
     if !starts_with(data, off, magic_bytes.view_of()) { return .None }
@@ -140,7 +142,7 @@ pub fn sig_dmg_parse(data: [u8], off: u64) -> Option<Hit> {
     // Upstream adds the two lengths as usize (wrapping in release).
     if sig_dmg_wrapping_add(data_length, xml_length) > off { return .None }
 
-    let found = sig_dmg_find_xml_property_list(data)
+    let found = sig_dmg_find_xml_property_list(input)
     match found {
         .Some(xml_offset) => {
             if xml_offset < data_length { return .None }

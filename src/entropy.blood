@@ -76,7 +76,9 @@ pub fn shannon_entropy(block: [u8]) -> f32 {
 /// Split `data` into blocks and compute Shannon entropy for each.
 /// Port of 3.1.0 `blocks()`.
 /// Empty input yields no blocks.
-pub fn entropy_blocks(data: [u8]) -> Vec<BlockEntropy> {
+pub fn entropy_blocks(input: std.ReadMap) -> Vec<BlockEntropy> {
+    let data: [u8] = input.view_of()
+    let mark: u64 = 0u64
     let out: Vec<BlockEntropy> = Vec.new<BlockEntropy>()
     let len: u64 = data.len
     if len == 0u64 { return out }
@@ -92,6 +94,7 @@ pub fn entropy_blocks(data: [u8]) -> Vec<BlockEntropy> {
         let e: f32 = if block.len() + 1u64 == terms.len() { entropy_of(block, terms.view_of()) } else { shannon_entropy(block) }
         out.push(BlockEntropy { start: offset, end: end, entropy: e })
         offset = end
+        release_behind(input, mut mark, offset)
     }
     out
 }

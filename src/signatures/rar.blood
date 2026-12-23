@@ -56,9 +56,10 @@ priv fn sig_rar_eof_marker(version: u64) -> Vec<u8> {
 /// single EOF marker pattern: earliest match at or after `off` (including
 /// overlapping candidates), returning marker start + marker length relative
 /// to `off`.
-priv fn sig_rar_find_eof(data: [u8], off: u64, version: u64) -> Option<u64> {
+priv fn sig_rar_find_eof(input: std.ReadMap, off: u64, version: u64) -> Option<u64> {
+    let data: [u8] = input.view_of()
     let marker: Vec<u8> = sig_rar_eof_marker(version)
-    let .Some(at) = find_from(data, off, marker.view_of()) else { return .None }
+    let .Some(at) = find_input(input, off, marker.view_of()) else { return .None }
     .Some(at - off + marker.len())
 }
 
@@ -68,7 +69,8 @@ pub fn sig_rar_magics() -> Vec<Magic> {
     t
 }
 
-pub fn sig_rar_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_rar_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     // The Rust structure parser reads the magic fields but does not compare
     // them; the registry magic match is what selects this signature.
     if !has_bytes(data, off, 7u64) { return .None }
@@ -84,7 +86,7 @@ pub fn sig_rar_parse(data: [u8], off: u64) -> Option<Hit> {
     let size: u64 = 0u64
     let confidence: u64 = CONF_LOW
     let extra_description: str = ""
-    let eof = sig_rar_find_eof(data, off, version)
+    let eof = sig_rar_find_eof(input, off, version)
     match eof {
         .Some(found) => {
             size = found

@@ -32,6 +32,9 @@ changes affect (`tests/t`), or in full (`tests/t --all`). It needs:
 
 `env.sh` sets these up from a toolchain directory next to the repository.
 
+`tests/bench` measures time and memory and saves the results in
+`tests/bench-results/`, so builds can be compared later.
+
 ## Differences from Binwalk 3.1.0
 
 - Output does not depend on timing: results print breadth first whatever
@@ -42,6 +45,8 @@ changes affect (`tests/t`), or in full (`tests/t --all`). It needs:
   rejected.
 - An unreadable target exits 1 (upstream 0), and bad arguments exit 2.
 - The entropy graph has no text and is not rounded to whole bits.
+- Large files are memory mapped instead of read, so memory use stays small. The
+  file must not be truncated while it is being scanned.
 - `--carve`, `--png FILE` and `--stdin` are additions.
 
 ## License

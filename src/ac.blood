@@ -173,12 +173,12 @@ pub fn ac_build(magics: [Magic]) -> AcState {
         for second in goto[first.to].view_of() {
             let p: u64 = first.b.to_u64() | (second.b.to_u64() << 8u64)
             pairs[p >> 3u64] = pairs[p >> 3u64] | (1u64 << (p & 7u64)).to_u8()
-            for third in 0u64..256u64 {
-                // A two-byte pattern may be followed by anything.
-                if out[second.to].len() == 0u64 && ac_edge_find(goto[second.to].view_of(), third.to_u8()) is .None { continue }
-                let m: u64 = second.b.to_u64() | (third << 8u64)
+            for third in goto[second.to].view_of() {
+                let m: u64 = second.b.to_u64() | (third.b.to_u64() << 8u64)
                 mids[m >> 3u64] = mids[m >> 3u64] | (1u64 << (m & 7u64)).to_u8()
             }
+            // A two-byte pattern may be followed by anything.
+            if out[second.to].len() > 0u64 { mids = [255u8; 8192] }
         }
     }
     for st in 0u64..nstates { if out[st].len() > 0u64 { kind[st] = AC_ACCEPT } }

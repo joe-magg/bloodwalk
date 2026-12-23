@@ -64,7 +64,7 @@ test "minimal valid SREC at nonzero offset parses with Unix size" {
     let raw: Vec<u8> = valid_srec_unix()
     assert raw.len() == 47u64
     let buf: Vec<u8> = srec_prepend(raw.view_of(), 5u64, 0xaau8)
-    let r: Option<Hit> = sig_srec_parse(buf.view_of(), 5u64)
+    let r: Option<Hit> = srec_parse_vec(buf.view_of(), 5u64)
     match r {
         .Some(h) => {
             assert h.name == "srec"
@@ -76,11 +76,11 @@ test "minimal valid SREC at nonzero offset parses with Unix size" {
         .None => assert false
     }
     // Alias parser reports the alias registry name.
-    match sig_srecord_parse(buf.view_of(), 5u64) {
+    match parse_slice("srecord", buf.view_of(), 5u64) {
         .Some(h) => assert h.name == "srecord" && h.size == 47u64,
         .None => assert false,
     }
-    match sig_srecord_generic_parse(buf.view_of(), 5u64) {
+    match parse_slice("srecord_generic", buf.view_of(), 5u64) {
         .Some(h) => assert h.name == "srecord_generic" && h.size == 47u64,
         .None => assert false,
     }
@@ -90,7 +90,7 @@ test "valid CRLF SREC reports Windows origin and includes CRLF in size" {
     let raw: Vec<u8> = valid_srec_windows()
     assert raw.len() == 50u64
     let buf: Vec<u8> = srec_prepend(raw.view_of(), 3u64, 0x11u8)
-    let r: Option<Hit> = sig_srec_parse(buf.view_of(), 3u64)
+    let r: Option<Hit> = srec_parse_vec(buf.view_of(), 3u64)
     match r {
         .Some(h) => {
             assert h.offset == 3u64
@@ -106,7 +106,7 @@ test "SREC does not validate checksums or intermediate record lines" {
     let bad1: Vec<u8> = valid_srec_unix()
     assert bad1[34] == 48u8
     bad1[34] = 49u8
-    match sig_srec_parse(bad1.view_of(), 0u64) {
+    match srec_parse_vec(bad1.view_of(), 0u64) {
         .Some(h) => {
             assert h.size == 47u64
             assert h.description == "Motorola S-record, origin OS: Unix, total size: 47 bytes"
@@ -119,14 +119,14 @@ test "SREC does not validate checksums or intermediate record lines" {
     let bad0: Vec<u8> = valid_srec_unix()
     assert bad0[15] == 66u8
     bad0[15] = 67u8
-    assert sig_srec_parse(bad0.view_of(), 0u64) is .Some { .. }
+    assert srec_parse_vec(bad0.view_of(), 0u64) is .Some { .. }
 
     // Arbitrary non-record bytes between the magic and footer are ignored.
     let out: Vec<u8> = Vec.new<u8>()
     srec_append_ascii(mut out, "S00600004844521B\n")
     srec_append_ascii(mut out, "GARBAGE-NOT-A-RECORD\n")
     srec_append_ascii(mut out, "S9030000FC\n")
-    match sig_srec_parse(out.view_of(), 0u64) {
+    match srec_parse_vec(out.view_of(), 0u64) {
         .Some(h) => assert h.size == 49u64,
         .None => assert false,
     }
@@ -138,7 +138,7 @@ test "SREC footer search ends at first newline after S7/S8/S9" {
     srec_append_ascii(mut out, "S00600004844521B\n")
     srec_append_ascii(mut out, "S804000000FB\n")
     srec_append_ascii(mut out, "TRAILING")
-    match sig_srec_parse(out.view_of(), 0u64) {
+    match srec_parse_vec(out.view_of(), 0u64) {
         .Some(h) => {
             assert h.size == 30u64
             assert h.description == "Motorola S-record, origin OS: Unix, total size: 30 bytes"
@@ -149,7 +149,7 @@ test "SREC footer search ends at first newline after S7/S8/S9" {
     let out2: Vec<u8> = Vec.new<u8>()
     srec_append_ascii(mut out2, "S00600004844521B\n")
     srec_append_ascii(mut out2, "S7whatever\n")
-    match sig_srec_parse(out2.view_of(), 0u64) {
+    match srec_parse_vec(out2.view_of(), 0u64) {
         .Some(h) => assert h.size == 28u64,
         .None => assert false,
     }
@@ -160,27 +160,27 @@ test "SREC rejects missing newline and lone CR" {
     let out: Vec<u8> = Vec.new<u8>()
     srec_append_ascii(mut out, "S00600004844521B\n")
     srec_append_ascii(mut out, "S9030000FC")
-    assert sig_srec_parse(out.view_of(), 0u64) is .None
+    assert srec_parse_vec(out.view_of(), 0u64) is .None
 
     // Lone CR returns Err immediately, even if a later valid footer exists.
     let cr: Vec<u8> = Vec.new<u8>()
     srec_append_ascii(mut cr, "S00600004844521B\n")
     srec_append_ascii(mut cr, "S9\rX\n")
     srec_append_ascii(mut cr, "S9030000FC\n")
-    assert sig_srec_parse(cr.view_of(), 0u64) is .None
+    assert srec_parse_vec(cr.view_of(), 0u64) is .None
 
     // CR at EOF is also invalid.
     let cr_eof: Vec<u8> = Vec.new<u8>()
     srec_append_ascii(mut cr_eof, "S00600004844521B\n")
     srec_append_ascii(mut cr_eof, "S9030000FC\r")
-    assert sig_srec_parse(cr_eof.view_of(), 0u64) is .None
+    assert srec_parse_vec(cr_eof.view_of(), 0u64) is .None
 }
 
 test "SREC without a footer is rejected" {
     let out: Vec<u8> = Vec.new<u8>()
     srec_append_ascii(mut out, "S00600004844521B\n")
     srec_append_ascii(mut out, "S1070000DEADBEEFC0\n")
-    assert sig_srec_parse(out.view_of(), 0u64) is .None
+    assert srec_parse_vec(out.view_of(), 0u64) is .None
 }
 
 test "garbage bytes returned as None" {
@@ -190,7 +190,7 @@ test "garbage bytes returned as None" {
         garbage.push(((i * 53u64 + 7u64) % 256u64).to_u8())
         i = i + 1u64
     }
-    match sig_srec_parse(garbage.view_of(), 0u64) {
+    match srec_parse_vec(garbage.view_of(), 0u64) {
         .Some(h) => assert false,
         .None => assert true,
     }
@@ -207,7 +207,7 @@ test "prefix loop never traps on valid SREC at nonzero offset" {
             sub.push(full[i])
             i = i + 1u64
         }
-        let r: Option<Hit> = sig_srec_parse(sub.view_of(), 5u64)
+        let r: Option<Hit> = srec_parse_vec(sub.view_of(), 5u64)
         match r {
             .Some(h) => {
                 assert n == full.len()

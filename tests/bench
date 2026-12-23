@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Time and memory of bloodwalk or Binwalk, saved so that builds can be compared
+later without measuring the old ones again.
+
+    tests/bench run NAME [BINARY]     measure (default: a fresh release build)
+    tests/bench show A B [C ...]      compare saved results, A being the baseline
+
+Results are in tests/bench-results/NAME.json. `run` takes the firmware images in
+$BW_SAMPLES/{vendor,firmware} and the inputs in samples-perf, scanning and
+extracting (-e -M) each three times, then every other sample once for the
+percentiles. Memory is the program's own peak, without its external tools.
+Compare only results from the same machine, and leave it idle meanwhile.
+"""
+import datetime, glob, json, os, platform, shutil, statistics, subprocess, sys, tempfile, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RESULTS = os.path.join(ROOT, "tests", "bench-results")
+LIMIT = 20
+MODES = {"scan": ["-q"], "extract": ["-q", "-e", "-M"], "entropy": ["-q", "-E"]}
+
+
+def once(binary, mode, path, scratch):
+    """[wall s, cpu s, own peak KiB], or None if it takes longer than LIMIT."""
+    d = tempfile.mkdtemp(dir=scratch)
+    start, peak = time.perf_counter(), 0
+    p = subprocess.Popen([binary, *MODES[mode], path], cwd=d, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        while True:
+            pid, _, usage = os.wait4(p.pid, os.WNOHANG)
+            if pid:
+                p.returncode = 0
+                return [time.perf_counter() - start, usage.ru_utime + usage.ru_stime, peak]
+            if time.perf_counter() - start > LIMIT:
+                p.kill()
+                p.wait()
+                return None
+            try:
+                with open(f"/proc/{p.pid}/status") as f:
+                    peak = max([peak] + [int(l.split()[1]) for l in f if l.startswith("VmHWM")])
+            except OSError:
+                pass
+            time.sleep(0.0003)
+    finally:
+        subprocess.run(["chmod", "-R", "u+rwX", d], stderr=subprocess.DEVNULL)
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def median(runs):
+    return None if None in runs else [round(statistics.median(x), 4) for x in zip(*runs)]
+
+
+def run(name, binary):
+    samples = os.environ["BW_SAMPLES"]
+    scratch = os.path.expanduser("~/.cache/bloodwalk-bench")
+    shutil.rmtree(scratch, ignore_errors=True)
+    os.makedirs(scratch)
+    if not binary:
+        binary = os.path.join(scratch, "bloodwalk")
+        subprocess.run([os.environ["BLOOD"], "build", "--release", "bloodwalk.main", "-o", binary], cwd=ROOT, check=True)
+    images = sorted(glob.glob(f"{samples}/vendor/[!t]*") + glob.glob(f"{samples}/vendor/t[!o]*") + glob.glob(f"{samples}/firmware/*"))
+    perf = sorted(glob.glob(os.path.join(os.path.dirname(os.path.realpath(samples)), "samples-perf", "*")))
+    big = set(images + perf)
+    rest = sorted(p for p in glob.glob(f"{samples}/**/*", recursive=True) if os.path.isfile(p) and not os.path.islink(p) and p not in big)
+    rows = {}
+    try:
+        for mode in ("scan", "extract"):
+            for group, paths, times in (("image", images, 3), ("perf", perf, 3), ("other", rest, 1)):
+                for p in paths:
+                    key = f"{mode} {group} {os.path.relpath(p, samples)}"
+                    rows[key] = median([once(binary, mode, p, scratch) for _ in range(times)])
+                print(f"{mode} {group}: {len(paths)} files", flush=True)
+        for p in sorted(images, key=os.path.getsize)[-3:]:
+            rows[f"entropy image {os.path.relpath(p, samples)}"] = median([once(binary, "entropy", p, scratch) for _ in range(3)])
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    cpu = next((l.split(":")[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), platform.machine())
+    os.makedirs(RESULTS, exist_ok=True)
+    with open(os.path.join(RESULTS, name + ".json"), "w") as f:
+        head = json.dumps({"name": name, "date": datetime.date.today().isoformat(), "machine": cpu, "unit": ["wall s", "cpu s", "own peak KiB"]})[:-1]
+        f.write(head + ', "rows": {\n' + ",\n".join(f"{json.dumps(k)}: {json.dumps(v)}" for k, v in rows.items()) + "\n}}\n")
+
+
+def show(names):
+    all_rows = []
+    for n in names:
+        with open(os.path.join(RESULTS, n + ".json")) as f:
+            all_rows.append(json.load(f)["rows"])
+    # Only what every build finished.
+    keys = [k for k in all_rows[0] if all(r.get(k) for r in all_rows)]
+    width = max(map(len, names)) + 2
+    for mode in MODES:
+        for group in ("image", "perf"):
+            ks = [k for k in keys if k.startswith(f"{mode} {group} ")]
+            if not ks:
+                continue
+            print(f"\n{mode}, {'firmware images' if group == 'image' else 'large streams and archives'}: ms and MB, " + " | ".join(names))
+            for k in ks:
+                cells = [f"{r[k][0] * 1000:7.0f} {r[k][2] / 1024:5.0f}" for r in all_rows]
+                print(f"  {os.path.basename(k)[:44]:44} " + " | ".join(cells))
+            print(f"  {'total time, highest memory':44} " + " | ".join(
+                f"{sum(r[k][0] for k in ks) * 1000:7.0f} {max(r[k][2] for k in ks) / 1024:5.0f}" for r in all_rows))
+    for mode in ("scan", "extract"):
+        ks = [k for k in keys if k.startswith(mode)]
+        print(f"\n{mode}, all {len(ks)} samples")
+        for column, unit, scale in ((0, "ms", 1000), (2, "MB", 1 / 1024)):
+            for n, r in zip(names, all_rows):
+                v = sorted(r[k][column] * scale for k in ks)
+                at = lambda q: v[min(len(v) - 1, int(q * len(v)))]
+                print(f"  {unit} {n:{width}} median {at(.5):7.1f}  p90 {at(.9):7.1f}  p99 {at(.99):7.1f}  max {v[-1]:7.1f}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) in (3, 4) and sys.argv[1] == "run":
+        run(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else None)
+    elif len(sys.argv) > 3 and sys.argv[1] == "show":
+        show(sys.argv[2:])
+    else:
+        sys.exit(__doc__)

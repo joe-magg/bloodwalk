@@ -132,6 +132,9 @@ def compare(kind, path, sha, ask, mine, again=None):
     give it only where external tools, some of which fail at random on damaged
     input, take part in the result."""
     if mine in (HANG, CRASH):
+        # An external tool that hangs on damaged input stops upstream just the same.
+        if again and mine == HANG and ask() == HANG:
+            return "no-ref", []
         return "FAIL", [f"  bloodwalk: {mine}"]
     if isinstance(mine, dict) and any(body == HUGE for _, _, body in mine.values()):
         return "no-ref", []  # upstream may exit while its tool is still writing it

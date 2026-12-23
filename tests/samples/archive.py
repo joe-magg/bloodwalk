@@ -95,6 +95,13 @@ emit("zip_comp7.bin", zip_make(comp=7), embed=False)
 emit("zip_comp20.bin", zip_make(comp=20), embed=False)
 emit("zip_comp98.zip", zip_make(comp=98), embed=False)
 emit("zip_short_local.bin", zip_local()[:29], embed=False)
+# Names that are not UTF-8 count as extracted, though they cannot be reopened.
+import io, zipfile
+_b = io.BytesIO()
+with zipfile.ZipFile(_b, "w") as _z:
+    for _n in ("aXb.txt", "plain.txt", "dXr/in.txt"):
+        _z.writestr(zipfile.ZipInfo(_n, (2020, 1, 1, 0, 0, 0)), "hello " + _n)
+emit("zip_name_not_utf8.zip", _b.getvalue().replace(b"aXb", b"a\xaab").replace(b"dXr", b"d\xaar"), embed=False)
 
 
 # ---------------------------------------------------------------- tar
