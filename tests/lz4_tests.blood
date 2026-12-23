@@ -1,0 +1,196 @@
+/// Tests for the LZ4 signature parser (port of binwalk lz4.rs / structures/lz4.rs).
+namespace bloodwalk
+
+priv fn lz4_t_push(mut v: Vec<u8>, bytes: Vec<u8>) {
+    for b in bytes.view_of() {
+        v.push(b)
+    }
+}
+
+priv fn lz4_t_append(mut v: Vec<u8>, bytes: [u8]) {
+    for b in bytes {
+        v.push(b)
+    }
+}
+
+priv fn lz4_t_u32le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+}
+
+/// Minimal frame: magic, flags 0x60, bd 0x40, header CRC 0x82 (computed with
+/// XXH32 over [0x60, 0x40]), one non-last block of 5 bytes, last block 0.
+/// Header 7 + block1 (4+5) + last (4) = 20 bytes.
+priv fn lz4_t_valid() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    lz4_t_append(mut v, [0x04u8, 0x22u8, 0x4du8, 0x18u8])
+    lz4_t_append(mut v, [0x60u8, 0x40u8, 0x82u8])
+    lz4_t_u32le(mut v, 5u64)
+    lz4_t_append(mut v, [0x41u8, 0x42u8, 0x43u8, 0x44u8, 0x45u8])
+    lz4_t_u32le(mut v, 0u64)
+    v
+}
+
+test "lz4: magic registers 04 22 4d 18" {
+    let ms: Vec<Magic> = sig_lz4_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "lz4"
+    assert m.short == false
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 4u64
+    assert m.pat[0u64] == 0x04u8
+    assert m.pat[1u64] == 0x22u8
+    assert m.pat[2u64] == 0x4du8
+    assert m.pat[3u64] == 0x18u8
+}
+
+test "lz4: local XXH32 matches reference vectors" {
+    // Known XXH32 vectors (seed 0), including the >=16-byte stripe path.
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert lz4_xxh32(empty.view_of(), 0u32) == 0x02cc5d05u32
+    let a: Vec<u8> = Vec.new<u8>()
+    a.push(0x61u8)
+    assert lz4_xxh32(a.view_of(), 0u32) == 0x550d7456u32
+    let hello: Vec<u8> = Vec.new<u8>()
+    lz4_t_append(mut hello, [0x68u8, 0x65u8, 0x6cu8, 0x6cu8, 0x6fu8])
+    assert lz4_xxh32(hello.view_of(), 0u32) == 0xfb0077f9u32
+    let sixteen: Vec<u8> = Vec.new<u8>()
+    lz4_t_append(mut sixteen, [
+        0x30u8, 0x31u8, 0x32u8, 0x33u8, 0x34u8, 0x35u8, 0x36u8, 0x37u8,
+        0x38u8, 0x39u8, 0x61u8, 0x62u8, 0x63u8, 0x64u8, 0x65u8, 0x66u8,
+    ])
+    assert lz4_xxh32(sixteen.view_of(), 0u32) == 0xc2c45b69u32
+}
+
+test "lz4: valid minimal frame at nonzero offset parses with exact size" {
+    let body: Vec<u8> = lz4_t_valid()
+    assert body.len() == 20u64
+    let buf: Vec<u8> = Vec.new<u8>()
+    lz4_t_append(mut buf, [0xaa, 0xbb, 0xcc])
+    lz4_t_push(mut buf, body)
+    let hit = sig_lz4_parse(buf.view_of(), 3u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.name == "lz4"
+    assert h.offset == 3u64
+    assert h.size == 20u64
+    assert h.description == "LZ4 compressed data, total size: 20 bytes"
+    assert h.confidence == CONF_MED
+}
+
+test "lz4: block and content checksums add four bytes each (last block included)" {
+    // flags 0x60 | 0x10 (block checksum) | 0x04 (content checksum) = 0x74;
+    // bd 0x40; header CRC over [0x74, 0x40] = 0xbd.
+    let v: Vec<u8> = Vec.new<u8>()
+    lz4_t_append(mut v, [0x04u8, 0x22u8, 0x4du8, 0x18u8])
+    lz4_t_append(mut v, [0x74u8, 0x40u8, 0xbdu8])
+    // block 1: 4 + 5 data + 4 checksum = 13
+    lz4_t_u32le(mut v, 5u64)
+    lz4_t_append(mut v, [0x41u8, 0x42u8, 0x43u8, 0x44u8, 0x45u8])
+    lz4_t_append(mut v, [0x11u8, 0x22u8, 0x33u8, 0x44u8])
+    // last block: 4 + 0 + 4 checksum = 8
+    lz4_t_u32le(mut v, 0u64)
+    lz4_t_append(mut v, [0x55u8, 0x66u8, 0x77u8, 0x88u8])
+    // content checksum: 4
+    lz4_t_append(mut v, [0x99u8, 0xaau8, 0xbbu8, 0xccu8])
+    assert v.len() == 32u64
+    let hit = sig_lz4_parse(v.view_of(), 0u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.size == 32u64
+    assert h.description == "LZ4 compressed data, total size: 32 bytes"
+}
+
+test "lz4: content-size and dictionary-id fields extend header CRC and header size" {
+    // flags 0x60 | 0x08 (content size) | 0x01 (dict id) = 0x69; bd 0x40;
+    // content size 10 (8 bytes LE), dict id 0x11223344 (4 bytes LE),
+    // header CRC over those 14 descriptor bytes = 0x8a.
+    let v: Vec<u8> = Vec.new<u8>()
+    lz4_t_append(mut v, [0x04u8, 0x22u8, 0x4du8, 0x18u8])
+    lz4_t_append(mut v, [0x69u8, 0x40u8])
+    lz4_t_append(mut v, [0x0au8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8])
+    lz4_t_append(mut v, [0x44u8, 0x33u8, 0x22u8, 0x11u8])
+    lz4_t_append(mut v, [0x8au8])
+    // header = 4 + 2 + 8 + 4 + 1 = 19
+    // block 1: 4 + 2 = 6; last block: 4 => data size 10; total 29.
+    lz4_t_u32le(mut v, 2u64)
+    lz4_t_append(mut v, [0x61u8, 0x62u8])
+    lz4_t_u32le(mut v, 0u64)
+    assert v.len() == 29u64
+    let hit = sig_lz4_parse(v.view_of(), 0u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.size == 29u64
+    assert h.description == "LZ4 compressed data, total size: 29 bytes"
+}
+
+test "lz4: corrupt header CRC, reserved bits, truncated header and missing last block rejected" {
+    let base: Vec<u8> = lz4_t_valid()
+
+    // Wrong header CRC.
+    let bad_crc: Vec<u8> = base.clone()
+    bad_crc[6u64] = 0x83u8
+    assert sig_lz4_parse(bad_crc.view_of(), 0u64).is_none()
+
+    // Reserved flags bit 0x02 set.
+    let bad_flags: Vec<u8> = base.clone()
+    bad_flags[4u64] = bad_flags[4u64] | 0x02u8
+    assert sig_lz4_parse(bad_flags.view_of(), 0u64).is_none()
+
+    // Reserved bd bits (0x80 and 0x01).
+    let bad_bd1: Vec<u8> = base.clone()
+    bad_bd1[5u64] = bad_bd1[5u64] | 0x80u8
+    assert sig_lz4_parse(bad_bd1.view_of(), 0u64).is_none()
+    let bad_bd2: Vec<u8> = base.clone()
+    bad_bd2[5u64] = bad_bd2[5u64] | 0x01u8
+    assert sig_lz4_parse(bad_bd2.view_of(), 0u64).is_none()
+
+    // Truncated header (fewer than 7 bytes).
+    let short: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 6u64 { short.push(base[i]); i = i + 1u64 }
+    assert sig_lz4_parse(short.view_of(), 0u64).is_none()
+
+    // Remove the last block marker: block walk ends without a last block.
+    let no_last: Vec<u8> = Vec.new<u8>()
+    let j: u64 = 0
+    while j < 16u64 { no_last.push(base[j]); j = j + 1u64 }
+    assert sig_lz4_parse(no_last.view_of(), 0u64).is_none()
+
+    // Wrong magic.
+    let bad_magic: Vec<u8> = base.clone()
+    bad_magic[0u64] = 0x05u8
+    assert sig_lz4_parse(bad_magic.view_of(), 0u64).is_none()
+}
+
+test "lz4: every prefix truncation and garbage never traps" {
+    let body: Vec<u8> = lz4_t_valid()
+    let buf: Vec<u8> = Vec.new<u8>()
+    lz4_t_append(mut buf, [0xaa, 0xbb, 0xcc])
+    lz4_t_push(mut buf, body)
+    let n: u64 = 0
+    while n <= buf.len() {
+        let slice = buf.view_of()[0u64..n]
+        let r: Option<Hit> = sig_lz4_parse(slice, 3u64)
+        if n < 23u64 {
+            assert r.is_none()
+        } else {
+            let .Some(h) = r else { assert false; return }
+            assert h.offset == 3u64
+            assert h.size == 20u64
+            assert h.description == "LZ4 compressed data, total size: 20 bytes"
+        }
+        n = n + 1u64
+    }
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 48u64 {
+        g.push(((i * 59u64 + 5u64) % 256u64).to_u8())
+        i = i + 1u64
+    }
+    assert sig_lz4_parse(g.view_of(), 0u64).is_none()
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_lz4_parse(empty.view_of(), 0u64).is_none()
+    assert sig_lz4_parse(body.view_of(), 0xffffffffffffffffu64).is_none()
+}

@@ -1,0 +1,187 @@
+/// Tests for signatures/dtb.blood (self-contained FDT header fixtures).
+namespace bloodwalk
+
+priv fn dtbt_put_u32be(mut buf: Vec<u8>, at: u64, v: u64) {
+    buf[at] = ((v / 16777216u64) % 256u64).to_u8()
+    buf[at + 1u64] = ((v / 65536u64) % 256u64).to_u8()
+    buf[at + 2u64] = ((v / 256u64) % 256u64).to_u8()
+    buf[at + 3u64] = (v % 256u64).to_u8()
+}
+
+/// Valid 40-byte DTB header + 16 bytes of struct/strings area (56 bytes
+/// total) at `off`, preceded by 0xAA prefix bytes.
+priv fn dtbt_valid(off: u64) -> Vec<u8> {
+    let buf: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < off {
+        buf.push(0xAAu8)
+        i = i + 1u64
+    }
+    let z: u64 = 0
+    while z < 56u64 {
+        buf.push(0u8)
+        z = z + 1u64
+    }
+    dtbt_put_u32be(mut buf, off, 0xD00DFEEDu64) // magic
+    dtbt_put_u32be(mut buf, off + 4u64, 56u64)  // total_size
+    dtbt_put_u32be(mut buf, off + 8u64, 40u64)  // dt_struct_offset
+    dtbt_put_u32be(mut buf, off + 12u64, 48u64) // dt_strings_offset
+    dtbt_put_u32be(mut buf, off + 16u64, 40u64) // mem_reservation_block_offset
+    dtbt_put_u32be(mut buf, off + 20u64, 17u64) // version
+    dtbt_put_u32be(mut buf, off + 24u64, 16u64) // min_compatible_version
+    dtbt_put_u32be(mut buf, off + 28u64, 0x12345678u64) // cpu_id
+    dtbt_put_u32be(mut buf, off + 32u64, 8u64)  // dt_strings_size
+    dtbt_put_u32be(mut buf, off + 36u64, 8u64)  // dt_struct_size
+    buf
+}
+
+test "dtb registers D0 0D FE ED magic" {
+    let ms: Vec<Magic> = sig_dtb_magics()
+    assert ms.len() == 1u64
+    assert ms[0u64].name == "dtb"
+    assert ms[0u64].short == false
+    assert ms[0u64].magic_offset == 0u64
+    assert ms[0u64].pat.len() == 4u64
+    assert ms[0u64].pat[0u64] == 0xD0u8 && ms[0u64].pat[1u64] == 0x0Du8
+    assert ms[0u64].pat[2u64] == 0xFEu8 && ms[0u64].pat[3u64] == 0xEDu8
+}
+
+test "valid DTB at nonzero offset builds description and uses total_size" {
+    let off: u64 = 12u64
+    let buf: Vec<u8> = dtbt_valid(off)
+    match sig_dtb_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "dtb"
+            assert h.offset == off
+            assert h.size == 56u64
+            assert h.confidence == CONF_MED
+            assert h.description == "Device tree blob (DTB), version: 17, CPU ID: 305419896, total size: 56 bytes"
+        }
+        .None => { assert false }
+    }
+
+    // Rust does not reject total_size exceeding the available input.
+    let b2: Vec<u8> = dtbt_valid(off)
+    dtbt_put_u32be(mut b2, off + 4u64, 1000u64)
+    match sig_dtb_parse(b2.view_of(), off) {
+        .Some(h) => {
+            assert h.size == 1000u64
+            assert h.description == "Device tree blob (DTB), version: 17, CPU ID: 305419896, total size: 1000 bytes"
+        }
+        .None => { assert false }
+    }
+}
+
+test "DTB struct offset check mirrors Rust bitwise & 4 test" {
+    let off: u64 = 8u64
+    // 44 is 4-byte aligned but 44 & 4 != 0: rejected.
+    let b44: Vec<u8> = dtbt_valid(off)
+    dtbt_put_u32be(mut b44, off + 8u64, 44u64)
+    assert sig_dtb_parse(b44.view_of(), off) is .None
+    // 42 is not 4-byte aligned but 42 & 4 == 0: Rust accepts it.
+    let b42: Vec<u8> = dtbt_valid(off)
+    dtbt_put_u32be(mut b42, off + 8u64, 42u64)
+    match sig_dtb_parse(b42.view_of(), off) {
+        .Some(h) => { assert h.offset == off && h.size == 56u64 }
+        .None => { assert false }
+    }
+}
+
+test "dtb rejects invalid versions, offsets and truncated regions" {
+    let off: u64 = 8u64
+
+    // Wrong magic.
+    let b: Vec<u8> = dtbt_valid(off)
+    b[off] = 0x00u8
+    assert sig_dtb_parse(b.view_of(), off) is .None
+
+    // Versions must be 17 / 16.
+    let bv: Vec<u8> = dtbt_valid(off)
+    dtbt_put_u32be(mut bv, off + 20u64, 16u64)
+    assert sig_dtb_parse(bv.view_of(), off) is .None
+    let bm: Vec<u8> = dtbt_valid(off)
+    dtbt_put_u32be(mut bm, off + 24u64, 17u64)
+    assert sig_dtb_parse(bm.view_of(), off) is .None
+
+    // mem reservation offset must be 8-byte aligned and >= 40.
+    let bmem: Vec<u8> = dtbt_valid(off)
+    dtbt_put_u32be(mut bmem, off + 16u64, 44u64)
+    assert sig_dtb_parse(bmem.view_of(), off) is .None
+    let bmem2: Vec<u8> = dtbt_valid(off)
+    dtbt_put_u32be(mut bmem2, off + 16u64, 32u64)
+    assert sig_dtb_parse(bmem2.view_of(), off) is .None
+
+    // Struct / strings offsets must be >= 40.
+    let bso: Vec<u8> = dtbt_valid(off)
+    dtbt_put_u32be(mut bso, off + 8u64, 32u64)
+    assert sig_dtb_parse(bso.view_of(), off) is .None
+    let bstro: Vec<u8> = dtbt_valid(off)
+    dtbt_put_u32be(mut bstro, off + 12u64, 36u64)
+    assert sig_dtb_parse(bstro.view_of(), off) is .None
+
+    // Struct/strings ends must fit in the input.
+    let bss: Vec<u8> = dtbt_valid(off)
+    dtbt_put_u32be(mut bss, off + 36u64, 20u64)
+    assert sig_dtb_parse(bss.view_of(), off) is .None
+    let bstr: Vec<u8> = dtbt_valid(off)
+    dtbt_put_u32be(mut bstr, off + 32u64, 16u64)
+    assert sig_dtb_parse(bstr.view_of(), off) is .None
+
+    // Truncated header (39 bytes).
+    let full: Vec<u8> = dtbt_valid(off)
+    let sub: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < off + 39u64 {
+        sub.push(full[i])
+        i = i + 1u64
+    }
+    assert sig_dtb_parse(sub.view_of(), off) is .None
+}
+
+test "dtb truncation prefixes, varying prefixes and garbage never trap" {
+    let off: u64 = 16u64
+    let buf: Vec<u8> = dtbt_valid(off)
+    let n: u64 = buf.len()
+    let i: u64 = 0
+    while i <= n {
+        let sub: Vec<u8> = Vec.new<u8>()
+        let j: u64 = 0
+        while j < i {
+            sub.push(buf[j])
+            j = j + 1u64
+        }
+        match sig_dtb_parse(sub.view_of(), off) {
+            .Some(h) => {
+                assert i == n
+                assert h.size == 56u64
+            }
+            .None => {}
+        }
+        assert sig_dtb_parse(sub.view_of(), 0u64) is .None
+        assert sig_dtb_parse(sub.view_of(), n + 100u64) is .None
+        i = i + 1u64
+    }
+
+    let plen: u64 = 0
+    while plen <= 32u64 {
+        let b: Vec<u8> = dtbt_valid(plen)
+        match sig_dtb_parse(b.view_of(), plen) {
+            .Some(h) => {
+                assert h.offset == plen
+                assert h.size == 56u64
+            }
+            .None => { assert false }
+        }
+        plen = plen + 1u64
+    }
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0
+    while k < 128u64 {
+        g.push(((k * 37u64 + 11u64) % 256u64).to_u8())
+        k = k + 1u64
+    }
+    assert sig_dtb_parse(g.view_of(), 0u64) is .None
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_dtb_parse(empty.view_of(), 0u64) is .None
+}

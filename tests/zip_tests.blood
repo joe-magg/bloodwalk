@@ -1,0 +1,283 @@
+/// Tests for the ZIP signature parser (port of binwalk zip).
+namespace bloodwalk
+
+priv fn z_bytes(vals: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    for v in vals.view_of() {
+        out.push(v)
+    }
+    out
+}
+
+priv fn z_push_u16le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+}
+
+priv fn z_push_u32le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+}
+
+priv fn z_push_bytes(mut v: Vec<u8>, bytes: Vec<u8>) {
+    for b in bytes.view_of() {
+        v.push(b)
+    }
+}
+
+/// Stored local file entry: 30-byte header + name + payload.
+priv fn z_local_stored(name: Vec<u8>, payload: Vec<u8>, version: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    z_push_u32le(mut v, 0x04034b50u64) // PK\x03\x04
+    z_push_u16le(mut v, version)
+    z_push_u16le(mut v, 0u64) // flags
+    z_push_u16le(mut v, 0u64) // compression = stored
+    z_push_u16le(mut v, 0u64) // mod time
+    z_push_u16le(mut v, 0u64) // mod date
+    z_push_u32le(mut v, 0u64) // crc (not checked by parser)
+    z_push_u32le(mut v, payload.len())
+    z_push_u32le(mut v, payload.len())
+    z_push_u16le(mut v, name.len())
+    z_push_u16le(mut v, 0u64) // extra field len
+    z_push_bytes(mut v, name)
+    z_push_bytes(mut v, payload)
+    v
+}
+
+/// Central directory entry: 46-byte header + name.
+priv fn z_central(name: Vec<u8>, payload_len: u64, local_offset: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    z_push_u32le(mut v, 0x02014b50u64) // PK\x01\x02
+    z_push_u16le(mut v, 20u64) // version made by
+    z_push_u16le(mut v, 20u64) // version needed
+    z_push_u16le(mut v, 0u64) // flags
+    z_push_u16le(mut v, 0u64) // compression = stored
+    z_push_u16le(mut v, 0u64) // mod time
+    z_push_u16le(mut v, 0u64) // mod date
+    z_push_u32le(mut v, 0u64) // crc
+    z_push_u32le(mut v, payload_len)
+    z_push_u32le(mut v, payload_len)
+    z_push_u16le(mut v, name.len())
+    z_push_u16le(mut v, 0u64) // extra len
+    z_push_u16le(mut v, 0u64) // comment len
+    z_push_u16le(mut v, 0u64) // disk start
+    z_push_u16le(mut v, 0u64) // internal attrs
+    z_push_u32le(mut v, 0u64) // external attrs
+    z_push_u32le(mut v, local_offset)
+    z_push_bytes(mut v, name)
+    v
+}
+
+/// 22-byte EOCD header.
+priv fn z_eocd(entries: u64, cd_size: u64, cd_offset: u64, comment_len: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    z_push_u32le(mut v, 0x06054b50u64) // PK\x05\x06
+    z_push_u16le(mut v, 0u64) // disk number
+    z_push_u16le(mut v, 0u64) // central directory disk number
+    z_push_u16le(mut v, entries)
+    z_push_u16le(mut v, entries)
+    z_push_u32le(mut v, cd_size)
+    z_push_u32le(mut v, cd_offset)
+    z_push_u16le(mut v, comment_len)
+    v
+}
+
+/// Minimal ZIP: one stored file "a.txt" with payload "hello".
+/// local = 30+5+5 = 40, central = 46+5 = 51, EOCD = 22; total = 113.
+priv fn z_minimal_zip() -> Vec<u8> {
+    let name: Vec<u8> = z_bytes([0x61u8, 0x2eu8, 0x74u8, 0x78u8, 0x74u8])
+    let payload: Vec<u8> = z_bytes([0x68u8, 0x65u8, 0x6cu8, 0x6cu8, 0x6fu8])
+    let local: Vec<u8> = z_local_stored(name, payload, 20u64)
+    let cd: Vec<u8> = z_central(name, 5u64, 0u64)
+    let eocd: Vec<u8> = z_eocd(1u64, cd.len(), local.len(), 0u64)
+    let out: Vec<u8> = Vec.new<u8>()
+    z_push_bytes(mut out, local)
+    z_push_bytes(mut out, cd)
+    z_push_bytes(mut out, eocd)
+    out
+}
+
+priv fn z_prefixed(prefix_len: u64, body: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < prefix_len {
+        out.push(0x55u8)
+        i = i + 1u64
+    }
+    z_push_bytes(mut out, body)
+    out
+}
+
+test "zip magics register expected pattern" {
+    let m: Vec<Magic> = sig_zip_magics()
+    assert m.len() == 1u64
+    let first = m[0]
+    assert first.name == "zip"
+    assert first.pat.len() == 4u64
+    assert first.short == false
+    assert first.pat[0] == 0x50u8
+    assert first.pat[1] == 0x4bu8
+    assert first.pat[2] == 0x03u8
+    assert first.pat[3] == 0x04u8
+}
+
+test "minimal stored ZIP at nonzero offset parses with exact size and description" {
+    let zip: Vec<u8> = z_minimal_zip()
+    assert zip.len() == 113u64
+    let buf: Vec<u8> = z_prefixed(7u64, zip)
+    let hit = sig_zip_parse(buf.view_of(), 7u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.name == "zip"
+    assert h.offset == 7u64
+    assert h.size == 113u64
+    assert h.description == "ZIP archive, file count: 1, total size: 113 bytes"
+    assert h.confidence == CONF_HIGH
+}
+
+test "EOCD comment length is included in the reported size" {
+    let name: Vec<u8> = z_bytes([0x61u8, 0x2eu8, 0x74u8, 0x78u8, 0x74u8])
+    let payload: Vec<u8> = z_bytes([0x68u8, 0x65u8, 0x6cu8, 0x6cu8, 0x6fu8])
+    let local: Vec<u8> = z_local_stored(name, payload, 20u64)
+    let cd: Vec<u8> = z_central(name, 5u64, 0u64)
+    let eocd: Vec<u8> = z_eocd(1u64, cd.len(), local.len(), 3u64)
+    let out: Vec<u8> = Vec.new<u8>()
+    z_push_bytes(mut out, local)
+    z_push_bytes(mut out, cd)
+    z_push_bytes(mut out, eocd)
+    // Actual comment bytes need not be validated by Rust; append them anyway.
+    out.push(0x78u8)
+    out.push(0x79u8)
+    out.push(0x7au8)
+    assert out.len() == 116u64
+    let hit = sig_zip_parse(out.view_of(), 0u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.size == 116u64
+    assert h.description == "ZIP archive, file count: 1, total size: 116 bytes"
+}
+
+test "no EOCD is rejected like zip_truncated.bin (3.1.0 has no fallback walk)" {
+    // Mirror zip_truncated.bin: consecutive stored local entries, then bytes
+    // that are not a parseable local header (a truncated central directory),
+    // and no EOCD. 3.1.0 requires a valid EOCD and does not walk headers.
+    let name1: Vec<u8> = z_bytes([0x64u8, 0x2fu8])
+    let empty: Vec<u8> = Vec.new<u8>()
+    let local1: Vec<u8> = z_local_stored(name1, empty, 10u64) // 30+2 = 32
+    let name2: Vec<u8> = z_bytes([0x66u8, 0x2eu8, 0x62u8, 0x69u8, 0x6eu8])
+    let payload2: Vec<u8> = z_bytes([0x61u8, 0x62u8, 0x63u8])
+    let local2: Vec<u8> = z_local_stored(name2, payload2, 10u64) // 30+5+3 = 38
+    let junk: Vec<u8> = z_bytes([0x50u8, 0x4bu8, 0x01u8, 0x02u8, 0xaa, 0xbb, 0xcc, 0xdd])
+    let buf: Vec<u8> = Vec.new<u8>()
+    z_push_bytes(mut buf, local1)
+    z_push_bytes(mut buf, local2)
+    z_push_bytes(mut buf, junk)
+    assert sig_zip_parse(buf.view_of(), 0u64) is .None
+}
+
+test "truncated EOCD header is rejected" {
+    // Full minimal ZIP ends with 22-byte EOCD at offset 91. Truncate 10 bytes:
+    // only 12 EOCD bytes remain (magic present, fixed header incomplete).
+    let zip: Vec<u8> = z_minimal_zip()
+    let buf: Vec<u8> = z_prefixed(7u64, zip)
+    let cut: u64 = 7u64 + 103u64
+    let slice = buf.view_of()[0u64..cut]
+    assert sig_zip_parse(slice, 7u64) is .None
+}
+
+test "EOCD with mismatched or zero entry counts is rejected" {
+    // EOCD has disk entries != total entries: parser must not use it.
+    let name: Vec<u8> = z_bytes([0x61u8, 0x2eu8, 0x74u8, 0x78u8, 0x74u8])
+    let payload: Vec<u8> = z_bytes([0x68u8, 0x65u8, 0x6cu8, 0x6cu8, 0x6fu8])
+    let local: Vec<u8> = z_local_stored(name, payload, 20u64)
+    let cd: Vec<u8> = z_central(name, 5u64, 0u64)
+    let out: Vec<u8> = Vec.new<u8>()
+    z_push_bytes(mut out, local)
+    z_push_bytes(mut out, cd)
+    // Manually build invalid EOCD: disk entries 1, total entries 2.
+    z_push_u32le(mut out, 0x06054b50u64)
+    z_push_u16le(mut out, 0u64)
+    z_push_u16le(mut out, 0u64)
+    z_push_u16le(mut out, 1u64)
+    z_push_u16le(mut out, 2u64)
+    z_push_u32le(mut out, cd.len())
+    z_push_u32le(mut out, local.len())
+    z_push_u16le(mut out, 0u64)
+    assert sig_zip_parse(out.view_of(), 0u64) is .None
+}
+
+test "garbage, bad magic and out-of-range offsets return None" {
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 200u64 {
+        g.push(((i * 73u64 + 19u64) % 256u64).to_u8())
+        i = i + 1u64
+    }
+    assert sig_zip_parse(g.view_of(), 0u64) is .None
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_zip_parse(empty.view_of(), 0u64) is .None
+    let zip: Vec<u8> = z_minimal_zip()
+    // Reserved local-header flag bit (0x0080) must be clear.
+    zip[6u64] = 0x80u8
+    assert sig_zip_parse(zip.view_of(), 0u64) is .None
+    // Compression method 7 is not in the Rust allow-list.
+    let zip2: Vec<u8> = z_minimal_zip()
+    zip2[8u64] = 7u8
+    zip2[9u64] = 0u8
+    assert sig_zip_parse(zip2.view_of(), 0u64) is .None
+    // 3.1.0 allow-list excludes 20 and 99.
+    let zip3: Vec<u8> = z_minimal_zip()
+    zip3[8u64] = 20u8
+    zip3[9u64] = 0u8
+    assert sig_zip_parse(zip3.view_of(), 0u64) is .None
+    let zip4: Vec<u8> = z_minimal_zip()
+    zip4[8u64] = 99u8
+    zip4[9u64] = 0u8
+    assert sig_zip_parse(zip4.view_of(), 0u64) is .None
+    // 0 (stored) and 98 are in the 3.1.0 allow-list.
+    let zip5: Vec<u8> = z_minimal_zip()
+    zip5[8u64] = 98u8
+    zip5[9u64] = 0u8
+    assert sig_zip_parse(zip5.view_of(), 0u64) is .Some(_)
+    // Offset past end of buffer must not trap.
+    assert sig_zip_parse(zip.view_of(), 5000u64) is .None
+}
+
+test "truncated prefix loop never traps" {
+    let zip: Vec<u8> = z_minimal_zip()
+    let buf: Vec<u8> = z_prefixed(7u64, zip)
+    let cut: u64 = 0
+    while cut <= buf.len() {
+        let slice = buf.view_of()[0u64..cut]
+        let hit = sig_zip_parse(slice, 7u64)
+        let ok = match hit {
+            .Some(h) => {
+                // Only the complete archive contains a valid EOCD.
+                cut == buf.len()
+                    && h.name == "zip" && h.offset == 7u64
+                    && h.size == 113u64 && h.confidence == CONF_HIGH
+                    && h.description == "ZIP archive, file count: 1, total size: 113 bytes"
+            }
+            .None => cut < buf.len(),
+        }
+        assert ok
+        cut = cut + 1u64
+    }
+    assert cut == buf.len() + 1u64
+}
+
+test "all offsets on a valid archive never trap and keep offset invariant" {
+    let zip: Vec<u8> = z_minimal_zip()
+    let buf: Vec<u8> = z_prefixed(7u64, zip)
+    let off: u64 = 0
+    while off <= buf.len() {
+        let hit = sig_zip_parse(buf.view_of(), off)
+        let ok = match hit {
+            .Some(h) => h.name == "zip" && h.offset == off && h.size > 0u64 && h.confidence == CONF_HIGH,
+            .None => true,
+        }
+        assert ok
+        off = off + 1u64
+    }
+    assert off == buf.len() + 1u64
+}

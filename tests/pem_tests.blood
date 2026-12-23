@@ -1,0 +1,264 @@
+/// Tests for signatures/pem.blood
+namespace bloodwalk
+
+priv fn pem_t_push_str(mut out: Vec<u8>, s: str) {
+    let bs: Vec<u8> = std.bytes.of_str(s)
+    for b in bs.view_of() { out.push(b) }
+}
+
+priv fn pem_t_push_bytes(mut out: Vec<u8>, bs: [u8]) {
+    for b in bs { out.push(b) }
+}
+
+/// 3-byte prefix + valid certificate block (size 64, trailing CRLF included)
+/// + 1 trailing byte outside the block.
+priv fn pem_t_valid_cert() -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    pem_t_push_bytes(mut out, [0x00u8, 0xaau8, 0x55u8])
+    pem_t_push_str(mut out, "-----BEGIN CERTIFICATE-----\n")
+    pem_t_push_str(mut out, "aGVsbG8=\n")
+    pem_t_push_str(mut out, "-----END CERTIFICATE-----\r\n")
+    out.push(0xeeu8)
+    out
+}
+
+/// 2-byte prefix + valid PUBLIC KEY block.
+priv fn pem_t_valid_public() -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    pem_t_push_bytes(mut out, [0x01u8, 0x02u8])
+    pem_t_push_str(mut out, "-----BEGIN PUBLIC KEY-----\n")
+    pem_t_push_str(mut out, "AQID\n")
+    pem_t_push_str(mut out, "-----END PUBLIC KEY-----\n")
+    out
+}
+
+/// 1-byte prefix + valid PRIVATE KEY block.
+priv fn pem_t_valid_private() -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    pem_t_push_bytes(mut out, [0x7fu8])
+    pem_t_push_str(mut out, "-----BEGIN PRIVATE KEY-----\n")
+    pem_t_push_str(mut out, "AQID\n")
+    pem_t_push_str(mut out, "-----END PRIVATE KEY-----\n")
+    out
+}
+
+test "pem magics registry has 7 patterns (3.1.0) with correct names and flags" {
+    let ms: Vec<Magic> = sig_pem_magics()
+    assert ms.len() == 7u64
+    let cert_n: u64 = 0u64
+    let pub_n: u64 = 0u64
+    let priv_n: u64 = 0u64
+    for m in ms.view_of() {
+        if m.name == "pem_certificate" { cert_n = cert_n + 1u64 }
+        if m.name == "pem_public_key" { pub_n = pub_n + 1u64 }
+        if m.name == "pem_private_key" { priv_n = priv_n + 1u64 }
+        assert m.short == false
+        assert m.magic_offset == 0u64
+    }
+    assert cert_n == 1u64
+    assert pub_n == 1u64
+    assert priv_n == 5u64
+    let m0: Magic = ms[0u64].clone()
+    assert m0.name == "pem_certificate"
+    let expected: Vec<u8> = std.bytes.of_str("-----BEGIN CERTIFICATE-----")
+    assert m0.pat.len() == expected.len()
+    let i: u64 = 0u64
+    while i < expected.len() {
+        assert m0.pat[i] == expected[i]
+        i = i + 1u64
+    }
+}
+
+test "minimal certificate at nonzero offset parses with CRLF trailing size" {
+    let buf: Vec<u8> = pem_t_valid_cert()
+    let r: Option<Hit> = sig_pem_certificate_parse(buf.view_of(), 3u64)
+    let .Some(hit) = r else {
+        assert false
+        return
+    }
+    assert hit.name == "pem_certificate"
+    assert hit.offset == 3u64
+    assert hit.size == 64u64
+    assert hit.confidence == CONF_HIGH
+    assert hit.description == "PEM certificate"
+}
+
+test "minimal public and private key blocks parse at nonzero offsets" {
+    let pub_buf: Vec<u8> = pem_t_valid_public()
+    let r1: Option<Hit> = sig_pem_public_key_parse(pub_buf.view_of(), 2u64)
+    let .Some(h1) = r1 else {
+        assert false
+        return
+    }
+    assert h1.name == "pem_public_key"
+    assert h1.offset == 2u64
+    // 27 (BEGIN+\n) + 5 (AQID\n) + 25 (END+\n)
+    assert h1.size == 57u64
+    assert h1.description == "PEM public key"
+    assert h1.confidence == CONF_HIGH
+
+    let priv_buf: Vec<u8> = pem_t_valid_private()
+    let r2: Option<Hit> = sig_pem_private_key_parse(priv_buf.view_of(), 1u64)
+    let .Some(h2) = r2 else {
+        assert false
+        return
+    }
+    assert h2.name == "pem_private_key"
+    assert h2.offset == 1u64
+    // 28 (BEGIN+\n) + 5 (AQID\n) + 26 (END+\n)
+    assert h2.size == 59u64
+    assert h2.description == "PEM private key"
+    assert h2.confidence == CONF_HIGH
+}
+
+test "every registered key magic prefix is recognized for its type" {
+    let ms: Vec<Magic> = sig_pem_magics()
+    for m in ms.view_of() {
+        if m.name == "pem_certificate" { continue }
+        let buf: Vec<u8> = Vec.new<u8>()
+        buf.push(0x5au8)
+        // Append the actual full magic bytes.
+        let i: u64 = 0u64
+        while i < m.pat.len() {
+            buf.push(m.pat[i])
+            i = i + 1u64
+        }
+        pem_t_push_str(mut buf, "\nAQID\n")
+        // Extractor accepts any END marker, not necessarily the matching one.
+        pem_t_push_str(mut buf, "-----END PUBLIC KEY-----\n")
+        let r: Option<Hit> = if m.name == "pem_public_key" {
+            sig_pem_public_key_parse(buf.view_of(), 1u64)
+        } else {
+            sig_pem_private_key_parse(buf.view_of(), 1u64)
+        }
+        let .Some(hit) = r else {
+            assert false
+            continue
+        }
+        assert hit.name == m.name
+        assert hit.offset == 1u64
+        assert hit.confidence == CONF_HIGH
+    }
+}
+
+test "truncated, bad base64, non-utf8 and garbage PEM candidates are rejected" {
+    let full: Vec<u8> = pem_t_valid_cert()
+    // Cut before the END marker arrives (no END at all).
+    let no_end: Vec<u8> = Vec.new<u8>()
+    let cutoff: u64 = 3u64 + 37u64
+    let i: u64 = 0u64
+    while i < cutoff {
+        no_end.push(full[i])
+        i = i + 1u64
+    }
+    assert sig_pem_certificate_parse(no_end.view_of(), 3u64).is_none()
+
+    // BEGIN + END present, but invalid base64 body.
+    let bad: Vec<u8> = Vec.new<u8>()
+    pem_t_push_bytes(mut bad, [0x00u8, 0x11u8])
+    pem_t_push_str(mut bad, "-----BEGIN CERTIFICATE-----\n")
+    pem_t_push_str(mut bad, "!!!!\n")
+    pem_t_push_str(mut bad, "-----END CERTIFICATE-----\n")
+    assert sig_pem_certificate_parse(bad.view_of(), 2u64).is_none()
+
+    // Unpadded/misaligned base64 body.
+    let bad2: Vec<u8> = Vec.new<u8>()
+    pem_t_push_bytes(mut bad2, [0x00u8])
+    pem_t_push_str(mut bad2, "-----BEGIN CERTIFICATE-----\n")
+    pem_t_push_str(mut bad2, "aGVsbG8\n")
+    pem_t_push_str(mut bad2, "-----END CERTIFICATE-----\n")
+    assert sig_pem_certificate_parse(bad2.view_of(), 1u64).is_none()
+
+    // Non-zero trailing bits with canonical padding.
+    let bad3: Vec<u8> = Vec.new<u8>()
+    pem_t_push_str(mut bad3, "-----BEGIN CERTIFICATE-----\n")
+    pem_t_push_str(mut bad3, "aGVsbG9=\n")
+    pem_t_push_str(mut bad3, "-----END CERTIFICATE-----\n")
+    assert sig_pem_certificate_parse(bad3.view_of(), 0u64).is_none()
+
+    // Empty base64 body.
+    let bad4: Vec<u8> = Vec.new<u8>()
+    pem_t_push_str(mut bad4, "-----BEGIN CERTIFICATE-----\n")
+    pem_t_push_str(mut bad4, "-----END CERTIFICATE-----\n")
+    assert sig_pem_certificate_parse(bad4.view_of(), 0u64).is_none()
+
+    // Invalid UTF-8 byte inside the block.
+    let bad5: Vec<u8> = Vec.new<u8>()
+    pem_t_push_str(mut bad5, "-----BEGIN CERTIFICATE-----\n")
+    bad5.push(0xffu8)
+    pem_t_push_str(mut bad5, "\n-----END CERTIFICATE-----\n")
+    assert sig_pem_certificate_parse(bad5.view_of(), 0u64).is_none()
+
+    // Wrong type for the parser.
+    let pub_buf: Vec<u8> = pem_t_valid_public()
+    assert sig_pem_certificate_parse(pub_buf.view_of(), 2u64).is_none()
+    assert sig_pem_private_key_parse(pub_buf.view_of(), 2u64).is_none()
+
+    // Garbage.
+    let junk: Vec<u8> = Vec.new<u8>()
+    pem_t_push_bytes(mut junk, [0x00u8, 0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8])
+    assert sig_pem_certificate_parse(junk.view_of(), 0u64).is_none()
+    assert sig_pem_public_key_parse(junk.view_of(), 0u64).is_none()
+    assert sig_pem_private_key_parse(junk.view_of(), 0u64).is_none()
+    assert sig_pem_certificate_parse(junk.view_of(), 3u64).is_none()
+}
+
+test "every prefix truncation of the valid certificate fixture never traps" {
+    let full: Vec<u8> = pem_t_valid_cert()
+    // Minimum accepted prefix: 3 prefix + BEGIN(28) + body(9) + END marker(25)
+    // = 65. Adding the trailing CR or CRLF extends the reported size.
+    let min_ok_len: u64 = 65u64
+    let n: u64 = 0u64
+    while n < full.len() {
+        let p: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < n {
+            p.push(full[i])
+            i = i + 1u64
+        }
+        let r: Option<Hit> = sig_pem_certificate_parse(p.view_of(), 3u64)
+        if n < min_ok_len {
+            assert r.is_none()
+        } else {
+            match r {
+                .Some(hit) => {
+                    assert hit.name == "pem_certificate"
+                    assert hit.size == n - 3u64
+                }
+                .None => assert false,
+            }
+        }
+        n = n + 1u64
+    }
+    assert n == full.len()
+}
+
+test "every prefix truncation of the valid public key fixture never traps" {
+    let full: Vec<u8> = pem_t_valid_public()
+    // Minimum accepted prefix: 2 prefix + BEGIN(27) + body(5) + END marker(24)
+    // = 58.
+    let min_ok_len: u64 = 58u64
+    let n: u64 = 0u64
+    while n < full.len() {
+        let p: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < n {
+            p.push(full[i])
+            i = i + 1u64
+        }
+        let r: Option<Hit> = sig_pem_public_key_parse(p.view_of(), 2u64)
+        if n < min_ok_len {
+            assert r.is_none()
+        } else {
+            match r {
+                .Some(hit) => {
+                    assert hit.name == "pem_public_key"
+                    assert hit.size == n - 2u64
+                }
+                .None => assert false,
+            }
+        }
+        n = n + 1u64
+    }
+    assert n == full.len()
+}

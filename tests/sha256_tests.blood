@@ -1,0 +1,93 @@
+/// Tests for the sha256 constants signature parser.
+namespace bloodwalk
+
+priv fn t_sha_fixture(off: u64, pat: Vec<u8>) -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < off { b.push(0x5Au8); i = i + 1u64 }
+    for v in pat.view_of() { b.push(v) }
+    b
+}
+
+test "sha256 registers two 16-byte patterns" {
+    let ms: Vec<Magic> = sig_sha256_magics()
+    assert ms.len() == 2u64
+    assert ms[0u64].name == "sha256" && ms[1u64].name == "sha256"
+    assert ms[0u64].pat.len() == 16u64 && ms[1u64].pat.len() == 16u64
+    assert ms[0u64].pat[0u64] == 0x42u8 && ms[1u64].pat[0u64] == 0x98u8
+}
+
+test "sha256 big and little endian hits at nonzero offset" {
+    let off: u64 = 9u64
+    let big: Vec<u8> = Vec.new<u8>()
+    for v in [0x42u8, 0x8au8, 0x2fu8, 0x98u8, 0x71u8, 0x37u8, 0x44u8, 0x91u8,
+              0xb5u8, 0xc0u8, 0xfbu8, 0xcfu8, 0xe9u8, 0xb5u8, 0xdbu8, 0xa5u8] {
+        big.push(v)
+    }
+    let bb: Vec<u8> = t_sha_fixture(off, big)
+    match sig_sha256_parse(bb.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "sha256"
+            assert h.offset == off
+            assert h.size == 16u64
+            assert h.confidence == CONF_LOW
+            assert h.description == "SHA256 hash constants, big endian"
+        }
+        .None => assert false
+    }
+    let lit: Vec<u8> = Vec.new<u8>()
+    for v in [0x98u8, 0x2fu8, 0x8au8, 0x42u8, 0x91u8, 0x44u8, 0x37u8, 0x71u8,
+              0xcfu8, 0xfbu8, 0xc0u8, 0xb5u8, 0xa5u8, 0xdbu8, 0xb5u8, 0xe9u8] {
+        lit.push(v)
+    }
+    let ll: Vec<u8> = t_sha_fixture(off, lit)
+    match sig_sha256_parse(ll.view_of(), off) {
+        .Some(h) => {
+            assert h.description == "SHA256 hash constants, little endian"
+            assert h.confidence == CONF_LOW
+        }
+        .None => assert false
+    }
+}
+
+test "sha256 corrupt and garbage rejected" {
+    let off: u64 = 4u64
+    let big: Vec<u8> = Vec.new<u8>()
+    for v in [0x42u8, 0x8au8, 0x2fu8, 0x98u8, 0x71u8, 0x37u8, 0x44u8, 0x91u8,
+              0xb5u8, 0xc0u8, 0xfbu8, 0xcfu8, 0xe9u8, 0xb5u8, 0xdbu8, 0xa5u8] {
+        big.push(v)
+    }
+    let b: Vec<u8> = t_sha_fixture(off, big)
+    b[off] = 0x99u8
+    assert sig_sha256_parse(b.view_of(), off) is .None
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 32u64 { g.push(((i * 29u64 + 3u64) & 255u64).to_u8()); i = i + 1u64 }
+    assert sig_sha256_parse(g.view_of(), 0u64) is .None
+    let e: Vec<u8> = Vec.new<u8>()
+    assert sig_sha256_parse(e.view_of(), 0u64) is .None
+}
+
+test "sha256 prefix loops never trap" {
+    let off: u64 = 2u64
+    let big: Vec<u8> = Vec.new<u8>()
+    for v in [0x42u8, 0x8au8, 0x2fu8, 0x98u8, 0x71u8, 0x37u8, 0x44u8, 0x91u8,
+              0xb5u8, 0xc0u8, 0xfbu8, 0xcfu8, 0xe9u8, 0xb5u8, 0xdbu8, 0xa5u8] {
+        big.push(v)
+    }
+    let buf: Vec<u8> = t_sha_fixture(off, big)
+    let all: [u8] = buf.view_of()
+    let n: u64 = all.len()
+    let len: u64 = 0
+    while len < n {
+        assert sig_sha256_parse(all[0u64..len], off) is .None
+        assert sig_sha256_parse(all[0u64..len], 0u64) is .None
+        len = len + 1u64
+    }
+    // full buffer succeeds
+    match sig_sha256_parse(all, off) {
+        .Some(h) => { assert h.size == 16u64 }
+        .None => { assert false }
+    }
+    assert sig_sha256_parse(all, 1000u64) is .None
+}

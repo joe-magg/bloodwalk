@@ -1,0 +1,150 @@
+/// Tests for the internal RomFS extractor.
+namespace bloodwalk
+
+priv fn extr_buf(n: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0u64
+    while i < n {
+        v.push(0u8)
+        i = i + 1u64
+    }
+    v
+}
+
+priv fn extr_put_bytes(mut v: Vec<u8>, off: u64, s: str) {
+    let bs: Vec<u8> = std.bytes.of_str(s)
+    let i: u64 = 0u64
+    while i < bs.len() {
+        v[off + i] = bs[i]
+        i = i + 1u64
+    }
+}
+
+priv fn extr_put_u32be(mut v: Vec<u8>, off: u64, val: u64) {
+    v[off] = ((val / 16777216u64) % 256u64).to_u8()
+    v[off + 1u64] = ((val / 65536u64) % 256u64).to_u8()
+    v[off + 2u64] = ((val / 256u64) % 256u64).to_u8()
+    v[off + 3u64] = (val % 256u64).to_u8()
+}
+
+/// Image (192 bytes) at `base`, volume "vol":
+///   root dir "d" (info -> child list at 64)
+///   child executable file "f.txt" = "HELLO" (at 64, data at 96)
+///   root symlink "l" -> "d/f.txt" (at 112, target data at 144)
+///   root character device "dev" (at 160, skipped during extraction)
+priv fn extr_build(base: u64) -> Vec<u8> {
+    let image_size: u64 = 192u64
+    let v: Vec<u8> = extr_buf(base + image_size)
+    let i: u64 = 0u64
+    while i < base {
+        v[i] = 0x5au8
+        i = i + 1u64
+    }
+    extr_put_bytes(mut v, base, "-rom1fs-")
+    extr_put_u32be(mut v, base + 8u64, image_size)
+    extr_put_bytes(mut v, base + 16u64, "vol")
+
+    // Root entry 0: directory "d" at 32, next root entry at 112, children at 64.
+    extr_put_u32be(mut v, base + 32u64, 112u64 | 1u64)
+    extr_put_u32be(mut v, base + 36u64, 64u64)
+    v[base + 48u64] = 0x64u8 // 'd'
+
+    // Child entry: executable regular file "f.txt" (type 2 | exec bit 8).
+    extr_put_u32be(mut v, base + 64u64, 10u64)
+    extr_put_u32be(mut v, base + 72u64, 5u64)
+    extr_put_bytes(mut v, base + 80u64, "f.txt")
+    extr_put_bytes(mut v, base + 96u64, "HELLO")
+
+    // Root entry 1: symlink "l" (next root entry at 160, data at 112+32=144).
+    extr_put_u32be(mut v, base + 112u64, 160u64 | 3u64)
+    extr_put_u32be(mut v, base + 120u64, 7u64)
+    v[base + 128u64] = 0x6cu8 // 'l'
+    extr_put_bytes(mut v, base + 144u64, "d/f.txt")
+
+    // Root entry 2: character device "dev" (type 5, major 1 minor 3).
+    extr_put_u32be(mut v, base + 160u64, 5u64)
+    extr_put_u32be(mut v, base + 164u64, (1u64 << 16) | 3u64)
+    extr_put_bytes(mut v, base + 176u64, "dev")
+
+    // Header checksum over the first min(512, image_size) = 192 bytes.
+    let sum: u64 = 0u64
+    let j: u64 = 0u64
+    while j < image_size {
+        let idx: u64 = base + j
+        let w: u64 = v[idx].to_u64() * 16777216u64
+            + v[idx + 1u64].to_u64() * 65536u64
+            + v[idx + 2u64].to_u64() * 256u64
+            + v[idx + 3u64].to_u64()
+        sum = (sum + w) & 4294967295u64
+        j = j + 4u64
+    }
+    let check: u64 = (4294967296u64 - sum) & 4294967295u64
+    extr_put_u32be(mut v, base + 12u64, check)
+    v
+}
+
+priv fn extr_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0u64
+    while i < a.len() {
+        if a[i] != b[i] { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+test "ext_romfs dry-run validates tree without writing" {
+    let base: u64 = 9u64
+    let buf: Vec<u8> = extr_build(base)
+    provide { std.sys.MemFs } {
+        let r: ExtrResult = ext_romfs(buf.view_of(), base, 192u64, "/out", true)
+        assert r.success
+        assert r.size == 192u64
+        assert r.out_dir == "/out"
+        assert !r.do_not_recurse
+        assert !std.sys.Fs.exists("/out/vol")?
+        assert !std.sys.Fs.exists("/out/vol/d/f.txt")?
+    }
+}
+
+test "ext_romfs dry=false extracts dir, executable file and symlink, skips device" {
+    let base: u64 = 4u64
+    let buf: Vec<u8> = extr_build(base)
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bw-romfs")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let out: str = std.r#test.TempDir.path(td)
+        let r: ExtrResult = ext_romfs(buf.view_of(), base, 192u64, out, false)
+        assert r.success
+        assert r.size == 192u64
+        assert std.sys.Fs.exists("${out}/vol/d")?
+        let f: Vec<u8> = std.sys.Fs.read("${out}/vol/d/f.txt")?
+        assert extr_eq(f.view_of(), std.bytes.of_str("HELLO").view_of())
+        // Executable bit (0645 with a 022 umask) is applied to executables.
+        assert (std.sys.Fs.stat("${out}/vol/d/f.txt")?.mode & 1u16) == 1u16
+        // Symlink target is relative to the volume root.
+        assert std.sys.Fs.read_link("${out}/vol/l")? == "./d/f.txt"
+        // Device/fifo/socket/hard-link entries are not extracted.
+        assert !std.sys.Fs.exists("${out}/vol/dev")?
+    }
+}
+
+test "ext_romfs rejects bad checksum, truncated and garbage input" {
+    let base: u64 = 6u64
+    let bad: Vec<u8> = extr_build(base)
+    let b: u8 = bad[base + 12u64]
+    bad[base + 12u64] = if b == 0u8 { 1u8 } else { 0u8 }
+    let full: Vec<u8> = extr_build(base)
+    let cut: Vec<u8> = full.view_of()[0u64..base + 100u64].to_vec()
+    let junk: Vec<u8> = [0x00u8, 0x01u8, 0x02u8, 0x03u8]
+    provide { std.sys.MemFs } {
+        let r1: ExtrResult = ext_romfs(bad.view_of(), base, 192u64, "/out", true)
+        assert !r1.success
+        assert r1.size == 0u64
+        let r2: ExtrResult = ext_romfs(cut.view_of(), base, 100u64, "/out", false)
+        assert !r2.success
+        let r3: ExtrResult = ext_romfs(junk.view_of(), 0u64, 4u64, "/out", true)
+        assert !r3.success
+        assert !std.sys.Fs.exists("/out/vol")?
+    }
+}

@@ -1,0 +1,128 @@
+/// ZIP: port of Binwalk v3.1.0 signatures/zip.rs (+ structures/zip.rs)
+///
+/// Validation mirrors the 3.1.0 Rust parser:
+///   - Local file header (30-byte fixed layout, magic PK\x03\x04):
+///     reserved flag bits 0xD780 must be clear and the compression method
+///     must be in the Rust allow-list. The Rust structure parser does not
+///     compare the magic field itself (the magic table matched PK\x03\x04 at
+///     the signature start).
+///   - EOCD search scans the whole slice from `offset` for the 8-byte pattern
+///     "PK\x05\x06\x00\x00\x00\x00" (overlapping matches, in ascending order,
+///     like Aho-Corasick find_overlapping_iter in Rust). A candidate is valid
+///     when the 22-byte EOCD header is present and
+///     central_directory_disk_entries == central_directory_total_entries > 0.
+///     Its size is 22 + comment_length (comment bytes are not bounds-checked,
+///     matching Rust). EOF = eocd_start + eocd_size.
+///     If found: size = EOF - offset; description:
+///       "ZIP archive, file count: N, total size: S bytes"
+///   - If no valid EOCD exists, the candidate is rejected (None); there is no
+///     local-header walk fallback, so truncated archives without an EOCD are
+///     rejected.
+///   - Confidence is CONFIDENT_HIGH. No external extractor/dry-run is used to
+///     determine size; size comes solely from the EOCD.
+namespace bloodwalk
+
+priv fn zip_bytes_of(vals: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    for v in vals.view_of() {
+        out.push(v)
+    }
+    out
+}
+
+pub fn sig_zip_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("zip", zip_bytes_of([0x50u8, 0x4bu8, 0x03u8, 0x04u8])))
+    t
+}
+
+@derive(Copy)
+priv struct ZipEocdHeader {
+    size: u64
+    file_count: u64
+}
+
+@derive(Copy)
+priv struct ZipEocdInfo {
+    eof: u64
+    file_count: u64
+}
+
+/// Port of structures/zip.rs (v3.1.0) parse_zip_header.
+/// Note: like the Rust source, the magic field is parsed but never compared.
+priv fn parse_zip_header(data: [u8], pos: u64) -> bool {
+    // Fixed local file header structure is 30 bytes.
+    if !has_bytes(data, pos, 30u64) { return false }
+
+    let .Some(flags) = get_u16le(data, pos + 6u64) else { return false }
+    let .Some(compression) = get_u16le(data, pos + 8u64) else { return false }
+
+    // Unused/reserved flag bits must be 0.
+    if (flags & 0xD780u64) != 0u64 { return false }
+
+    // Allowed compression methods from the 3.1.0 Rust parser:
+    // 0..=6, 8, 9, 10, 12, 14, 18, 19, 98.
+    let allowed: bool = compression <= 6u64
+        || compression == 8u64 || compression == 9u64 || compression == 10u64
+        || compression == 12u64 || compression == 14u64
+        || compression == 18u64 || compression == 19u64
+        || compression == 98u64
+    allowed
+}
+
+/// Port of structures/zip.rs (v3.1.0) parse_eocd_header.
+/// Caller has already matched the 8-byte EOCD magic (including the two zero
+/// disk-number fields), so only the 22-byte fixed layout and entry-count
+/// validation remain.
+priv fn parse_eocd_header(data: [u8], pos: u64) -> Option<ZipEocdHeader> {
+    // magic u32 + disk_number u16 + central_directory_disk_number u16
+    // + cd_disk_entries u16 + cd_total_entries u16 + cd_size u32
+    // + cd_offset u32 + comment_len u16 = 22 bytes.
+    if !has_bytes(data, pos, 22u64) { return .None }
+
+    let .Some(cd_disk_entries) = get_u16le(data, pos + 8u64) else { return .None }
+    let .Some(cd_total_entries) = get_u16le(data, pos + 10u64) else { return .None }
+    let .Some(comment_length) = get_u16le(data, pos + 20u64) else { return .None }
+
+    if cd_disk_entries == cd_total_entries && cd_total_entries > 0u64 {
+        .Some(ZipEocdHeader {
+            size: 22u64 + comment_length,
+            file_count: cd_total_entries,
+        })
+    } else {
+        .None
+    }
+}
+
+/// Port of signatures/zip.rs (v3.1.0) find_zip_eof: scan from `off` to end of
+/// buffer for overlapping occurrences of b"PK\x05\x06\x00\x00\x00\x00".
+priv fn find_zip_eof(data: [u8], off: u64) -> Option<ZipEocdInfo> {
+    let from: u64 = off
+    while find_from(data, from, b"PK\x05\x06\x00\x00\x00\x00") is .Some(pos) {
+        if parse_eocd_header(data, pos) is .Some(eocd) {
+            return .Some(ZipEocdInfo { eof: pos + eocd.size, file_count: eocd.file_count })
+        }
+        from = pos + 1u64
+    }
+    .None
+}
+
+pub fn sig_zip_parse(data: [u8], off: u64) -> Option<Hit> {
+    // First parse the local file header at the signature start.
+    if !parse_zip_header(data, off) { return .None }
+
+    // Then locate a valid EOCD after the local file entries; no fallback walk
+    // in 3.1.0, so a truncated archive without EOCD is rejected.
+    let .Some(info) = find_zip_eof(data, off) else { return .None }
+
+    // EOCD was found at or after off; its size is at least 22, so
+    // eof > off and result.size > 0.
+    let size: u64 = info.eof - off
+    .Some(Hit {
+        name: "zip",
+        offset: off,
+        size: size,
+        description: "ZIP archive, file count: ${info.file_count}, total size: ${size} bytes",
+        confidence: CONF_HIGH,
+    })
+}

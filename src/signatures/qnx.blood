@@ -1,0 +1,63 @@
+/// qnx_ifs: port of binwalk signatures/qnx.rs (+ structures/qnx.rs)
+///
+/// QNX IFS image header (little-endian, 64 bytes):
+///   0x00 magic u32 (0x00FF7EEB)
+///   0x04 version u16 (1)
+///   0x06 flags1 u8              0x07 flags2 u8 (must be 0)
+///   0x08 header_size u16        0x0A machine u16
+///   0x0C startup_vaddr u32      0x10 paddr_bias u32
+///   0x14 image_paddr u32        0x18 ram_paddr u32
+///   0x1C ram_size u32           0x20 startup_size u32
+///   0x24 stored_size u32        0x28 imagefs_paddr u32
+///   0x2C imagefs_size u32       0x30 preboot_size u16
+///   0x32 zero_0 u16             0x34 zero_1 u32
+///   0x38 zero_2 u32             0x3C zero_3 u32
+///
+/// Validation mirrors parse_ifs_header: flags2 and all four zero fields must
+/// be 0. The reported size is stored_size and must fit in the remaining data.
+/// Confidence is LOW (default in Rust).
+namespace bloodwalk
+
+priv fn qnx_bytes_of(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+priv fn qnx_ifs_magic_bytes() -> Vec<u8> {
+    qnx_bytes_of([0xebu8, 0x7eu8, 0xffu8, 0x00u8, 0x01u8, 0x00u8])
+}
+
+pub fn sig_qnx_ifs_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("qnx_ifs", qnx_ifs_magic_bytes()))
+    t
+}
+
+pub fn sig_qnx_ifs_parse(data: [u8], off: u64) -> Option<Hit> {
+    if !starts_with(data, off, qnx_ifs_magic_bytes()) { return .None }
+    // Header layout (including magic/version) is 64 bytes.
+    if !has_bytes(data, off, 64u64) { return .None }
+
+    let .Some(flags2) = get_u8(data, off + 7u64) else { return .None }
+    let .Some(stored_size) = get_u32le(data, off + 36u64) else { return .None }
+    let .Some(zero_0) = get_u16le(data, off + 50u64) else { return .None }
+    let .Some(zero_1) = get_u32le(data, off + 52u64) else { return .None }
+    let .Some(zero_2) = get_u32le(data, off + 56u64) else { return .None }
+    let .Some(zero_3) = get_u32le(data, off + 60u64) else { return .None }
+
+    if flags2 != 0u64 { return .None }
+    if zero_0 != 0u64 || zero_1 != 0u64 || zero_2 != 0u64 || zero_3 != 0u64 {
+        return .None
+    }
+
+    let available_data: u64 = data.len() - off
+    if stored_size > available_data { return .None }
+
+    let description: str = "QNX IFS image, total size: ${stored_size} bytes"
+    .Some(Hit {
+        name: "qnx_ifs",
+        offset: off,
+        size: stored_size,
+        description: description,
+        confidence: CONF_LOW,
+    })
+}

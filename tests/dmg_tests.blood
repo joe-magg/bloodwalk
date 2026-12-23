@@ -1,0 +1,251 @@
+/// Tests for signatures/dmg.blood
+namespace bloodwalk
+
+priv fn t_dmg_push_u32be(mut v: Vec<u8>, x: u64) {
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push((x % 256u64).to_u8())
+}
+
+priv fn t_dmg_push_u64be2(mut v: Vec<u8>, x: u64) {
+    let i: u64 = 0u64
+    while i < 8u64 {
+        // Avoid dynamic shift; compute bytes from most significant via division.
+        let divisor: u64 = t_dmg_pow256(7u64 - i)
+        v.push(((x / divisor) % 256u64).to_u8())
+        i = i + 1u64
+    }
+}
+
+priv fn t_dmg_pow256(e: u64) -> u64 {
+    let r: u64 = 1u64
+    let i: u64 = 0u64
+    while i < e {
+        r = r * 256u64
+        i = i + 1u64
+    }
+    r
+}
+
+priv fn t_dmg_append_ascii(mut out: Vec<u8>, s: str) {
+    let bs: Vec<u8> = std.bytes.of_str(s)
+    let i: u64 = 0u64
+    while i < bs.len() {
+        out.push(bs[i])
+        i = i + 1u64
+    }
+}
+
+priv fn t_dmg_fill(mut v: Vec<u8>, n: u64, b: u8) {
+    let i: u64 = 0u64
+    while i < n {
+        v.push(b)
+        i = i + 1u64
+    }
+}
+
+/// Valid DMG layout:
+///   [0..32)        filler 'P'
+///   [32..1056)     XML plist window: starts "<?xml ..." and contains
+///                  "<key>blkx</key>", padded with spaces to 1024 bytes
+///   [1056..1568)   512-byte big-endian koly footer:
+///                  header_size=512, data_fork_length=16, xml_length=8
+/// Footer offset = 1056; data_length + xml_length (24) <= 1056;
+/// XML found at 32 >= 16; hit.offset = 32 - 16 = 16;
+/// hit.size = 1056 + 512 = 1568.
+priv fn t_dmg_valid() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    t_dmg_fill(mut v, 32u64, 0x50u8) // 'P'
+    t_dmg_append_ascii(mut v, "<?xml version=\"1.0\"?><key>blkx</key>")
+    while v.len() < 1056u64 {
+        v.push(0x20u8)
+    }
+    // Footer at 1056.
+    t_dmg_append_ascii(mut v, "koly")
+    t_dmg_push_u32be(mut v, 4u64)    // version
+    t_dmg_push_u32be(mut v, 512u64)  // header_size
+    t_dmg_push_u32be(mut v, 0u64)    // flags
+    t_dmg_push_u64be2(mut v, 0u64)   // running_data_fork_offset
+    t_dmg_push_u64be2(mut v, 0u64)   // data_fork_offset
+    t_dmg_push_u64be2(mut v, 16u64)  // data_fork_length
+    t_dmg_push_u64be2(mut v, 0u64)   // rsrc_fork_offset
+    t_dmg_push_u64be2(mut v, 0u64)   // rsrc_fork_length
+    t_dmg_push_u32be(mut v, 0u64)    // segment_number
+    t_dmg_push_u32be(mut v, 0u64)    // segment_count
+    t_dmg_push_u64be2(mut v, 0u64)   // segment_id_p1
+    t_dmg_push_u64be2(mut v, 0u64)   // segment_id_p2
+    t_dmg_push_u32be(mut v, 0u64)    // data_checksum_type
+    t_dmg_push_u32be(mut v, 0u64)    // data_checksum_size
+    let i: u64 = 0u64
+    while i < 32u64 {
+        t_dmg_push_u32be(mut v, 0u64)
+        i = i + 1u64
+    }
+    t_dmg_push_u64be2(mut v, 32u64)  // xml_offset
+    t_dmg_push_u64be2(mut v, 8u64)   // xml_length
+    let j: u64 = 0u64
+    while j < 15u64 {
+        t_dmg_push_u64be2(mut v, 0u64) // reserved_1..15
+        j = j + 1u64
+    }
+    t_dmg_push_u32be(mut v, 0u64)    // checksum_type
+    t_dmg_push_u32be(mut v, 0u64)    // checksum_size
+    let k: u64 = 0u64
+    while k < 32u64 {
+        t_dmg_push_u32be(mut v, 0u64) // checksum_1..32
+        k = k + 1u64
+    }
+    t_dmg_push_u32be(mut v, 0u64)    // image_variant
+    t_dmg_push_u64be2(mut v, 0u64)   // sector_count
+    t_dmg_push_u32be(mut v, 0u64)    // reserved_16
+    t_dmg_push_u32be(mut v, 0u64)    // reserved_17
+    t_dmg_push_u32be(mut v, 0u64)    // reserved_18
+    assert v.len() == 1568u64
+    v
+}
+
+test "dmg magics register koly + version 4 + header_size 512 under dmg" {
+    let ms: Vec<Magic> = sig_dmg_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "dmg"
+    assert !m.short
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 12u64
+    assert m.pat[0u64] == 0x6bu8
+    assert m.pat[1u64] == 0x6fu8
+    assert m.pat[2u64] == 0x6cu8
+    assert m.pat[3u64] == 0x79u8
+    assert m.pat[7u64] == 4u8
+    assert m.pat[10u64] == 2u8
+}
+
+test "dmg parses valid footer at end of buffer and locates XML blkx" {
+    let buf: Vec<u8> = t_dmg_valid()
+    match sig_dmg_parse(buf.view_of(), 1056u64) {
+        .Some(h) => {
+            assert h.name == "dmg"
+            assert h.offset == 16u64 // xml_offset 32 - data_length 16
+            assert h.size == 1568u64
+            assert h.confidence == CONF_HIGH + 1u64
+            assert h.description == "Apple Disk iMaGe, total size: 1568 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "dmg footer is parsed from the magic offset, not the end of the input" {
+    // Footer at 1056 but append 100 bytes after it: Rust still reads the
+    // 512-byte footer starting at the magic offset and reports size off+512.
+    let mut_buf: Vec<u8> = t_dmg_valid()
+    t_dmg_fill(mut mut_buf, 100u64, 0x00u8)
+    match sig_dmg_parse(mut_buf.view_of(), 1056u64) {
+        .Some(h) => {
+            assert h.offset == 16u64
+            assert h.size == 1568u64
+            assert h.description == "Apple Disk iMaGe, total size: 1568 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "dmg rejects corrupt footer, XML and truncation" {
+    // Bad magic at footer.
+    let bad_magic: Vec<u8> = t_dmg_valid()
+    bad_magic[1056u64] = 0x00u8
+    assert sig_dmg_parse(bad_magic.view_of(), 1056u64) is .None
+
+    // Footer header_size != 512.
+    let bad_hs: Vec<u8> = t_dmg_valid()
+    bad_hs[1056u64 + 10u64] = 0x01u8 // 0x0200 -> 0x0100 (256)
+    assert sig_dmg_parse(bad_hs.view_of(), 1056u64) is .None
+
+    // data_length pushes data_length + xml_length over footer offset.
+    let big_data: Vec<u8> = t_dmg_valid()
+    big_data[1056u64 + 32u64 + 6u64] = 0x08u8 // data_fork_length 16 -> 2048? high byte
+    assert sig_dmg_parse(big_data.view_of(), 1056u64) is .None
+
+    // xml_length too large for footer offset.
+    let big_xml: Vec<u8> = t_dmg_valid()
+    big_xml[1056u64 + 224u64 + 6u64] = 0x05u8 // xml_length = 0x0500 = 1280
+    assert sig_dmg_parse(big_xml.view_of(), 1056u64) is .None
+
+    // data_length (72) + xml_length <= offset, but xml_offset 32 < data_length.
+    let data_after_xml: Vec<u8> = t_dmg_valid()
+    data_after_xml[1056u64 + 32u64 + 7u64] = 72u8
+    assert sig_dmg_parse(data_after_xml.view_of(), 1056u64) is .None
+
+    // XML window has no <key>blkx</key>.
+    let no_blkx: Vec<u8> = t_dmg_valid()
+    let i: u64 = 32u64 + 5u64
+    while i < 1056u64 {
+        no_blkx[i] = 0x41u8
+        i = i + 1u64
+    }
+    assert sig_dmg_parse(no_blkx.view_of(), 1056u64) is .None
+
+    // XML window is not valid UTF-8.
+    let bad_utf8: Vec<u8> = t_dmg_valid()
+    bad_utf8[500u64] = 0xffu8
+    assert sig_dmg_parse(bad_utf8.view_of(), 1056u64) is .None
+
+    // Truncated before the full 512-byte footer.
+    let full: Vec<u8> = t_dmg_valid()
+    assert sig_dmg_parse(full.view_of()[0u64..1567u64], 1056u64) is .None
+
+    // Empty / garbage / huge offset.
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_dmg_parse(empty.view_of(), 0u64) is .None
+    let junk: Vec<u8> = Vec.new<u8>()
+    t_dmg_fill(mut junk, 128u64, 0x5au8)
+    assert sig_dmg_parse(junk.view_of(), 0u64) is .None
+    assert sig_dmg_parse(full.view_of(), 18446744073709551615u64) is .None
+}
+
+test "dmg length sum wraps like release usize addition" {
+    // xml_length = u64::MAX: 16 + u64::MAX wraps to 15 <= footer offset, so
+    // the oracle accepts the valid XML and reports the footer.
+    let wrapped_xml: Vec<u8> = t_dmg_valid()
+    let i: u64 = 0u64
+    while i < 8u64 {
+        wrapped_xml[1056u64 + 224u64 + i] = 0xffu8
+        i = i + 1u64
+    }
+    match sig_dmg_parse(wrapped_xml.view_of(), 1056u64) {
+        .Some(h) => {
+            assert h.offset == 16u64
+            assert h.size == 1568u64
+            assert h.description == "Apple Disk iMaGe, total size: 1568 bytes"
+        }
+        .None => assert false,
+    }
+
+    // data_length = u64::MAX also wraps the sum, but xml_offset < data_length
+    // still rejects.
+    let wrapped_data: Vec<u8> = t_dmg_valid()
+    let j: u64 = 0u64
+    while j < 8u64 {
+        wrapped_data[1056u64 + 32u64 + j] = 0xffu8
+        j = j + 1u64
+    }
+    assert sig_dmg_parse(wrapped_data.view_of(), 1056u64) is .None
+}
+
+test "dmg prefix truncations never trap" {
+    let full: Vec<u8> = t_dmg_valid()
+    let n: u64 = 0u64
+    while n <= full.len() {
+        match sig_dmg_parse(full.view_of()[0u64..n], 1056u64) {
+            .Some(h) => {
+                assert h.name == "dmg"
+                assert h.offset == 16u64
+                assert h.size == 1568u64
+                assert h.confidence == CONF_HIGH + 1u64
+                assert n == 1568u64
+            }
+            .None => assert n < 1568u64
+        }
+        n = n + 1u64
+    }
+}

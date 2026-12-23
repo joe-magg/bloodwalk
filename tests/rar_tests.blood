@@ -1,0 +1,192 @@
+/// Tests for signatures/rar.blood
+namespace bloodwalk
+
+priv fn t_rar_fill_prefix(mut v: Vec<u8>, n: u64, b: u8) {
+    let i: u64 = 0u64
+    while i < n {
+        v.push(b)
+        i = i + 1u64
+    }
+}
+
+priv fn t_rar_push_magic(mut v: Vec<u8>) {
+    v.push(0x52u8) // 'R'
+    v.push(0x61u8) // 'a'
+    v.push(0x72u8) // 'r'
+    v.push(0x21u8) // '!'
+    v.push(0x1au8)
+    v.push(0x07u8)
+}
+
+/// Header plus padding to `marker_offset` then the version EOF marker.
+/// `version_field` is 0 for RAR4, 1 for RAR5.
+priv fn t_rar_valid(off: u64, version_field: u8, marker_offset: u64,
+        trailing: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    t_rar_fill_prefix(mut v, off, 0x77u8)
+    t_rar_push_magic(mut v)
+    v.push(version_field)
+    while v.len() < off + marker_offset {
+        v.push(0u8)
+    }
+    if version_field == 0u8 {
+        v.push(0xc4u8)
+        v.push(0x3du8)
+        v.push(0x7bu8)
+        v.push(0x00u8)
+        v.push(0x40u8)
+        v.push(0x07u8)
+        v.push(0x00u8)
+    } else {
+        v.push(0x1du8)
+        v.push(0x77u8)
+        v.push(0x56u8)
+        v.push(0x51u8)
+        v.push(0x03u8)
+        v.push(0x05u8)
+        v.push(0x04u8)
+        v.push(0x00u8)
+    }
+    t_rar_fill_prefix(mut v, trailing, 0x99u8)
+    v
+}
+
+test "rar magics register RAR signature under rar" {
+    let ms: Vec<Magic> = sig_rar_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "rar"
+    assert !m.short
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 6u64
+    assert m.pat[0u64] == 0x52u8
+    assert m.pat[1u64] == 0x61u8
+    assert m.pat[2u64] == 0x72u8
+    assert m.pat[3u64] == 0x21u8
+    assert m.pat[4u64] == 0x1au8
+    assert m.pat[5u64] == 0x07u8
+}
+
+test "rar v4 finds first EOF marker and reports marker end size" {
+    let buf: Vec<u8> = t_rar_valid(5u64, 0u8, 20u64, 3u64)
+    match sig_rar_parse(buf.view_of(), 5u64) {
+        .Some(h) => {
+            assert h.name == "rar"
+            assert h.offset == 5u64
+            assert h.size == 27u64 // 20 + 7
+            assert h.confidence == CONF_MED
+            assert h.description == "RAR archive, version: 4, total size: 27 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "rar v5 finds 8-byte EOF marker at nonzero offset" {
+    let buf: Vec<u8> = t_rar_valid(9u64, 1u8, 10u64, 4u64)
+    match sig_rar_parse(buf.view_of(), 9u64) {
+        .Some(h) => {
+            assert h.name == "rar"
+            assert h.offset == 9u64
+            assert h.size == 18u64 // 10 + 8
+            assert h.confidence == CONF_MED
+            assert h.description == "RAR archive, version: 5, total size: 18 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "rar without EOF marker still succeeds with size 0 and low confidence" {
+    let buf: Vec<u8> = Vec.new<u8>()
+    t_rar_fill_prefix(mut buf, 4u64, 0x22u8)
+    t_rar_push_magic(mut buf)
+    buf.push(0u8) // RAR v4
+    t_rar_fill_prefix(mut buf, 5u64, 0u8)
+    match sig_rar_parse(buf.view_of(), 4u64) {
+        .Some(h) => {
+            assert h.offset == 4u64
+            assert h.size == 0u64
+            assert h.confidence == CONF_LOW
+            assert h.description == "RAR archive, version: 4, total size: 0 bytes (failed to locate RAR EOF)"
+        }
+        .None => assert false
+    }
+}
+
+test "rar earliest of multiple EOF markers wins" {
+    // Marker at relative 10, then a second marker at relative 30.
+    let buf: Vec<u8> = Vec.new<u8>()
+    t_rar_fill_prefix(mut buf, 2u64, 0xaau8)
+    t_rar_push_magic(mut buf)
+    buf.push(0u8)
+    while buf.len() < 2u64 + 10u64 { buf.push(0u8) }
+    buf.push(0xc4u8)
+    buf.push(0x3du8)
+    buf.push(0x7bu8)
+    buf.push(0x00u8)
+    buf.push(0x40u8)
+    buf.push(0x07u8)
+    buf.push(0x00u8)
+    while buf.len() < 2u64 + 30u64 { buf.push(0u8) }
+    buf.push(0xc4u8)
+    buf.push(0x3du8)
+    buf.push(0x7bu8)
+    buf.push(0x00u8)
+    buf.push(0x40u8)
+    buf.push(0x07u8)
+    buf.push(0x00u8)
+    match sig_rar_parse(buf.view_of(), 2u64) {
+        .Some(h) => {
+            assert h.size == 17u64 // 10 + 7
+            assert h.description == "RAR archive, version: 4, total size: 17 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "rar rejects bad version and truncation, but does not recheck magic" {
+    // Unknown version field 2.
+    let bad_ver: Vec<u8> = t_rar_valid(5u64, 2u8, 20u64, 0u64)
+    assert sig_rar_parse(bad_ver.view_of(), 5u64) is .None
+
+    // The Rust structure parser ignores the magic field (the registry checks
+    // it); a corrupted magic byte still parses if version and EOF are valid.
+    let bad_magic: Vec<u8> = t_rar_valid(5u64, 0u8, 20u64, 0u64)
+    bad_magic[5u64 + 4u64] = 0x00u8
+    assert sig_rar_parse(bad_magic.view_of(), 5u64) is .Some(_)
+
+    // Only 6 bytes of the 7-byte header.
+    let full: Vec<u8> = t_rar_valid(5u64, 0u8, 20u64, 0u64)
+    assert sig_rar_parse(full.view_of()[0u64..11u64], 5u64) is .None
+
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_rar_parse(empty.view_of(), 0u64) is .None
+    let junk: Vec<u8> = Vec.new<u8>()
+    t_rar_fill_prefix(mut junk, 64u64, 0x44u8)
+    assert sig_rar_parse(junk.view_of(), 0u64) is .None
+    assert sig_rar_parse(full.view_of(), 18446744073709551615u64) is .None
+}
+
+test "rar prefix truncations never trap" {
+    let full: Vec<u8> = t_rar_valid(9u64, 1u8, 10u64, 4u64)
+    let marker_end: u64 = 9u64 + 10u64 + 8u64
+    let n: u64 = 0u64
+    while n <= full.len() {
+        match sig_rar_parse(full.view_of()[0u64..n], 9u64) {
+            .Some(h) => {
+                assert h.name == "rar"
+                assert h.offset == 9u64
+                assert n >= 16u64 // header requires 7 bytes from offset
+                if n >= marker_end {
+                    assert h.size == 18u64
+                    assert h.confidence == CONF_MED
+                } else {
+                    assert h.size == 0u64
+                    assert h.confidence == CONF_LOW
+                }
+            }
+            .None => assert n < 16u64
+        }
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}

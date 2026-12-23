@@ -1,0 +1,205 @@
+/// Tests for the linux_arm64_boot_image signature parser: 12-byte magic
+/// (8 zero bytes + "ARMd") at image+0x30, 64-byte header with reserved
+/// fields, flags mask and pe_offset -> "PE" validation.
+namespace bloodwalk
+
+priv fn tla_put_u32le(mut buf: Vec<u8>, at: u64, v: u64) {
+    buf[at] = (v % 256u64).to_u8()
+    buf[at + 1u64] = ((v / 256u64) % 256u64).to_u8()
+    buf[at + 2u64] = ((v / 65536u64) % 256u64).to_u8()
+    buf[at + 3u64] = ((v / 16777216u64) % 256u64).to_u8()
+}
+
+priv fn tla_put_u64le(mut buf: Vec<u8>, at: u64, v: u64) {
+    let i: u64 = 0
+    let n: u64 = v
+    while i < 8u64 {
+        buf[at + i] = (n % 256u64).to_u8()
+        n = n / 256u64
+        i = i + 1u64
+    }
+}
+
+/// Build a minimal valid ARM64 Image at `start` (prefix 0xAA).
+/// pe_offset is relative to `start`; "PE" is written at start+pe_offset.
+priv fn tla_valid(start: u64, flags: u64, image_size: u64, pe_offset: u64) -> Vec<u8> {
+    let buf: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < start {
+        buf.push(0xAAu8)
+        i = i + 1u64
+    }
+    let need: u64 = if pe_offset + 2u64 > 64u64 { pe_offset + 2u64 } else { 64u64 }
+    while buf.len() < start + need {
+        buf.push(0u8)
+    }
+    tla_put_u64le(mut buf, start + 16u64, image_size)
+    tla_put_u64le(mut buf, start + 24u64, flags)
+    // reserved1/2/3 remain zero; "ARMd" magic field at +56.
+    buf[start + 56u64] = 0x41u8
+    buf[start + 57u64] = 0x52u8
+    buf[start + 58u64] = 0x4du8
+    buf[start + 59u64] = 0x64u8
+    tla_put_u32le(mut buf, start + 60u64, pe_offset)
+    buf[start + pe_offset] = 0x50u8
+    buf[start + pe_offset + 1u64] = 0x45u8
+    buf
+}
+
+priv fn tla_prefix(buf: [u8], n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < n {
+        out.push(buf[i])
+        i = i + 1u64
+    }
+    out
+}
+
+test "linux_arm64_boot_image registers zero+ARMd magic" {
+    let ms: Vec<Magic> = sig_linux_arm64_boot_image_magics()
+    assert ms.len() == 1u64
+    assert ms[0u64].name == "linux_arm64_boot_image"
+    assert ms[0u64].pat.len() == 12u64
+    let i: u64 = 0
+    while i < 8u64 {
+        assert ms[0u64].pat[i] == 0u8
+        i = i + 1u64
+    }
+    assert ms[0u64].pat[8u64] == 0x41u8 && ms[0u64].pat[9u64] == 0x52u8
+    assert ms[0u64].pat[10u64] == 0x4du8 && ms[0u64].pat[11u64] == 0x64u8
+}
+
+test "valid little-endian ARM64 boot image at nonzero offset" {
+    let start: u64 = 16u64
+    let off: u64 = start + 48u64
+    let buf: Vec<u8> = tla_valid(start, 0u64, 4660u64, 0x40u64)
+    match sig_linux_arm64_boot_image_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "linux_arm64_boot_image"
+            assert h.offset == start
+            assert h.size == 64u64
+            assert h.confidence == CONF_MED
+            assert h.description == "Linux kernel ARM64 boot image, little endian, effective image size: 4660 bytes"
+        }
+        .None => { assert false }
+    }
+}
+
+test "valid big-endian ARM64 boot image and ignored low flag bits" {
+    let start: u64 = 8u64
+    let off: u64 = start + 48u64
+    // flags bit 0 = big endian; low reserved bits 1..3 are ignored by mask.
+    let buf: Vec<u8> = tla_valid(start, 0xFu64, 512u64, 0x42u64)
+    match sig_linux_arm64_boot_image_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.offset == start
+            assert h.description == "Linux kernel ARM64 boot image, big endian, effective image size: 512 bytes"
+        }
+        .None => { assert false }
+    }
+    // flags = 0xE (low bits, endian bit clear) is little endian.
+    let b2: Vec<u8> = tla_valid(start, 0xEu64, 1024u64, 0x42u64)
+    match sig_linux_arm64_boot_image_parse(b2.view_of(), off) {
+        .Some(h) => {
+            assert h.description == "Linux kernel ARM64 boot image, little endian, effective image size: 1024 bytes"
+        }
+        .None => { assert false }
+    }
+}
+
+test "linux_arm64_boot_image rejects reserved fields, flags, PE offset and magic" {
+    let start: u64 = 16u64
+    let off: u64 = start + 48u64
+
+    // reserved1 nonzero.
+    let a: Vec<u8> = tla_valid(start, 0u64, 4660u64, 0x40u64)
+    tla_put_u64le(mut a, start + 32u64, 1u64)
+    assert sig_linux_arm64_boot_image_parse(a.view_of(), off) is .None
+
+    // reserved2 nonzero.
+    let b: Vec<u8> = tla_valid(start, 0u64, 4660u64, 0x40u64)
+    tla_put_u64le(mut b, start + 40u64, 1u64)
+    assert sig_linux_arm64_boot_image_parse(b.view_of(), off) is .None
+
+    // reserved3 nonzero (also breaks the 8-zero magic prefix).
+    let c: Vec<u8> = tla_valid(start, 0u64, 4660u64, 0x40u64)
+    tla_put_u64le(mut c, start + 48u64, 1u64)
+    assert sig_linux_arm64_boot_image_parse(c.view_of(), off) is .None
+
+    // Reserved flag bit 4 set.
+    let d: Vec<u8> = tla_valid(start, 0x10u64, 4660u64, 0x40u64)
+    assert sig_linux_arm64_boot_image_parse(d.view_of(), off) is .None
+
+    // High flag bit set.
+    let e: Vec<u8> = tla_valid(start, 0x8000000000000000u64, 4660u64, 0x40u64)
+    assert sig_linux_arm64_boot_image_parse(e.view_of(), off) is .None
+
+    // pe_offset out of bounds.
+    let f: Vec<u8> = tla_valid(start, 0u64, 4660u64, 0x40u64)
+    tla_put_u32le(mut f, start + 60u64, 0x1000u64)
+    assert sig_linux_arm64_boot_image_parse(f.view_of(), off) is .None
+
+    // PE bytes not "PE".
+    let g: Vec<u8> = tla_valid(start, 0u64, 4660u64, 0x40u64)
+    g[start + 0x40u64] = 0x50u8
+    g[start + 0x41u64] = 0x46u8
+    assert sig_linux_arm64_boot_image_parse(g.view_of(), off) is .None
+
+    // Wrong magic at off (change "ARMd" byte).
+    let m: Vec<u8> = tla_valid(start, 0u64, 4660u64, 0x40u64)
+    m[off + 8u64] = 0x42u8
+    assert sig_linux_arm64_boot_image_parse(m.view_of(), off) is .None
+
+    // Offset below MAGIC_OFFSET (0x30).
+    let z: Vec<u8> = tla_valid(start, 0u64, 4660u64, 0x40u64)
+    assert sig_linux_arm64_boot_image_parse(z.view_of(), 47u64) is .None
+    assert sig_linux_arm64_boot_image_parse(z.view_of(), 0u64) is .None
+}
+
+test "linux_arm64_boot_image prefix loop, varying offsets and garbage never trap" {
+    let start: u64 = 16u64
+    let off: u64 = start + 48u64
+    let buf: Vec<u8> = tla_valid(start, 0u64, 4660u64, 0x40u64)
+    let n: u64 = buf.len()
+    let i: u64 = 0
+    while i <= n {
+        let sub: Vec<u8> = tla_prefix(buf.view_of(), i)
+        match sig_linux_arm64_boot_image_parse(sub.view_of(), off) {
+            .Some(h) => {
+                assert i == n
+                assert h.offset == start
+                assert h.size == 64u64
+                assert h.confidence == CONF_MED
+            }
+            .None => { assert i < n }
+        }
+        match sig_linux_arm64_boot_image_parse(sub.view_of(), 0u64) { .Some(h) => { assert false }, .None => {} }
+        match sig_linux_arm64_boot_image_parse(sub.view_of(), n + 100u64) { .Some(h) => { assert false }, .None => {} }
+        i = i + 1u64
+    }
+
+    let p: u64 = 1u64
+    while p <= 32u64 {
+        let b: Vec<u8> = tla_valid(p, 0u64, 100u64 + p, 0x40u64)
+        match sig_linux_arm64_boot_image_parse(b.view_of(), p + 48u64) {
+            .Some(h) => {
+                assert h.offset == p
+                assert h.size == 64u64
+                assert h.confidence == CONF_MED
+            }
+            .None => { assert false }
+        }
+        p = p + 1u64
+    }
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0
+    while k < 128u64 {
+        g.push(((k * 37u64 + 11u64) % 256u64).to_u8())
+        k = k + 1u64
+    }
+    match sig_linux_arm64_boot_image_parse(g.view_of(), 48u64) { .Some(h) => { assert false }, .None => {} }
+    let empty: Vec<u8> = Vec.new<u8>()
+    match sig_linux_arm64_boot_image_parse(empty.view_of(), 48u64) { .Some(h) => { assert false }, .None => {} }
+}

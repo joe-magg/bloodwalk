@@ -1,0 +1,216 @@
+/// Tests for signatures/copyright.blood
+namespace bloodwalk
+
+priv fn copyright_append_ascii(mut out: Vec<u8>, s: str) {
+    let bs: Vec<u8> = std.bytes.of_str(s)
+    for b in bs.view_of() { out.push(b) }
+}
+
+priv fn copyright_prepend(v: [u8], n: u64, fill: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < n {
+        out.push(fill)
+        i = i + 1u64
+    }
+    for b in v { out.push(b) }
+    out
+}
+
+/// `Copyright (C) 2024 ACME Corp.` + NUL.
+priv fn copyright_fixture() -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    copyright_append_ascii(mut out, "Copyright (C) 2024 ACME Corp.\x00")
+    out
+}
+
+test "copyright magics register all three variants under copyright" {
+    let ms: Vec<Magic> = sig_copyright_magics()
+    assert ms.len() == 3u64
+    let m0: Magic = ms[0].clone()
+    let m1: Magic = ms[1].clone()
+    let m2: Magic = ms[2].clone()
+    assert m0.name == "copyright"
+    assert m1.name == "copyright"
+    assert m2.name == "copyright"
+    assert m0.short == false
+    assert m1.short == false
+    assert m2.short == false
+    assert m0.magic_offset == 0u64
+    assert m1.magic_offset == 0u64
+    assert m2.magic_offset == 0u64
+    let w0: Vec<u8> = std.bytes.of_str("copyright")
+    let w1: Vec<u8> = std.bytes.of_str("Copyright")
+    let w2: Vec<u8> = std.bytes.of_str("COPYRIGHT")
+    assert m0.pat.len() == 9u64 && m1.pat.len() == 9u64 && m2.pat.len() == 9u64
+    let i: u64 = 0u64
+    while i < 9u64 {
+        assert m0.pat[i] == w0[i]
+        assert m1.pat[i] == w1[i]
+        assert m2.pat[i] == w2[i]
+        i = i + 1u64
+    }
+}
+
+test "copyright parses valid string at nonzero offset" {
+    let raw: Vec<u8> = copyright_fixture()
+    assert raw.len() == 30u64
+    let buf: Vec<u8> = copyright_prepend(raw.view_of(), 5u64, 0xaau8)
+    match sig_copyright_parse(buf.view_of(), 5u64) {
+        .Some(h) => {
+            assert h.name == "copyright"
+            assert h.offset == 5u64
+            assert h.size == 29u64
+            assert h.confidence == CONF_HIGH
+            assert h.description == "Copyright text: \"Copyright (C) 2024 ACME Corp.\""
+        }
+        .None => assert false
+    }
+}
+
+test "copyright accepts lowercase and uppercase magics" {
+    let lower: Vec<u8> = Vec.new<u8>()
+    copyright_append_ascii(mut lower, "copyright 2024 ACME\x00")
+    match sig_copyright_parse(lower.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.size == 19u64
+            assert h.description == "Copyright text: \"copyright 2024 ACME\""
+        }
+        .None => assert false
+    }
+
+    let upper: Vec<u8> = Vec.new<u8>()
+    copyright_append_ascii(mut upper, "COPYRIGHT ACME\x00")
+    match sig_copyright_parse(upper.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.size == 14u64
+            assert h.description == "Copyright text: \"COPYRIGHT ACME\""
+        }
+        .None => assert false
+    }
+}
+
+test "copyright rejects bare magic and short strings" {
+    let bare: Vec<u8> = Vec.new<u8>()
+    copyright_append_ascii(mut bare, "copyright\x00")
+    assert sig_copyright_parse(bare.view_of(), 0u64) is .None
+
+    // No NUL and exactly 9 bytes to EOF.
+    let bare_eof: Vec<u8> = Vec.new<u8>()
+    copyright_append_ascii(mut bare_eof, "copyright")
+    assert sig_copyright_parse(bare_eof.view_of(), 0u64) is .None
+
+    let short: Vec<u8> = Vec.new<u8>()
+    copyright_append_ascii(mut short, "Copyright\x00")
+    assert sig_copyright_parse(short.view_of(), 0u64) is .None
+
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_copyright_parse(empty.view_of(), 0u64) is .None
+    assert sig_copyright_parse(empty.view_of(), 10u64) is .None
+
+    // Offset past end of buffer.
+    assert sig_copyright_parse(bare.view_of(), 100u64) is .None
+}
+
+test "copyright accepts string with no NUL to EOF" {
+    let d: Vec<u8> = Vec.new<u8>()
+    copyright_append_ascii(mut d, "copyright: no nul to eof")
+    match sig_copyright_parse(d.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.size == d.len()
+            assert h.description == "Copyright text: \"copyright: no nul to eof\""
+        }
+        .None => assert false
+    }
+}
+
+test "copyright rejects invalid UTF-8 in string" {
+    let d: Vec<u8> = Vec.new<u8>()
+    copyright_append_ascii(mut d, "Copyright ")
+    d.push(0xffu8)
+    d.push(0x00u8)
+    // Rust get_cstring returns "" on invalid UTF-8 -> length 0 <= 9 -> Err.
+    assert sig_copyright_parse(d.view_of(), 0u64) is .None
+}
+
+test "copyright rejects garbage bytes" {
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 64u64 {
+        g.push(0xffu8)
+        i = i + 1u64
+    }
+    assert sig_copyright_parse(g.view_of(), 0u64) is .None
+    assert sig_copyright_parse(g.view_of(), 10u64) is .None
+}
+
+test "copyright truncates description to 100 characters" {
+    // "Copyright " (10 chars) + 150 'a' => 160 chars.
+    let d: Vec<u8> = Vec.new<u8>()
+    copyright_append_ascii(mut d, "Copyright ")
+    let i: u64 = 0u64
+    while i < 150u64 {
+        d.push(0x61u8)
+        i = i + 1u64
+    }
+    d.push(0x00u8)
+    match sig_copyright_parse(d.view_of(), 0u64) {
+        .Some(h) => {
+            // Size is the full byte length (excluding NUL), not truncated.
+            assert h.size == 160u64
+            // Description holds first 100 chars: "Copyright " + 90 'a'.
+            assert h.description.len() == 17u64 + 100u64 + 1u64
+            assert h.description == "Copyright text: \"Copyright aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\""
+        }
+        .None => assert false
+    }
+}
+
+test "copyright truncates description by chars not bytes" {
+    // "copyright " (10 chars) + 120 two-byte U+00E9 chars.
+    let d: Vec<u8> = Vec.new<u8>()
+    copyright_append_ascii(mut d, "copyright ")
+    let i: u64 = 0u64
+    while i < 120u64 {
+        d.push(0xc3u8)
+        d.push(0xa9u8)
+        i = i + 1u64
+    }
+    d.push(0x00u8)
+    match sig_copyright_parse(d.view_of(), 0u64) {
+        .Some(h) => {
+            // Full size is bytes: 10 + 240.
+            assert h.size == 250u64
+            // Description: prefix/suffix 18 bytes + 10 ASCII + 90*2 UTF-8 bytes.
+            assert h.description.len() == 18u64 + 10u64 + 180u64
+        }
+        .None => assert false
+    }
+}
+
+test "copyright prefix loop never traps" {
+    let raw: Vec<u8> = copyright_fixture()
+    let full: Vec<u8> = copyright_prepend(raw.view_of(), 5u64, 0xaau8)
+    let n: u64 = 0u64
+    while n <= full.len() {
+        let r: Option<Hit> = sig_copyright_parse(full.view_of()[0u64..n], 5u64)
+        if n < 15u64 {
+            // Fewer than 10 bytes of the copyright text available.
+            assert r is .None
+        } else {
+            match r {
+                .Some(h) => {
+                    assert h.name == "copyright"
+                    assert h.offset == 5u64
+                    assert h.confidence == CONF_HIGH
+                    let avail: u64 = n - 5u64
+                    let want_size: u64 = if avail < 29u64 { avail } else { 29u64 }
+                    assert h.size == want_size
+                }
+                .None => assert false,
+            }
+        }
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}

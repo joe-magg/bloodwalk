@@ -1,0 +1,385 @@
+/// Tests for ELF signature parser (port of binwalk signatures/elf.rs).
+namespace bloodwalk
+
+priv fn eb(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+/// Minimal sane ELF64 little-endian executable header with zero program and
+/// section headers (64 bytes, x86-64, Linux).
+priv fn valid_elf64() -> Vec<u8> {
+    eb([
+        0x7fu8, 0x45u8, 0x4cu8, 0x46u8, // magic
+        0x02u8, // EI_CLASS = 64-bit
+        0x01u8, // EI_DATA = little endian
+        0x01u8, // EI_VERSION = 1
+        0x03u8, // EI_OSABI = Linux
+        0x00u8, // EI_ABIVERSION
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, // EI_PAD
+        0x02u8, 0x00u8, // e_type = ET_EXEC
+        0x3eu8, 0x00u8, // e_machine = EM_X86_64 (62)
+        0x01u8, 0x00u8, 0x00u8, 0x00u8, // e_version = 1
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, // e_entry
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, // e_phoff
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, // e_shoff
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, // e_flags
+        0x40u8, 0x00u8, // e_ehsize = 64
+        0x38u8, 0x00u8, // e_phentsize = 56
+        0x00u8, 0x00u8, // e_phnum = 0
+        0x40u8, 0x00u8, // e_shentsize = 64
+        0x00u8, 0x00u8, // e_shnum = 0
+        0x00u8, 0x00u8, // e_shstrndx = 0
+    ])
+}
+
+/// Minimal 24-byte ELF header builder using the declared-endian header fields.
+priv fn elf_t_build(cls: u8, big: bool, osabi: u8, ty: u64, machine: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    v.push(0x7fu8)
+    v.push(0x45u8)
+    v.push(0x4cu8)
+    v.push(0x46u8)
+    v.push(cls)
+    v.push(if big { 2u8 } else { 1u8 })
+    v.push(1u8) // e_ident version
+    v.push(osabi)
+    v.push(0u8) // abiversion
+    let z: u64 = 0
+    while z < 7u64 {
+        v.push(0u8)
+        z = z + 1u64
+    }
+    if big {
+        v.push((ty / 256u64 % 256u64).to_u8())
+        v.push((ty % 256u64).to_u8())
+        v.push((machine / 256u64 % 256u64).to_u8())
+        v.push((machine % 256u64).to_u8())
+        v.push(0u8)
+        v.push(0u8)
+        v.push(0u8)
+        v.push(1u8)
+    } else {
+        v.push((ty % 256u64).to_u8())
+        v.push((ty / 256u64 % 256u64).to_u8())
+        v.push((machine % 256u64).to_u8())
+        v.push((machine / 256u64 % 256u64).to_u8())
+        v.push(1u8)
+        v.push(0u8)
+        v.push(0u8)
+        v.push(0u8)
+    }
+    v
+}
+
+/// Minimal 24-byte ELF32 big-endian header (synthetic).
+priv fn minimal_elf32_be(ty: u8, mach: u8, ver: u8) -> Vec<u8> {
+    eb([
+        0x7fu8, 0x45u8, 0x4cu8, 0x46u8,
+        0x01u8, // 32-bit
+        0x02u8, // big endian
+        0x01u8, // ident version
+        0x03u8, // Linux
+        0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, ty, // e_type (big endian)
+        0x00u8, mach, // e_machine (big endian)
+        0x00u8, 0x00u8, 0x00u8, ver, // e_version (big endian)
+    ])
+}
+
+test "magic registry entry" {
+    let ms: Vec<Magic> = sig_elf_magics()
+    assert ms.len() == 1u64
+    assert ms[0u64].name == "elf"
+    assert ms[0u64].short == false
+    assert ms[0u64].magic_offset == 0u64
+    let pat: Vec<u8> = ms[0u64].pat.clone()
+    assert pat.len() == 4u64
+    assert pat[0u64] == 0x7fu8
+    assert pat[1u64] == 0x45u8
+    assert pat[2u64] == 0x4cu8
+    assert pat[3u64] == 0x46u8
+}
+
+test "minimal ELF64 at nonzero offset accepted" {
+    let elf: Vec<u8> = valid_elf64()
+    let buf: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 7u64 { buf.push(0xaau8); i = i + 1u64 }
+    for b in elf.view_of() { buf.push(b) }
+    let r = sig_elf_parse(buf.view_of(), 7u64)
+    match r {
+        .Some(h) => {
+            assert h.name == "elf"
+            assert h.offset == 7u64
+            assert h.size == 0u64
+            assert h.confidence == CONF_MED
+            assert h.description == "ELF binary, 64-bit executable, AMD X86-64 for Linux, little endian"
+        }
+        .None => assert false
+    }
+}
+
+test "only the first 24 bytes are validated" {
+    let elf: Vec<u8> = valid_elf64()
+    let short: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 24u64 { short.push(elf[i]); i = i + 1u64 }
+    let r = sig_elf_parse(short.view_of(), 0u64)
+    match r {
+        .Some(h) => {
+            assert h.offset == 0u64
+            assert h.size == 0u64
+            assert h.description == "ELF binary, 64-bit executable, AMD X86-64 for Linux, little endian"
+        }
+        .None => assert false
+    }
+}
+
+test "big endian ELF32 description and unknown machine rejected" {
+    let be: Vec<u8> = minimal_elf32_be(3u8, 40u8, 1u8)
+    let r = sig_elf_parse(be.view_of(), 0u64)
+    match r {
+        .Some(h) => {
+            assert h.description == "ELF binary, 32-bit shared object, ARM for Linux, big endian"
+            assert h.size == 0u64
+            assert h.confidence == CONF_MED
+        }
+        .None => assert false
+    }
+    // Machine 0x7f is not in Binwalk 3.1.0's machine table => rejected.
+    let unk: Vec<u8> = minimal_elf32_be(4u8, 0x7fu8, 1u8)
+    match sig_elf_parse(unk.view_of(), 0u64) {
+        .Some(_h) => assert false,
+        .None => assert true
+    }
+    // Known machine 258 (LoongArch) is accepted.
+    let loong: Vec<u8> = elf_t_build(1u8, true, 3u8, 4u64, 258u64)
+    match sig_elf_parse(loong.view_of(), 0u64) {
+        .Some(h) => assert h.description == "ELF binary, 32-bit core file, LoongArch for Linux, big endian",
+        .None => assert false
+    }
+}
+
+test "elf rejects OSABI and type values unknown to 3.1.0" {
+    let osabi_bad: Vec<u64> = Vec.new<u64>()
+    osabi_bad.push(5u64)
+    osabi_bad.push(19u64)
+    osabi_bad.push(20u64)
+    osabi_bad.push(97u64)
+    osabi_bad.push(102u64)
+    osabi_bad.push(202u64)
+    osabi_bad.push(255u64)
+    let i: u64 = 0
+    while i < osabi_bad.len() {
+        let b: Vec<u8> = elf_t_build(2u8, false, osabi_bad[i].to_u8(), 2u64, 62u64)
+        match sig_elf_parse(b.view_of(), 0u64) {
+            .Some(_h) => assert false,
+            .None => assert true
+        }
+        i = i + 1u64
+    }
+
+    let type_bad: Vec<u64> = Vec.new<u64>()
+    type_bad.push(0u64)
+    type_bad.push(5u64)
+    type_bad.push(0xffffu64)
+    let j: u64 = 0
+    while j < type_bad.len() {
+        let b: Vec<u8> = elf_t_build(2u8, false, 3u8, type_bad[j], 62u64)
+        match sig_elf_parse(b.view_of(), 0u64) {
+            .Some(_h) => assert false,
+            .None => assert true
+        }
+        j = j + 1u64
+    }
+}
+
+test "elf accepts every 3.1.0 OSABI, type and machine table entry" {
+    let osabis: Vec<u64> = Vec.new<u64>()
+    let oi: u64 = 0
+    while oi <= 18u64 {
+        if oi != 5u64 { osabis.push(oi) }
+        oi = oi + 1u64
+    }
+    let i: u64 = 0
+    while i < osabis.len() {
+        let b: Vec<u8> = elf_t_build(2u8, false, osabis[i].to_u8(), 1u64, 3u64)
+        match sig_elf_parse(b.view_of(), 0u64) {
+            .Some(_h) => {},
+            .None => assert false
+        }
+        i = i + 1u64
+    }
+
+    let ty: u64 = 1u64
+    while ty <= 4u64 {
+        let b: Vec<u8> = elf_t_build(1u8, true, 0u8, ty, 1u64)
+        match sig_elf_parse(b.view_of(), 0u64) {
+            .Some(_h) => {},
+            .None => assert false
+        }
+        ty = ty + 1u64
+    }
+
+    // Every machine key in Binwalk 3.1.0's table.
+    let machines: Vec<u64> = Vec.new<u64>()
+    let m: u64 = 1u64
+    while m <= 10u64 { machines.push(m); m = m + 1u64 }
+    machines.push(15u64)
+    let m2: u64 = 19u64
+    while m2 <= 23u64 { machines.push(m2); m2 = m2 + 1u64 }
+    let m3: u64 = 36u64
+    while m3 <= 79u64 { machines.push(m3); m3 = m3 + 1u64 }
+    machines.push(94u64)
+    machines.push(137u64)
+    machines.push(140u64)
+    machines.push(175u64)
+    machines.push(183u64)
+    machines.push(220u64)
+    machines.push(243u64)
+    machines.push(247u64)
+    machines.push(257u64)
+    machines.push(258u64)
+    assert machines.len() == 70u64
+    let k: u64 = 0
+    while k < machines.len() {
+        let b: Vec<u8> = elf_t_build(2u8, false, 3u8, 2u64, machines[k])
+        match sig_elf_parse(b.view_of(), 0u64) {
+            .Some(_h) => {},
+            .None => assert false
+        }
+        k = k + 1u64
+    }
+
+    // Removed/unknown machine values are rejected.
+    let mbad: Vec<u64> = Vec.new<u64>()
+    mbad.push(0u64)
+    mbad.push(11u64)
+    mbad.push(16u64)
+    mbad.push(24u64)
+    mbad.push(80u64)
+    mbad.push(126u64)
+    mbad.push(127u64)
+    mbad.push(259u64)
+    mbad.push(0xffffu64)
+    let q: u64 = 0
+    while q < mbad.len() {
+        let b: Vec<u8> = elf_t_build(2u8, false, 3u8, 2u64, mbad[q])
+        match sig_elf_parse(b.view_of(), 0u64) {
+            .Some(_h) => assert false,
+            .None => assert true
+        }
+        q = q + 1u64
+    }
+}
+
+test "bad class rejected" {
+    let elf: Vec<u8> = valid_elf64()
+    elf[4u64] = 3u8
+    let r = sig_elf_parse(elf.view_of(), 0u64)
+    match r {
+        .Some(_h) => assert false,
+        .None => assert true
+    }
+    elf[4u64] = 0u8
+    match sig_elf_parse(elf.view_of(), 0u64) {
+        .Some(_h) => assert false,
+        .None => assert true
+    }
+}
+
+test "e_ident sanity checks reject" {
+    let elf: Vec<u8> = valid_elf64()
+    elf[5u64] = 3u8 // bad endianness
+    match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
+    elf[5u64] = 0u8
+    match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
+    elf[5u64] = 1u8
+    elf[6u64] = 2u8 // bad ident version
+    match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
+    elf[6u64] = 1u8
+    elf[7u64] = 19u8 // unknown osabi
+    match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
+    elf[7u64] = 5u8 // OSABI 5 is not in 3.1.0's table
+    match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
+    elf[7u64] = 3u8
+    elf[8u64] = 0x99u8 // abiversion is ignored by Rust
+    match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert true, .None => assert false }
+    elf[9u64] = 1u8 // padding_1 nonzero
+    match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
+    elf[9u64] = 0u8
+    elf[15u64] = 1u8 // padding_2 nonzero
+    match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
+}
+
+test "header type and version checks reject" {
+    let elf: Vec<u8> = valid_elf64()
+    elf[20u64] = 2u8 // e_version = 2 (LE)
+    match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
+    elf[20u64] = 1u8
+    elf[16u64] = 0u8 // e_type = 0 (no file type) is not in 3.1.0's table
+    match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
+    elf[16u64] = 5u8 // e_type = 5 unknown
+    match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
+}
+
+test "truncated header rejected at every length" {
+    let elf: Vec<u8> = valid_elf64()
+    let n: u64 = 24u64
+    let len: u64 = 1u64
+    while len <= n {
+        let t: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0
+        while i < len { t.push(elf[i]); i = i + 1u64 }
+        match sig_elf_parse(t.view_of(), 0u64) {
+            .Some(h) => assert len == n && h.offset == 0u64,
+            .None => assert len < n,
+        }
+        len = len + 1u64
+    }
+}
+
+test "every prefix of padded buffer parses safely" {
+    let elf: Vec<u8> = valid_elf64()
+    let buf: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 8u64 { buf.push(0u8); i = i + 1u64 }
+    for b in elf.view_of() { buf.push(b) }
+    let len: u64 = 0u64
+    while len <= buf.len() {
+        let p: Vec<u8> = Vec.new<u8>()
+        let j: u64 = 0
+        while j < len { p.push(buf[j]); j = j + 1u64 }
+        match sig_elf_parse(p.view_of(), 8u64) {
+            .Some(h) => {
+                assert len >= 32u64
+                assert h.offset == 8u64
+            }
+            .None => assert len < 32u64,
+        }
+        len = len + 1u64
+    }
+    assert len == buf.len() + 1u64
+}
+
+test "garbage and hostile input return None or safe hit" {
+    let g: Vec<u8> = [0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0xffu8, 0xfeu8, 0xfdu8, 0xfcu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8,
+        0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8]
+    // All-zero fields: class 0 invalid -> None.
+    match sig_elf_parse(g.view_of(), 0u64) {
+        .Some(_h) => assert false,
+        .None => assert true
+    }
+    let rnd: Vec<u8> = eb([0x12u8, 0x34u8, 0x56u8, 0x78u8, 0x9au8, 0xbcu8, 0xdeu8, 0xf0u8])
+    match sig_elf_parse(rnd.view_of(), 0u64) {
+        .Some(_h) => assert false,
+        .None => assert true
+    }
+    // Out-of-bounds offsets must not trap.
+    let elf: Vec<u8> = valid_elf64()
+    match sig_elf_parse(elf.view_of(), 64u64) { .Some(_h) => assert false, .None => assert true }
+    match sig_elf_parse(elf.view_of(), 1000000u64) { .Some(_h) => assert false, .None => assert true }
+    match sig_elf_parse(elf.view_of(), 0xffffffffffffffffu64) { .Some(_h) => assert false, .None => assert true }
+    // A truncated magic-containing buffer (only 3 bytes) returns None.
+    let three: Vec<u8> = eb([0x7fu8, 0x45u8, 0x4cu8])
+    match sig_elf_parse(three.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
+}

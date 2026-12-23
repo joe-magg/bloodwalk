@@ -1,0 +1,60 @@
+/// luks: port of binwalk signatures/luks.rs (+ structures/luks.rs).
+///
+/// Magic is 6 bytes "LUKS\xBA\xBE". The base header is parsed big-endian:
+/// magic_1 u32, magic_2 u16, version u16, header_size u64 (16 bytes).
+/// The hash function cstring lives at offset 72..104 (32-byte field) and must
+/// be non-empty (invalid UTF-8 decodes as ""). For version 1 the cipher
+/// algorithm (offset 8..40) and cipher mode (offset 40..72) cstrings must
+/// also be non-empty. For version 2 header_size must be > 4032 and strictly
+/// less than the length of the data from the match offset. Other versions are
+/// rejected. Size 0, confidence MEDIUM. Magic is checked here although the
+/// Rust parser relies on the scanner.
+namespace bloodwalk
+
+priv fn luks_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+priv fn luks_pat() -> Vec<u8> {
+    luks_bytes([0x4cu8, 0x55u8, 0x4bu8, 0x53u8, 0xbau8, 0xbeu8])
+}
+
+pub fn sig_luks_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("luks", luks_pat()))
+    t
+}
+
+pub fn sig_luks_parse(data: [u8], off: u64) -> Option<Hit> {
+    if !has_bytes(data, off, 6u64) { return .None }
+    if !starts_with(data, off, luks_pat().view_of()) { return .None }
+    if !has_bytes(data, off, 104u64) { return .None }
+    let .Some(version) = get_u16be(data, off + 6u64) else { return .None }
+    let .Some(header_size) = get_u64be(data, off + 8u64) else { return .None }
+
+    let hashfn: str = cstring(data, off + 72u64, 32u64)
+    if hashfn.is_empty() { return .None }
+
+    if version == 1u64 {
+        let cipher_algorithm: str = cstring(data, off + 8u64, 32u64)
+        let cipher_mode: str = cstring(data, off + 40u64, 32u64)
+        if cipher_algorithm.is_empty() || cipher_mode.is_empty() { return .None }
+        .Some(Hit {
+            name: "luks",
+            offset: off,
+            size: 0u64,
+            description: "LUKS header, version: ${version}, cipher algorithm: ${cipher_algorithm}, cipher mode: ${cipher_mode}, hash fn: ${hashfn}",
+            confidence: CONF_MED,
+        })
+    } else if version == 2u64 {
+        let slice_len: u64 = data.len() - off
+        if header_size <= 4032u64 || header_size >= slice_len { return .None }
+        .Some(Hit {
+            name: "luks",
+            offset: off,
+            size: 0u64,
+            description: "LUKS header, version: ${version}, header size: ${header_size} bytes, hash fn: ${hashfn}",
+            confidence: CONF_MED,
+        })
+    } else {
+        .None
+    }
+}

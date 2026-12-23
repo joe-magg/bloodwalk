@@ -1,0 +1,210 @@
+/// ELF: port of binwalk signatures/elf.rs (+ structures/elf.rs).
+///
+/// Fidelity notes:
+/// - Matches the Rust parser exactly: validates the 16-byte e_ident block
+///   (magic is not re-checked there; class, endianness, version, osabi,
+///   abiversion ignored, 7 padding bytes zero), then the first 8 bytes of the
+///   header (e_type, e_machine, e_version) using the ELF's endianness.
+/// - The Rust parser performs no class-dependent header-size check, no
+///   program/section header table bounds check, and sets no size (default 0,
+///   filled in later by the scan post-pass). Those checks are intentionally
+///   absent here too, to keep acceptance identical to Rust.
+/// - Confidence: CONFIDENCE_MEDIUM -> CONF_MED.
+namespace bloodwalk
+
+priv fn bytes_of(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+/// ELF files start with these bytes.
+pub fn sig_elf_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("elf", bytes_of([0x7fu8, 0x45u8, 0x4cu8, 0x46u8])))
+    t
+}
+
+priv fn elf_class(v: u64) -> Option<str> {
+    match v {
+        1u64 => .Some("32"),
+        2u64 => .Some("64"),
+        _ => .None,
+    }
+}
+
+priv fn elf_endianness(v: u64) -> Option<str> {
+    match v {
+        1u64 => .Some("little"),
+        2u64 => .Some("big"),
+        _ => .None,
+    }
+}
+
+priv fn elf_osabi(v: u64) -> Option<str> {
+    match v {
+        0u64 => .Some("System-V (Unix)"),
+        1u64 => .Some("HP-UX"),
+        2u64 => .Some("NetBSD"),
+        3u64 => .Some("Linux"),
+        4u64 => .Some("GNU Hurd"),
+        6u64 => .Some("Solaris"),
+        7u64 => .Some("AIX"),
+        8u64 => .Some("IRIX"),
+        9u64 => .Some("FreeBSD"),
+        10u64 => .Some("Tru64"),
+        11u64 => .Some("Novell Modesto"),
+        12u64 => .Some("OpenBSD"),
+        13u64 => .Some("OpenVMS"),
+        14u64 => .Some("NonStop Kernel"),
+        15u64 => .Some("AROS"),
+        16u64 => .Some("FenixOS"),
+        17u64 => .Some("Nuxi CloudABI"),
+        18u64 => .Some("OpenVOS"),
+        _ => .None,
+    }
+}
+
+priv fn elf_type(v: u64) -> Option<str> {
+    match v {
+        1u64 => .Some("relocatable"),
+        2u64 => .Some("executable"),
+        3u64 => .Some("shared object"),
+        4u64 => .Some("core file"),
+        _ => .None,
+    }
+}
+
+priv fn elf_machine(v: u64) -> Option<str> {
+    match v {
+        1u64 => .Some("AT&T WE 32100"),
+        2u64 => .Some("SPARC"),
+        3u64 => .Some("x86"),
+        4u64 => .Some("Motorola 68k"),
+        5u64 => .Some("Motorola 88k"),
+        6u64 => .Some("Intel MCU"),
+        7u64 => .Some("Intel 80860"),
+        8u64 => .Some("MIPS"),
+        9u64 => .Some("IBM System/370"),
+        10u64 => .Some("MIPS RS3000"),
+        15u64 => .Some("HP PA-RISC"),
+        19u64 => .Some("Intel 80960"),
+        20u64 => .Some("PowerPC"),
+        21u64 => .Some("PowerPC 64-bit"),
+        22u64 => .Some("S390"),
+        23u64 => .Some("IBM SPU/SPC"),
+        36u64 => .Some("NEC V800"),
+        37u64 => .Some("Fujitsu FR20"),
+        38u64 => .Some("TRW RH-32"),
+        39u64 => .Some("Motorola RCE"),
+        40u64 => .Some("ARM"),
+        41u64 => .Some("Digital Alpha"),
+        42u64 => .Some("SuperH"),
+        43u64 => .Some("SPARCv9"),
+        44u64 => .Some("Siemens TriCore embedded processor"),
+        45u64 => .Some("Argonaut RISC Core"),
+        46u64 => .Some("Hitachi H8/300"),
+        47u64 => .Some("Hitachi H8/300H"),
+        48u64 => .Some("Hitachi H8S"),
+        49u64 => .Some("Hitachi H8/500"),
+        50u64 => .Some("IA-64"),
+        51u64 => .Some("Stanford MIPS-X"),
+        52u64 => .Some("Motorola ColdFire"),
+        53u64 => .Some("Motorola M68HC12"),
+        54u64 => .Some("Fujitsu MMA Multimedia Accelerator"),
+        55u64 => .Some("Siemens PCP"),
+        56u64 => .Some("Sony nCPU embedded RISC processor"),
+        57u64 => .Some("Denso NDR1 microprocessor"),
+        58u64 => .Some("Motorola StarCore"),
+        59u64 => .Some("Toyota ME16"),
+        60u64 => .Some("STMicroelectronics ST100"),
+        61u64 => .Some("Advanced Logic TinyJ embedded processor"),
+        62u64 => .Some("AMD X86-64"),
+        63u64 => .Some("Sony DSP processor"),
+        64u64 => .Some("PDP-10"),
+        65u64 => .Some("PDP-11"),
+        66u64 => .Some("Siemens FX66"),
+        67u64 => .Some("STMicroelectronics ST9+"),
+        68u64 => .Some("STMicroelectronics ST7"),
+        69u64 => .Some("Motorola MC68HC16"),
+        70u64 => .Some("Motorola MC68HC11"),
+        71u64 => .Some("Motorola MC68HC08"),
+        72u64 => .Some("Motorola MC68HC05"),
+        73u64 => .Some("Silicon Graphics SVx"),
+        74u64 => .Some("STMicroelectonrics ST19"),
+        75u64 => .Some("Digital VAX"),
+        76u64 => .Some("Axis Communications 32-bit CPU"),
+        77u64 => .Some("Infineon Technologies 32-bit CPU"),
+        78u64 => .Some("Element 14 64-bit DSP"),
+        79u64 => .Some("LSI Logic 16-bit DSP"),
+        94u64 => .Some("Tensilica Xtensa"),
+        137u64 => .Some("Broadcom VideoCore III processor"),
+        140u64 => .Some("TMS320C6000"),
+        175u64 => .Some("MCST Elbrus e2k"),
+        183u64 => .Some("ARM 64-bit"),
+        220u64 => .Some("Zilog Z80"),
+        243u64 => .Some("RISC-V"),
+        247u64 => .Some("Berkeley Packet Filter"),
+        257u64 => .Some("WDC 65C816"),
+        258u64 => .Some("LoongArch"),
+        _ => .None,
+    }
+}
+
+pub fn sig_elf_parse(data: [u8], off: u64) -> Option<Hit> {
+    // e_ident (16 bytes) + type/machine/version (8 bytes, endian-dependent).
+    if !has_bytes(data, off, 24u64) { return .None }
+
+    // e_ident fields are read little-endian in Rust (endianness does not
+    // matter for individual u8 values).
+    let magic = get_u32le(data, off)
+    let .Some(_magic_val) = magic else { return .None }
+
+    let cls_raw = get_u8(data, off + 4u64)
+    let .Some(cls_v) = cls_raw else { return .None }
+    let endian_raw = get_u8(data, off + 5u64)
+    let .Some(endian_v) = endian_raw else { return .None }
+    let ident_ver = get_u8(data, off + 6u64)
+    let .Some(ident_ver_v) = ident_ver else { return .None }
+    let osabi_raw = get_u8(data, off + 7u64)
+    let .Some(osabi_v) = osabi_raw else { return .None }
+    // abiversion (off+8) is parsed but not validated by Rust.
+    let padding_1 = get_u32le(data, off + 9u64)
+    let .Some(pad1) = padding_1 else { return .None }
+    let padding_2 = get_u24le(data, off + 13u64)
+    let .Some(pad2) = padding_2 else { return .None }
+
+    if pad1 != 0u64 || pad2 != 0u64 || ident_ver_v != 1u8 { return .None }
+
+    let .Some(class_s) = elf_class(cls_v.to_u64()) else { return .None }
+    let .Some(osabi_s) = elf_osabi(osabi_v.to_u64()) else { return .None }
+    let .Some(endian_s) = elf_endianness(endian_v.to_u64()) else { return .None }
+
+    // e_type, e_machine, e_version use the ELF's declared endianness.
+    let (ty, machine, hdr_ver) = if endian_v == 1u8 {
+        let ty_r = get_u16le(data, off + 16u64)
+        let .Some(ty_v) = ty_r else { return .None }
+        let mach_r = get_u16le(data, off + 18u64)
+        let .Some(mach_v) = mach_r else { return .None }
+        let ver_r = get_u32le(data, off + 20u64)
+        let .Some(ver_v) = ver_r else { return .None }
+        (ty_v, mach_v, ver_v)
+    } else {
+        let ty_r = get_u16be(data, off + 16u64)
+        let .Some(ty_v) = ty_r else { return .None }
+        let mach_r = get_u16be(data, off + 18u64)
+        let .Some(mach_v) = mach_r else { return .None }
+        let ver_r = get_u32be(data, off + 20u64)
+        let .Some(ver_v) = ver_r else { return .None }
+        (ty_v, mach_v, ver_v)
+    }
+
+    if hdr_ver != 1u64 { return .None }
+    let .Some(type_s) = elf_type(ty) else { return .None }
+    let .Some(machine_s) = elf_machine(machine) else { return .None }
+
+    let desc: str = "ELF binary, ${class_s}-bit ${type_s}, ${machine_s} for ${osabi_s}, ${endian_s} endian"
+    .Some(Hit {
+        name: "elf",
+        offset: off,
+        size: 0u64,
+        description: desc,
+        confidence: CONF_MED,
+    })
+}

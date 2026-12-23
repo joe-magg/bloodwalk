@@ -1,0 +1,152 @@
+/// Tests for the linux_boot_image signature parser: 16-byte setup-header
+/// magic plus "!HdrS" at magic_offset + 514.
+namespace bloodwalk
+
+priv fn tlb_put_bytes(mut buf: Vec<u8>, at: u64, s: str) {
+    let i: u64 = 0
+    while i < s.len() {
+        buf[at + i] = s.byte(i)
+        i = i + 1u64
+    }
+}
+
+priv fn tlb_put_magic(mut buf: Vec<u8>, at: u64) {
+    let m: Vec<u8> = Vec.new<u8>()
+    m.push(0xb8u8)
+    m.push(0xc0u8)
+    m.push(0x07u8)
+    m.push(0x8eu8)
+    m.push(0xd8u8)
+    m.push(0xb8u8)
+    m.push(0x00u8)
+    m.push(0x90u8)
+    m.push(0x8eu8)
+    m.push(0xc0u8)
+    m.push(0xb9u8)
+    m.push(0x00u8)
+    m.push(0x01u8)
+    m.push(0x29u8)
+    m.push(0xf6u8)
+    m.push(0x29u8)
+    let i: u64 = 0
+    while i < 16u64 {
+        buf[at + i] = m[i]
+        i = i + 1u64
+    }
+}
+
+priv fn tlb_valid(off: u64) -> Vec<u8> {
+    let buf: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < off {
+        buf.push(0xAAu8)
+        i = i + 1u64
+    }
+    while buf.len() < off + 519u64 {
+        buf.push(0u8)
+    }
+    tlb_put_magic(mut buf, off)
+    tlb_put_bytes(mut buf, off + 514u64, "!HdrS")
+    buf
+}
+
+priv fn tlb_prefix(buf: [u8], n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < n {
+        out.push(buf[i])
+        i = i + 1u64
+    }
+    out
+}
+
+test "linux_boot_image registers 16-byte setup magic" {
+    let ms: Vec<Magic> = sig_linux_boot_image_magics()
+    assert ms.len() == 1u64
+    assert ms[0u64].name == "linux_boot_image"
+    assert ms[0u64].pat.len() == 16u64
+    assert ms[0u64].pat[0u64] == 0xb8u8 && ms[0u64].pat[1u64] == 0xc0u8
+    assert ms[0u64].pat[14u64] == 0xf6u8 && ms[0u64].pat[15u64] == 0x29u8
+}
+
+test "valid linux_boot_image at nonzero offset" {
+    let off: u64 = 16u64
+    let buf: Vec<u8> = tlb_valid(off)
+    match sig_linux_boot_image_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "linux_boot_image"
+            assert h.offset == off
+            assert h.size == 0u64
+            assert h.confidence == CONF_LOW
+            assert h.description == "Linux kernel boot image"
+        }
+        .None => { assert false }
+    }
+}
+
+test "linux_boot_image rejects missing !HdrS, bad magic and truncation" {
+    let off: u64 = 16u64
+    // Wrong one byte of !HdrS.
+    let a: Vec<u8> = tlb_valid(off)
+    a[off + 514u64 + 4u64] = 0x58u8
+    assert sig_linux_boot_image_parse(a.view_of(), off) is .None
+
+    // Wrong magic byte.
+    let b: Vec<u8> = tlb_valid(off)
+    b[off] = b[off] ^ 0xFFu8
+    assert sig_linux_boot_image_parse(b.view_of(), off) is .None
+
+    // One byte short of the full header.
+    let c: Vec<u8> = tlb_prefix(tlb_valid(off).view_of(), off + 518u64)
+    assert sig_linux_boot_image_parse(c.view_of(), off) is .None
+
+    // Offset beyond end of data.
+    let full: Vec<u8> = tlb_valid(off)
+    assert sig_linux_boot_image_parse(full.view_of(), full.len() + 10u64) is .None
+}
+
+test "linux_boot_image prefix loop, varying offsets and garbage never trap" {
+    let off: u64 = 16u64
+    let buf: Vec<u8> = tlb_valid(off)
+    let n: u64 = buf.len()
+    let i: u64 = 0
+    while i <= n {
+        let sub: Vec<u8> = tlb_prefix(buf.view_of(), i)
+        match sig_linux_boot_image_parse(sub.view_of(), off) {
+            .Some(h) => {
+                assert i == n
+                assert h.offset == off
+                assert h.size == 0u64
+                assert h.confidence == CONF_LOW
+            }
+            .None => { assert i < n }
+        }
+        match sig_linux_boot_image_parse(sub.view_of(), 0u64) { .Some(h) => { assert false }, .None => {} }
+        match sig_linux_boot_image_parse(sub.view_of(), n + 100u64) { .Some(h) => { assert false }, .None => {} }
+        i = i + 1u64
+    }
+
+    let p: u64 = 0
+    while p <= 48u64 {
+        let b: Vec<u8> = tlb_valid(p)
+        match sig_linux_boot_image_parse(b.view_of(), p) {
+            .Some(h) => {
+                assert h.offset == p
+                assert h.name == "linux_boot_image"
+            }
+            .None => { assert false }
+        }
+        p = p + 1u64
+    }
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0
+    while k < 600u64 {
+        g.push(((k * 37u64 + 11u64) % 256u64).to_u8())
+        k = k + 1u64
+    }
+    match sig_linux_boot_image_parse(g.view_of(), 0u64) { .Some(h) => { assert false }, .None => {} }
+    match sig_linux_boot_image_parse(g.view_of(), 12u64) { .Some(h) => { assert false }, .None => {} }
+    let empty: Vec<u8> = Vec.new<u8>()
+    match sig_linux_boot_image_parse(empty.view_of(), 0u64) { .Some(h) => { assert false }, .None => {} }
+}

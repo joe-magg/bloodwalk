@@ -1,0 +1,55 @@
+/// Tests for chroot path normalization and filesystem helpers.
+namespace bloodwalk
+
+test "safe_join clamps every path inside the root" {
+    assert safe_join("/out", "a/b") == "/out/a/b"
+    assert safe_join("/out", "a/../b") == "/out/b"
+    assert safe_join("/out/", "a//b/./c/") == "/out/a/b/./c"
+    assert safe_join("/out", "") == "/out"
+    assert safe_join("/", "a/b") == "/a/b"
+    assert safe_join("/", "") == "/"
+    // Upstream's Chroot doc examples: escapes and absolute paths stay inside.
+    assert safe_join("/out", "/etc/passwd") == "/out/etc/passwd"
+    assert safe_join("/out", "/etc/../../passwd") == "/out/passwd"
+    assert safe_join("/out", "../../../etc//passwd") == "/out/etc/passwd"
+}
+
+test "files are created once, inside the root, and carve bounds are checked" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bw-chroot")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.path.join(std.r#test.TempDir.path(td), "root")
+        assert make_dir_under(root, "sub/dir")
+        assert write_file_under(root, "../../evil", [0x61u8])
+        assert std.sys.Fs.read_text("${root}/evil")? == "a"
+        assert !write_file_under(root, "evil", [0x62u8])
+        assert !write_file_under(root, "missing/parent", [0x62u8])
+        assert write_executable_under(root, "sub/x", [0x63u8])
+        assert (std.sys.Fs.stat("${root}/sub/x")?.mode & 1u16) == 1u16
+        assert (std.sys.Fs.stat("${root}/evil")?.mode & 1u16) == 0u16
+
+        assert carve_slice(root, "c", [1u8, 2u8, 3u8], 1u64, 2u64)
+        assert std.sys.Fs.read("${root}/c")?.len() == 2u64
+        assert !carve_slice(root, "d", [1u8, 2u8, 3u8], 1u64, 3u64)
+        assert !carve_slice(root, "d", [1u8, 2u8, 3u8], 4u64, 0u64)
+    }
+}
+
+test "symlink targets are rewritten to stay inside the root" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bw-links")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        assert make_dir_under(root, "usr/sbin")
+        assert symlink_under(root, "usr/sbin/ls", "/bin/busybox")
+        assert std.sys.Fs.read_link("${root}/usr/sbin/ls")? == "../../bin/busybox"
+        assert symlink_under(root, "usr/sbin/up", "../../../../etc/passwd")
+        assert std.sys.Fs.read_link("${root}/usr/sbin/up")? == "../../etc/passwd"
+        assert symlink_under(root, "usr/sbin/dot", ".")
+        assert std.sys.Fs.read_link("${root}/usr/sbin/dot")? == "../../usr/sbin/."
+        assert symlink_under(root, "top", "/")
+        assert std.sys.Fs.read_link("${root}/top")? == "./"
+        // A planted symlink cannot redirect a later write.
+        assert !write_file_under(root, "usr/sbin/ls", [0x61u8])
+    }
+}

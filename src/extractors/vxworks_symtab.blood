@@ -1,0 +1,94 @@
+/// VxWorks symbol table extractor: port of binwalk extractors/vxworks.rs
+/// (`extract_symbol_table`).
+///
+/// Tier: internal, `do_not_recurse = true`.
+/// Mirrors Rust exactly:
+///   - Endianness from byte 9 of the data at `off` (0 => big, else little).
+///   - Walk 16-byte entries (name_ptr, value_ptr, type, group, all u32) while
+///     a full entry is available and valid: type in {0x500, 0x700, 0x900}
+///     (mapped to "function", "initialized data", "uninitialized data"),
+///     name_ptr != 0, value_ptr != 0. The group field is not validated/stored.
+///     The walk stops at the first invalid entry or EOF.
+///   - Success requires at least 250 entries; size = consumed bytes
+///     (entry_count * 16).
+///   - dry=true reports success/size without writing.
+///   - dry=false writes pretty-printed JSON to `outdir/symtab.json` using
+///     serde_json's field order (size, name, value, symtype) and 2-space
+///     indentation, no trailing newline. On write failure success=false while
+///     size still reports the consumed table length (as Rust sets size before
+///     create_file).
+namespace bloodwalk
+
+priv fn extvx_u32(data: [u8], at: u64, big: bool) -> Option<u64> {
+    if big { get_u32be(data, at) } else { get_u32le(data, at) }
+}
+
+priv fn extvx_symtype(t: u64) -> Option<str> {
+    if t == 0x500u64 { return .Some("function") }
+    if t == 0x700u64 { return .Some("initialized data") }
+    if t == 0x900u64 { return .Some("uninitialized data") }
+    .None
+}
+
+/// Walk the symbol table in `data` starting at `off`.
+/// Returns (entry_count, consumed_bytes, json_opt). json is built only when
+/// `want_json` is true.
+priv fn extvx_walk(data: [u8], off: u64, want_json: bool) -> (u64, u64, Option<str>) {
+    if off > data.len() { return (0u64, 0u64, .None) }
+    if data.len() - off <= 9u64 { return (0u64, 0u64, .None) }
+    let .Some(probe) = get_u8(data, off + 9u64) else { return (0u64, 0u64, .None) }
+    let big: bool = probe == 0u8
+
+    let json: str = "["
+    let count: u64 = 0u64
+    let cur: u64 = off
+    let done: bool = false
+    while !done {
+        if cur >= data.len() { break }
+        if !has_bytes(data, cur, 16u64) { break }
+        let .Some(name_ptr) = extvx_u32(data, cur, big) else { break }
+        let .Some(value_ptr) = extvx_u32(data, cur + 4u64, big) else { break }
+        let .Some(stype) = extvx_u32(data, cur + 8u64, big) else { break }
+        let stype_opt: Option<str> = extvx_symtype(stype)
+        let .Some(symtype) = stype_opt else { break }
+        if name_ptr == 0u64 || value_ptr == 0u64 { break }
+
+        if want_json {
+            if count > 0u64 { json.push(",") }
+            json.push("\n  {\n    \"size\": 16,\n    \"name\": ${name_ptr},\n    \"value\": ${value_ptr},\n    \"symtype\": \"${symtype}\"\n  }")
+        }
+        cur = cur + 16u64
+        count = count + 1u64
+    }
+    let consumed: u64 = cur - off
+    if want_json && count >= 250u64 {
+        json.push("\n]")
+        return (count, consumed, .Some(json))
+    }
+    if want_json {
+        return (count, consumed, .None)
+    }
+    (count, consumed, .None)
+}
+
+pub fn ext_vxworks_symtab(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+    let _ = size
+    let fail: ExtrResult = ExtrResult { success: false, size: 0u64, out_dir: outdir.clone(), do_not_recurse: true }
+
+    if dry {
+        let (count, consumed, _j) = extvx_walk(data, off, false)
+        if count >= 250u64 {
+            return ExtrResult { success: true, size: consumed, out_dir: outdir.clone(), do_not_recurse: true }
+        }
+        return fail
+    }
+
+    let (count, consumed, json_opt) = extvx_walk(data, off, true)
+    if count < 250u64 { return fail }
+    let .Some(json) = json_opt else {
+        return ExtrResult { success: false, size: consumed, out_dir: outdir.clone(), do_not_recurse: true }
+    }
+    let bytes: Vec<u8> = std.bytes.of_str(json)
+    let wrote: bool = write_file_under(outdir, "symtab.json", bytes.view_of())
+    ExtrResult { success: wrote, size: consumed, out_dir: outdir.clone(), do_not_recurse: true }
+}

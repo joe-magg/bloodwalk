@@ -1,0 +1,316 @@
+/// Tests for the lzfse signature parser (port of binwalk lzfse).
+namespace bloodwalk
+
+priv fn lz_push_bytes(mut v: Vec<u8>, bytes: Vec<u8>) {
+    for b in bytes.view_of() {
+        v.push(b)
+    }
+}
+
+priv fn lz_push_u32le(mut v: Vec<u8>, x: u64) {
+    let i: u64 = 0
+    while i < 4u64 {
+        v.push(((x >> (8u64 * i)) & 0xffu64).to_u8())
+        i = i + 1u64
+    }
+}
+
+priv fn lz_push_u64le(mut v: Vec<u8>, x: u64) {
+    let i: u64 = 0
+    while i < 8u64 {
+        v.push(((x >> (8u64 * i)) & 0xffu64).to_u8())
+        i = i + 1u64
+    }
+}
+
+priv fn lz_prefixed(prefix_len: u64, body: [u8]) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < prefix_len {
+        v.push(0x55u8)
+        i = i + 1u64
+    }
+    let j: u64 = 0
+    while j < body.len() {
+        v.push(body[j])
+        j = j + 1u64
+    }
+    v
+}
+
+/// Append an uncompressed "bvx-" block: 8-byte header + n raw bytes.
+priv fn lz_append_uncompressed(mut v: Vec<u8>, n_raw: u64) {
+    lz_push_bytes(mut v, [0x62u8, 0x76u8, 0x78u8, 0x2Du8])
+    lz_push_u32le(mut v, n_raw)
+    let i: u64 = 0
+    while i < n_raw {
+        v.push(0xAAu8)
+        i = i + 1u64
+    }
+}
+
+/// Append an LZVN "bvxn" block: 12-byte header + n_payload bytes.
+priv fn lz_append_lzvn(mut v: Vec<u8>, n_raw: u64, n_payload: u64) {
+    lz_push_bytes(mut v, [0x62u8, 0x76u8, 0x78u8, 0x6Eu8])
+    lz_push_u32le(mut v, n_raw)
+    lz_push_u32le(mut v, n_payload)
+    let i: u64 = 0
+    while i < n_payload {
+        v.push(0xBBu8)
+        i = i + 1u64
+    }
+}
+
+/// Append a compressed v2 "bvx2" block: 32-byte structure (with header_size
+/// and packed payload counts) + n_lit + n_lmd payload bytes.
+priv fn lz_append_v2(mut v: Vec<u8>, header_size: u64, n_lit: u64, n_lmd: u64) {
+    lz_push_bytes(mut v, [0x62u8, 0x76u8, 0x78u8, 0x32u8])
+    lz_push_u32le(mut v, 16u64) // uncompressed_size
+    lz_push_u64le(mut v, (n_lit << 20u64))
+    lz_push_u64le(mut v, (n_lmd << 40u64))
+    lz_push_u32le(mut v, header_size)
+    lz_push_u32le(mut v, 0u64) // state_fields
+    // Pad up to header_size if it is larger than the 32-byte structure.
+    let i: u64 = 32u64
+    while i < header_size {
+        v.push(0u8)
+        i = i + 1u64
+    }
+    let j: u64 = 0
+    while j < n_lit + n_lmd {
+        v.push(0xCCu8)
+        j = j + 1u64
+    }
+}
+
+/// Append compressed v1 "bvx1" block: 50-byte parsed structure, 770-byte
+/// header, then n_lit_payload + n_lmd_payload bytes.
+priv fn lz_append_v1(mut v: Vec<u8>, n_lit_payload: u64, n_lmd_payload: u64) {
+    lz_push_bytes(mut v, [0x62u8, 0x76u8, 0x78u8, 0x31u8])
+    lz_push_u32le(mut v, 256u64) // n_raw_bytes
+    lz_push_u32le(mut v, n_lit_payload + n_lmd_payload) // n_payload_bytes
+    lz_push_u32le(mut v, 4u64) // n_literals
+    lz_push_u32le(mut v, 4u64) // n_matches
+    lz_push_u32le(mut v, n_lit_payload)
+    lz_push_u32le(mut v, n_lmd_payload)
+    lz_push_u32le(mut v, 0u64) // literal_bits
+    lz_push_u64le(mut v, 0u64) // literal_state
+    lz_push_u32le(mut v, 0u64) // lmd_bits
+    // l_state, m_state, d_state (u16 each) -> total 50 bytes.
+    lz_push_bytes(mut v, [0u8, 0u8, 0u8, 0u8, 0u8, 0u8])
+    // Remaining frequency-table bytes up to the 770-byte header size.
+    let i: u64 = 50u64
+    while i < 770u64 {
+        v.push(0u8)
+        i = i + 1u64
+    }
+    let j: u64 = 0
+    while j < n_lit_payload + n_lmd_payload {
+        v.push(0xDDu8)
+        j = j + 1u64
+    }
+}
+
+priv fn lz_append_eof(mut v: Vec<u8>) {
+    lz_push_bytes(mut v, [0x62u8, 0x76u8, 0x78u8, 0x24u8])
+}
+
+/// Minimal valid stream: bvx-(8+4) + bvxn(12+2) + bvx$(4) = 30 bytes.
+priv fn lz_valid_stream() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    lz_append_uncompressed(mut v, 4u64)
+    lz_append_lzvn(mut v, 2u64, 2u64)
+    lz_append_eof(mut v)
+    v
+}
+
+test "lzfse: magics register all four block magics" {
+    let m: Vec<Magic> = sig_lzfse_magics()
+    assert m.len() == 4u64
+    assert m[0u64].name == "lzfse"
+    assert m[1u64].name == "lzfse"
+    assert m[2u64].name == "lzfse"
+    assert m[3u64].name == "lzfse"
+    assert m[0u64].pat[0u64] == 0x62u8
+    assert m[0u64].pat[1u64] == 0x76u8
+    assert m[0u64].pat[2u64] == 0x78u8
+    assert m[0u64].pat[3u64] == 0x2Du8 // bvx-
+    assert m[1u64].pat[3u64] == 0x31u8 // bvx1
+    assert m[2u64].pat[3u64] == 0x32u8 // bvx2
+    assert m[3u64].pat[3u64] == 0x6Eu8 // bvxn
+    let i: u64 = 0
+    while i < 4u64 {
+        assert m[i].short == false
+        assert m[i].magic_offset == 0u64
+        assert m[i].pat.len() == 4u64
+        i = i + 1u64
+    }
+}
+
+test "lzfse: minimal valid stream at nonzero offset parses with walked size" {
+    let stream: Vec<u8> = lz_valid_stream()
+    assert stream.len() == 30u64
+    let buf: Vec<u8> = lz_prefixed(7u64, stream.view_of())
+    let hit = sig_lzfse_parse(buf.view_of(), 7u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.name == "lzfse"
+    assert h.offset == 7u64
+    assert h.size == 30u64
+    assert h.description == "LZFSE compressed data, total size: 30 bytes"
+    assert h.confidence == CONF_HIGH
+}
+
+test "lzfse: each block type starts and walks to eof" {
+    // bvx2 with 32-byte header, lit=1 lmd=2 => 32+3+4 = 39.
+    let v2: Vec<u8> = Vec.new<u8>()
+    lz_append_v2(mut v2, 32u64, 1u64, 2u64)
+    lz_append_eof(mut v2)
+    let hit2 = sig_lzfse_parse(v2.view_of(), 0u64)
+    let .Some(h2) = hit2 else { assert false; return }
+    assert h2.size == 39u64
+    assert h2.description == "LZFSE compressed data, total size: 39 bytes"
+
+    // bvx2 with a larger variable header: 64 + 3 + 4 = 71.
+    let v2b: Vec<u8> = Vec.new<u8>()
+    lz_append_v2(mut v2b, 64u64, 1u64, 2u64)
+    lz_append_eof(mut v2b)
+    let hit2b = sig_lzfse_parse(v2b.view_of(), 0u64)
+    let .Some(h2b) = hit2b else { assert false; return }
+    assert h2b.size == 71u64
+
+    // bvx1: 770-byte header + 3 payload + 4 eof = 777.
+    let v1: Vec<u8> = Vec.new<u8>()
+    lz_append_v1(mut v1, 1u64, 2u64)
+    lz_append_eof(mut v1)
+    let hit1 = sig_lzfse_parse(v1.view_of(), 0u64)
+    let .Some(h1) = hit1 else { assert false; return }
+    assert h1.size == 777u64
+    assert h1.description == "LZFSE compressed data, total size: 777 bytes"
+
+    // Single bvx- block (8+5) + eof (4) = 17.
+    let vu: Vec<u8> = Vec.new<u8>()
+    lz_append_uncompressed(mut vu, 5u64)
+    lz_append_eof(mut vu)
+    let hitu = sig_lzfse_parse(vu.view_of(), 0u64)
+    let .Some(hu) = hitu else { assert false; return }
+    assert hu.size == 17u64
+}
+
+test "lzfse: v2 payload counts use only their low 20 bits" {
+    // packed_field_1 has bit 40 set and packed_field_2 bit 60 set; both are
+    // above the 20-bit payload fields and must be ignored.
+    let v: Vec<u8> = Vec.new<u8>()
+    lz_push_bytes(mut v, [0x62u8, 0x76u8, 0x78u8, 0x32u8])
+    lz_push_u32le(mut v, 16u64)
+    lz_push_u64le(mut v, (1u64 << 20u64) | (1u64 << 40u64))
+    lz_push_u64le(mut v, (2u64 << 40u64) | (1u64 << 60u64))
+    lz_push_u32le(mut v, 32u64) // header_size
+    lz_push_u32le(mut v, 0u64) // state_fields
+    // n_literal_payload=1, n_lmd_payload=2 => 3 payload bytes.
+    lz_push_bytes(mut v, [0x5au8, 0x5au8, 0x5au8])
+    lz_append_eof(mut v)
+    assert v.len() == 39u64
+    let hit = sig_lzfse_parse(v.view_of(), 0u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.size == 39u64
+    assert h.description == "LZFSE compressed data, total size: 39 bytes"
+}
+
+test "lzfse: corrupt block sizes and bad headers rejected" {
+    // A non-eof stream without eof is rejected.
+    let no_eof: Vec<u8> = Vec.new<u8>()
+    lz_append_uncompressed(mut no_eof, 4u64)
+    assert sig_lzfse_parse(no_eof.view_of(), 0u64) is .None
+
+    // bvx- claims 100 raw bytes but payload is truncated.
+    let trunc: Vec<u8> = Vec.new<u8>()
+    lz_push_bytes(mut trunc, [0x62u8, 0x76u8, 0x78u8, 0x2Du8])
+    lz_push_u32le(mut trunc, 100u64)
+    lz_append_eof(mut trunc)
+    assert sig_lzfse_parse(trunc.view_of(), 0u64) is .None
+
+    // bvx- with 0xffffffff data size must not overflow/trap.
+    let huge: Vec<u8> = Vec.new<u8>()
+    lz_push_bytes(mut huge, [0x62u8, 0x76u8, 0x78u8, 0x2Du8])
+    lz_push_u32le(mut huge, 0xffffffffu64)
+    lz_append_eof(mut huge)
+    assert sig_lzfse_parse(huge.view_of(), 0u64) is .None
+
+    // bvxn payload size points past EOF.
+    let bad_lzvn: Vec<u8> = Vec.new<u8>()
+    lz_push_bytes(mut bad_lzvn, [0x62u8, 0x76u8, 0x78u8, 0x6Eu8])
+    lz_push_u32le(mut bad_lzvn, 2u64)
+    lz_push_u32le(mut bad_lzvn, 9999u64)
+    assert sig_lzfse_parse(bad_lzvn.view_of(), 0u64) is .None
+
+    // bvx2 with corrupt header_size (huge) is rejected.
+    let bad_v2: Vec<u8> = Vec.new<u8>()
+    lz_push_bytes(mut bad_v2, [0x62u8, 0x76u8, 0x78u8, 0x32u8])
+    lz_push_u32le(mut bad_v2, 16u64)
+    lz_push_u64le(mut bad_v2, 0u64)
+    lz_push_u64le(mut bad_v2, 0u64)
+    lz_push_u32le(mut bad_v2, 0xffffffffu64)
+    lz_push_u32le(mut bad_v2, 0u64)
+    lz_append_eof(mut bad_v2)
+    assert sig_lzfse_parse(bad_v2.view_of(), 0u64) is .None
+
+    // bvx1 truncated structure (< 50 bytes) rejected.
+    let short_v1: Vec<u8> = Vec.new<u8>()
+    lz_push_bytes(mut short_v1, [0x62u8, 0x76u8, 0x78u8, 0x31u8])
+    lz_push_u32le(mut short_v1, 4u64)
+    assert sig_lzfse_parse(short_v1.view_of(), 0u64) is .None
+
+    // Unknown block magic in the middle stops the walk.
+    let bad_mid: Vec<u8> = Vec.new<u8>()
+    lz_append_uncompressed(mut bad_mid, 4u64)
+    lz_push_bytes(mut bad_mid, [0x62u8, 0x76u8, 0x78u8, 0x23u8]) // "bvx#"
+    lz_append_eof(mut bad_mid)
+    assert sig_lzfse_parse(bad_mid.view_of(), 0u64) is .None
+
+    // v2 block with zero header size and zero data does not advance -> reject.
+    let stall: Vec<u8> = Vec.new<u8>()
+    lz_append_v2(mut stall, 0u64, 0u64, 0u64)
+    lz_append_eof(mut stall)
+    assert sig_lzfse_parse(stall.view_of(), 0u64) is .None
+}
+
+test "lzfse: truncated prefixes rejected and never trap" {
+    let stream: Vec<u8> = lz_valid_stream()
+    let buf: Vec<u8> = lz_prefixed(5u64, stream.view_of())
+    let n: u64 = 0
+    while n <= buf.len() {
+        let slice = buf.view_of()[0u64..n]
+        let hit = sig_lzfse_parse(slice, 5u64)
+        if n < 35u64 {
+            assert hit is .None
+        } else {
+            match hit {
+                .Some(h) => {
+                    assert h.offset == 5u64
+                    assert h.size == 30u64
+                    assert h.description == "LZFSE compressed data, total size: 30 bytes"
+                }
+                .None => assert false,
+            }
+        }
+        n = n + 1u64
+    }
+    assert n == buf.len() + 1u64
+}
+
+test "lzfse: garbage and out-of-bounds input return None safely" {
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 64u64 {
+        g.push(((i * 37u64 + 11u64) % 256u64).to_u8())
+        i = i + 1u64
+    }
+    assert sig_lzfse_parse(g.view_of(), 0u64) is .None
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_lzfse_parse(empty.view_of(), 0u64) is .None
+    let stream: Vec<u8> = lz_valid_stream()
+    assert sig_lzfse_parse(stream.view_of(), 10u64) is .None
+    assert sig_lzfse_parse(stream.view_of(), 30u64) is .None
+    assert sig_lzfse_parse(stream.view_of(), 1000000u64) is .None
+    assert sig_lzfse_parse(stream.view_of(), 0xffffffffffffffffu64) is .None
+}

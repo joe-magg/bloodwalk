@@ -1,0 +1,67 @@
+/// TRX: port of binwalk signatures/trx.rs (+ structures/trx.rs and
+/// extractors/trx.rs partition dry-run / CRC validation).
+///
+/// Fidelity notes:
+/// - Requires the 32-byte fixed header (TRXv1 still parses 32 bytes; only the
+///   reported header_size is 28 bytes because Rust subtracts one u32).
+/// - Partition offsets 1-3 must be <= total_size; partition4 is not sanity
+///   checked in Rust and is only collected for version 2.
+/// - Checksum is Binwalk's trx_crc32: reader.crc32(data[12..total_size]) ^ 0xFFFFFFFF.
+/// - Parser additionally checks the HDR0 magic (Rust relies on the scanner).
+namespace bloodwalk
+
+priv fn trx_bytes(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+pub fn sig_trx_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("trx", trx_bytes([0x48u8, 0x44u8, 0x52u8, 0x30u8])))
+    t
+}
+
+pub fn sig_trx_parse(data: [u8], off: u64) -> Option<Hit> {
+    // Fixed header: magic(4) total_size(4) crc32(4) flags(2) version(2)
+    // partition offsets 1..4 (4 each) = 32 bytes.
+    if !has_bytes(data, off, 32u64) { return .None }
+
+    let .Some(magic) = get_u32le(data, off) else { return .None }
+    if magic != 0x30524448u64 { return .None }
+    let .Some(total_size) = get_u32le(data, off + 4u64) else { return .None }
+    let .Some(checksum) = get_u32le(data, off + 8u64) else { return .None }
+    let .Some(flags) = get_u16le(data, off + 12u64) else { return .None }
+    let .Some(version) = get_u16le(data, off + 14u64) else { return .None }
+    let .Some(p1) = get_u32le(data, off + 16u64) else { return .None }
+    let .Some(p2) = get_u32le(data, off + 20u64) else { return .None }
+    let .Some(p3) = get_u32le(data, off + 24u64) else { return .None }
+    let .Some(p4) = get_u32le(data, off + 28u64) else { return .None }
+    let _flags: u64 = flags
+
+    // Sanity checks in the same order as parse_trx_header.
+    if p1 > total_size || p2 > total_size || p3 > total_size { return .None }
+    if total_size <= 32u64 { return .None }
+    if version != 1u64 && version != 2u64 { return .None }
+
+    let partitions: u64 = 0
+    if p1 != 0u64 { partitions = partitions + 1u64 }
+    if p2 != 0u64 { partitions = partitions + 1u64 }
+    if p3 != 0u64 { partitions = partitions + 1u64 }
+    if version == 2u64 && p4 != 0u64 { partitions = partitions + 1u64 }
+
+    let header_size: u64 = if version == 2u64 { 32u64 } else { 28u64 }
+
+    // Extractor dry-run: data from offset 12 through total_size must fit and
+    // match trx_crc32 (CRC32 complemented, as in Binwalk).
+    if total_size > data.len() - off { return .None }
+    let crc_value: u64 = crc32(data, off + 12u64, total_size - 12u64) ^ 0xFFFFFFFFu64
+    if crc_value != checksum { return .None }
+
+    let desc: str = "TRX firmware image, version ${version}, partition count: ${partitions}, header size: ${header_size} bytes, total size: ${total_size} bytes"
+    .Some(Hit {
+        name: "trx",
+        offset: off,
+        size: total_size,
+        description: desc,
+        confidence: CONF_HIGH,
+    })
+}

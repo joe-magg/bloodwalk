@@ -1,0 +1,105 @@
+/// Tests for the crc32 constants signature parser.
+namespace bloodwalk
+
+priv fn t_crc32_fixture(off: u64, pat: Vec<u8>) -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < off {
+        b.push(0xAAu8)
+        i = i + 1u64
+    }
+    for v in pat.view_of() { b.push(v) }
+    b
+}
+
+priv fn t_crc32_big() -> Vec<u8> {
+    let p: Vec<u8> = Vec.new<u8>()
+    for v in [0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x77u8, 0x07u8, 0x30u8, 0x96u8,
+              0xEEu8, 0x0Eu8, 0x61u8, 0x2Cu8, 0x99u8, 0x09u8, 0x51u8, 0xBAu8] {
+        p.push(v)
+    }
+    p
+}
+
+priv fn t_crc32_little() -> Vec<u8> {
+    let p: Vec<u8> = Vec.new<u8>()
+    for v in [0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x96u8, 0x30u8, 0x07u8, 0x77u8,
+              0x2Cu8, 0x61u8, 0x0Eu8, 0xEEu8, 0xBAu8, 0x51u8, 0x09u8, 0x99u8] {
+        p.push(v)
+    }
+    p
+}
+
+test "crc32 registers two 16-byte patterns" {
+    let ms: Vec<Magic> = sig_crc32_magics()
+    assert ms.len() == 2u64
+    assert ms[0u64].name == "crc32" && ms[1u64].name == "crc32"
+    assert ms[0u64].pat.len() == 16u64 && ms[1u64].pat.len() == 16u64
+    assert !ms[0u64].short && !ms[1u64].short
+    assert ms[0u64].pat[4u64] == 0x77u8
+    assert ms[1u64].pat[4u64] == 0x96u8
+}
+
+test "crc32 big and little endian hits at nonzero offset" {
+    let off: u64 = 7u64
+    let bb: Vec<u8> = t_crc32_fixture(off, t_crc32_big())
+    match sig_crc32_parse(bb.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "crc32"
+            assert h.offset == off
+            assert h.size == 16u64
+            assert h.confidence == CONF_LOW
+            assert h.description == "CRC32 polynomial table, big endian"
+        }
+        .None => assert false
+    }
+    let ll: Vec<u8> = t_crc32_fixture(off, t_crc32_little())
+    match sig_crc32_parse(ll.view_of(), off) {
+        .Some(h) => {
+            assert h.size == 16u64
+            assert h.confidence == CONF_LOW
+            assert h.description == "CRC32 polynomial table, little endian"
+        }
+        .None => assert false
+    }
+}
+
+test "crc32 corrupt and garbage rejected" {
+    let off: u64 = 5u64
+    let b: Vec<u8> = t_crc32_fixture(off, t_crc32_big())
+    b[off + 15u64] = b[off + 15u64] ^ 1u8
+    assert sig_crc32_parse(b.view_of(), off) is .None
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 40u64 {
+        g.push(((i * 37u64 + 11u64) & 255u64).to_u8())
+        i = i + 1u64
+    }
+    assert sig_crc32_parse(g.view_of(), 0u64) is .None
+    assert sig_crc32_parse(g.view_of(), 24u64) is .None
+    let e: Vec<u8> = Vec.new<u8>()
+    assert sig_crc32_parse(e.view_of(), 0u64) is .None
+}
+
+test "crc32 prefix loops never trap" {
+    let off: u64 = 3u64
+    let buf: Vec<u8> = t_crc32_fixture(off, t_crc32_big())
+    let all: [u8] = buf.view_of()
+    let n: u64 = all.len()
+    let len: u64 = 0
+    while len <= n {
+        let r: Option<Hit> = sig_crc32_parse(all[0u64..len], off)
+        if len == n {
+            match r {
+                .Some(h) => { assert h.size == 16u64 }
+                .None => { assert false }
+            }
+        } else {
+            assert r is .None
+        }
+        assert sig_crc32_parse(all[0u64..len], 0u64) is .None
+        len = len + 1u64
+    }
+    // Nonzero overlarge offsets never trap.
+    assert sig_crc32_parse(all, 999999u64) is .None
+}

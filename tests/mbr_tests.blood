@@ -1,0 +1,171 @@
+/// Tests for the MBR signature parser (port of binwalk mbr).
+namespace bloodwalk
+
+priv fn mbr_t_zeros(n: u64) -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < n {
+        b.push(0u8)
+        i = i + 1u64
+    }
+    b
+}
+
+priv fn mbr_t_put_u32le(mut buf: Vec<u8>, off: u64, v: u64) {
+    buf[off] = (v & 255u64).to_u8()
+    buf[off + 1u64] = ((v >> 8u64) & 255u64).to_u8()
+    buf[off + 2u64] = ((v >> 16u64) & 255u64).to_u8()
+    buf[off + 3u64] = ((v >> 24u64) & 255u64).to_u8()
+}
+
+priv fn mbr_t_set_entry(mut buf: Vec<u8>, slot: u64, status: u8, os_type: u8,
+        lba_start: u64, lba_size: u64) {
+    let e: u64 = 446u64 + slot * 16u64
+    buf[e] = status
+    buf[e + 4u64] = os_type
+    mbr_t_put_u32le(mut buf, e + 8u64, lba_start)
+    mbr_t_put_u32le(mut buf, e + 12u64, lba_size)
+}
+
+priv fn mbr_t_set_magic(mut buf: Vec<u8>) {
+    buf[510u64] = 0x55u8
+    buf[511u64] = 0xaau8
+}
+
+test "mbr registration is short at magic_offset 0x1FE" {
+    let ms: Vec<Magic> = sig_mbr_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "mbr"
+    assert m.short
+    assert m.magic_offset == 510u64
+    assert m.pat.len() == 2u64
+    assert m.pat[0u64] == 0x55u8 && m.pat[1u64] == 0xaau8
+}
+
+test "mbr minimal buffer at offset 0 parses with expected hit" {
+    let buf: Vec<u8> = mbr_t_zeros(2048u64)
+    mbr_t_set_entry(mut buf, 0u64, 0u8, 0x83u8, 1u64, 3u64)
+    mbr_t_set_magic(mut buf)
+    match sig_mbr_parse(buf.view_of(), 510u64) {
+        .Some(h) => {
+            assert h.name == "mbr"
+            assert h.offset == 0u64
+            assert h.size == 2048u64
+            assert h.confidence == CONF_MED
+            assert h.description == "DOS Master Boot Record, partition: Linux, image size: 2048 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "mbr reports multiple partitions and skips invalid or empty entries" {
+    let buf: Vec<u8> = mbr_t_zeros(5120u64)
+    mbr_t_set_entry(mut buf, 0u64, 0x80u8, 0x07u8, 1u64, 3u64) // 512..2048
+    mbr_t_set_entry(mut buf, 1u64, 0x00u8, 0x0bu8, 4u64, 2u64) // 2048..3072
+    mbr_t_set_entry(mut buf, 2u64, 0x01u8, 0x83u8, 5u64, 1u64) // bad status: ignored
+    mbr_t_set_entry(mut buf, 3u64, 0x00u8, 0x99u8, 7u64, 2u64) // 3584..4608 unknown
+    mbr_t_set_magic(mut buf)
+    match sig_mbr_parse(buf.view_of(), 510u64) {
+        .Some(h) => {
+            assert h.offset == 0u64
+            assert h.size == 4608u64
+            assert h.description == "DOS Master Boot Record, partition: NTFS_IFS_HPFS_exFAT, partition: FAT32, partition: Unknown, image size: 4608 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "mbr start=0 partition contributes image size but is not listed or declined" {
+    let buf: Vec<u8> = mbr_t_zeros(4096u64)
+    mbr_t_set_entry(mut buf, 0u64, 0x00u8, 0x83u8, 0u64, 8u64) // 0..4096
+    mbr_t_set_entry(mut buf, 1u64, 0x80u8, 0x83u8, 1u64, 3u64) // 512..2048
+    mbr_t_set_magic(mut buf)
+    match sig_mbr_parse(buf.view_of(), 510u64) {
+        .Some(h) => {
+            assert h.offset == 0u64
+            assert h.size == 4096u64
+            assert h.description == "DOS Master Boot Record, partition: Linux, image size: 4096 bytes"
+            assert !h.declined
+        }
+        .None => assert false
+    }
+}
+
+test "mbr rejects invalid variants" {
+    // Wrong magic byte.
+    let bad_magic: Vec<u8> = mbr_t_zeros(2048u64)
+    mbr_t_set_entry(mut bad_magic, 0u64, 0u8, 0x83u8, 1u64, 3u64)
+    bad_magic[511u64] = 0xabu8
+    assert sig_mbr_parse(bad_magic.view_of(), 510u64) is .None
+
+    // Parser only accepts the magic offset.
+    let good: Vec<u8> = mbr_t_zeros(2048u64)
+    mbr_t_set_entry(mut good, 0u64, 0u8, 0x83u8, 1u64, 3u64)
+    mbr_t_set_magic(mut good)
+    assert sig_mbr_parse(good.view_of(), 0u64) is .None
+    assert sig_mbr_parse(good.view_of(), 512u64) is .None
+
+    // Magic but no partition entries.
+    let empty: Vec<u8> = mbr_t_zeros(2048u64)
+    mbr_t_set_magic(mut empty)
+    assert sig_mbr_parse(empty.view_of(), 510u64) is .None
+
+    // Partition extending past EOF is ignored, leaving no reported partition.
+    let oob: Vec<u8> = mbr_t_zeros(2048u64)
+    mbr_t_set_entry(mut oob, 0u64, 0u8, 0x83u8, 1u64, 4u64) // end 2560 > 2048
+    mbr_t_set_magic(mut oob)
+    assert sig_mbr_parse(oob.view_of(), 510u64) is .None
+
+    // Image size <= 2 blocks (1024) rejected.
+    let tiny: Vec<u8> = mbr_t_zeros(2048u64)
+    mbr_t_set_entry(mut tiny, 0u64, 0u8, 0x83u8, 1u64, 0u64) // start 512, size 0, end 512
+    mbr_t_set_magic(mut tiny)
+    assert sig_mbr_parse(tiny.view_of(), 510u64) is .None
+
+    // Only a partition starting at 0 is not reported.
+    let zero_start: Vec<u8> = mbr_t_zeros(5120u64)
+    mbr_t_set_entry(mut zero_start, 0u64, 0u8, 0x83u8, 0u64, 9u64) // start 0, end 4608
+    mbr_t_set_magic(mut zero_start)
+    assert sig_mbr_parse(zero_start.view_of(), 510u64) is .None
+
+    // Only invalid-status and empty entries.
+    let skipped: Vec<u8> = mbr_t_zeros(5120u64)
+    mbr_t_set_entry(mut skipped, 0u64, 0x01u8, 0x83u8, 1u64, 9u64)
+    mbr_t_set_entry(mut skipped, 1u64, 0u8, 0x00u8, 0u64, 0u64)
+    mbr_t_set_magic(mut skipped)
+    assert sig_mbr_parse(skipped.view_of(), 510u64) is .None
+}
+
+test "mbr truncated prefixes below 512 never trap" {
+    let buf: Vec<u8> = mbr_t_zeros(2048u64)
+    mbr_t_set_entry(mut buf, 0u64, 0u8, 0x83u8, 1u64, 3u64)
+    mbr_t_set_magic(mut buf)
+    let all: [u8] = buf.view_of()
+    let len: u64 = 0u64
+    while len < 512u64 {
+        assert sig_mbr_parse(all[0u64..len], 510u64) is .None
+        len = len + 1u64
+    }
+    // Full-prefix loop: only lengths covering the partition end (2048) may parse.
+    len = 0u64
+    while len <= all.len() {
+        let r: Option<Hit> = sig_mbr_parse(all[0u64..len], 510u64)
+        if len < 2048u64 {
+            assert r is .None
+        }
+        len = len + 1u64
+    }
+}
+
+test "mbr garbage returns none" {
+    let g: Vec<u8> = mbr_t_zeros(2048u64)
+    let i: u64 = 0u64
+    while i < 2048u64 {
+        g[i] = ((i * 53u64 + 7u64) & 255u64).to_u8()
+        i = i + 1u64
+    }
+    g[510u64] = 0x55u8
+    g[511u64] = 0xaau8
+    assert sig_mbr_parse(g.view_of(), 510u64) is .None
+}

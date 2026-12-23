@@ -1,0 +1,152 @@
+/// Tests for signatures/pjl.blood
+namespace bloodwalk
+
+priv fn t_pjl_append_ascii(mut out: Vec<u8>, s: str) {
+    let bs: Vec<u8> = std.bytes.of_str(s)
+    let i: u64 = 0u64
+    while i < bs.len() {
+        out.push(bs[i])
+        i = i + 1u64
+    }
+}
+
+priv fn t_pjl_fill_prefix(mut v: Vec<u8>, n: u64, b: u8) {
+    let i: u64 = 0u64
+    while i < n {
+        v.push(b)
+        i = i + 1u64
+    }
+}
+
+priv fn t_pjl_push_magic(mut v: Vec<u8>) {
+    t_pjl_append_ascii(mut v, "\x1b%-12345X@PJL")
+}
+
+/// Valid PJL at `off`: magic + payload + NUL. The cstring begins at
+/// off+9 (the '@' of "@PJL"), so the reported size includes the 4-byte
+/// "@PJL" suffix of the magic plus the payload.
+priv fn t_pjl_valid(off: u64, payload: str) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    t_pjl_fill_prefix(mut v, off, 0xc3u8)
+    t_pjl_push_magic(mut v)
+    t_pjl_append_ascii(mut v, payload)
+    v.push(0u8)
+    v
+}
+
+test "pjl magics register the ESC %-12345X@PJL header under pjl" {
+    let ms: Vec<Magic> = sig_pjl_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "pjl"
+    assert !m.short
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 13u64
+    assert m.pat[0u64] == 0x1bu8
+    assert m.pat[1u64] == 0x25u8
+    assert m.pat[2u64] == 0x2du8
+    assert m.pat[8u64] == 0x58u8
+    assert m.pat[9u64] == 0x40u8
+    assert m.pat[10u64] == 0x50u8
+    assert m.pat[11u64] == 0x4au8
+    assert m.pat[12u64] == 0x4cu8
+}
+
+test "pjl parses at nonzero offset and translates CR/LF in description" {
+    let buf: Vec<u8> = t_pjl_valid(8u64, " INFO\r\n")
+    // cstring from off+9: "@PJL" (4) + " INFO\r\n" (7) = 11 bytes.
+    match sig_pjl_parse(buf.view_of(), 8u64) {
+        .Some(h) => {
+            assert h.name == "pjl"
+            assert h.offset == 8u64
+            assert h.size == 11u64
+            assert h.confidence == CONF_LOW
+            assert h.description == "HP Printer Job Language data: \"@PJL INFO \""
+        }
+        .None => assert false
+    }
+}
+
+test "pjl plain string and EOF-terminated string parse" {
+    // NUL-terminated simple command.
+    let a: Vec<u8> = t_pjl_valid(5u64, " USTATUS")
+    match sig_pjl_parse(a.view_of(), 5u64) {
+        .Some(h) => {
+            assert h.offset == 5u64
+            assert h.size == 12u64 // "@PJL USTATUS"
+            assert h.description == "HP Printer Job Language data: \"@PJL USTATUS\""
+        }
+        .None => assert false
+    }
+
+    // No NUL: cstring runs to EOF.
+    let b: Vec<u8> = Vec.new<u8>()
+    t_pjl_fill_prefix(mut b, 3u64, 0u8)
+    t_pjl_push_magic(mut b)
+    t_pjl_append_ascii(mut b, " INFO")
+    match sig_pjl_parse(b.view_of(), 3u64) {
+        .Some(h) => {
+            assert h.offset == 3u64
+            assert h.size == 9u64 // "@PJL INFO"
+            assert h.description == "HP Printer Job Language data: \"@PJL INFO\""
+        }
+        .None => assert false
+    }
+
+    // Bare magic still yields the 4-byte "@PJL" cstring (Rust behavior).
+    let bare: Vec<u8> = Vec.new<u8>()
+    t_pjl_push_magic(mut bare)
+    match sig_pjl_parse(bare.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.size == 4u64
+            assert h.description == "HP Printer Job Language data: \"@PJL\""
+        }
+        .None => assert false
+    }
+}
+
+test "pjl rejects bad magic, invalid UTF-8, truncation and garbage" {
+    // Bad magic byte.
+    let bad_magic: Vec<u8> = t_pjl_valid(8u64, " INFO")
+    bad_magic[8u64] = 0x00u8
+    assert sig_pjl_parse(bad_magic.view_of(), 8u64) is .None
+
+    // Invalid UTF-8 in the cstring makes get_cstring return "" -> size 0 -> reject.
+    let bad_utf8: Vec<u8> = Vec.new<u8>()
+    t_pjl_fill_prefix(mut bad_utf8, 4u64, 0u8)
+    t_pjl_push_magic(mut bad_utf8)
+    bad_utf8.push(0xffu8)
+    bad_utf8.push(0u8)
+    assert sig_pjl_parse(bad_utf8.view_of(), 4u64) is .None
+
+    // Truncated magic (12 of 13 bytes).
+    let full: Vec<u8> = t_pjl_valid(8u64, " INFO")
+    assert sig_pjl_parse(full.view_of()[0u64..20u64], 8u64) is .None
+
+    // Empty / garbage / huge offset.
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_pjl_parse(empty.view_of(), 0u64) is .None
+    let junk: Vec<u8> = Vec.new<u8>()
+    t_pjl_fill_prefix(mut junk, 64u64, 0x41u8)
+    assert sig_pjl_parse(junk.view_of(), 0u64) is .None
+    assert sig_pjl_parse(full.view_of(), 18446744073709551615u64) is .None
+}
+
+test "pjl prefix truncations never trap" {
+    let full: Vec<u8> = t_pjl_valid(8u64, " INFO\r\n")
+    let n: u64 = 0u64
+    while n <= full.len() {
+        match sig_pjl_parse(full.view_of()[0u64..n], 8u64) {
+            .Some(h) => {
+                assert h.name == "pjl"
+                assert h.offset == 8u64
+                assert h.size > 0u64
+                assert h.size <= 11u64
+                assert n >= 21u64 // full 13-byte magic at off=8
+            }
+            .None => assert n < 21u64
+        }
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}

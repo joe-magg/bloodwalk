@@ -1,0 +1,9 @@
+/// `bloodwalk`: a Binwalk v3.1.0 rewrite in Blood — scan a file for embedded
+/// signatures (firmware analysis), with extraction, entropy and carving.
+Package {
+    name: "bloodwalk"
+    src: "."
+    entry: "bloodwalk.main"
+    test_deps: [Dep { name: "verify", source: .Blood }]
+    ffi: Ffi {}
+}

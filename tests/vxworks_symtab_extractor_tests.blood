@@ -1,0 +1,103 @@
+/// Tests for extractors/vxworks_symtab.blood (internal JSON dump).
+namespace bloodwalk
+
+priv fn extvx_put_u32(mut buf: Vec<u8>, at: u64, v: u64, big: bool) {
+    if big {
+        buf[at] = ((v / 16777216u64) % 256u64).to_u8()
+        buf[at + 1u64] = ((v / 65536u64) % 256u64).to_u8()
+        buf[at + 2u64] = ((v / 256u64) % 256u64).to_u8()
+        buf[at + 3u64] = (v % 256u64).to_u8()
+    } else {
+        buf[at] = (v % 256u64).to_u8()
+        buf[at + 1u64] = ((v / 256u64) % 256u64).to_u8()
+        buf[at + 2u64] = ((v / 65536u64) % 256u64).to_u8()
+        buf[at + 3u64] = ((v / 16777216u64) % 256u64).to_u8()
+    }
+}
+
+/// Build prefix + `count` 16-byte entries at `start` (prefix fill 0xAA),
+/// name_ptr = k+1, value_ptr = k+0x100, type = stype, group = 0.
+priv fn extvx_build(start: u64, big: bool, count: u64, stype: u64) -> Vec<u8> {
+    let buf: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < start { buf.push(0xaau8); i = i + 1u64 }
+    let need: u64 = start + count * 16u64
+    while buf.len() < need { buf.push(0u8) }
+    let k: u64 = 0u64
+    while k < count {
+        let e: u64 = start + k * 16u64
+        extvx_put_u32(mut buf, e, k + 1u64, big)
+        extvx_put_u32(mut buf, e + 4u64, k + 0x100u64, big)
+        extvx_put_u32(mut buf, e + 8u64, stype, big)
+        extvx_put_u32(mut buf, e + 12u64, 0u64, big)
+        k = k + 1u64
+    }
+    buf
+}
+
+test "ext_vxworks_symtab dry reports size and do_not_recurse without writing" {
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = extvx_build(5u64, false, 250u64, 0x500u64)
+        let r: ExtrResult = ext_vxworks_symtab(buf.view_of(), 5u64, 4000u64, "/out", true)
+        assert r.success
+        assert r.size == 4000u64
+        assert r.do_not_recurse
+        assert r.out_dir == "/out"
+        assert !(std.sys.Fs.exists("/out/symtab.json")?)
+    }
+}
+
+test "ext_vxworks_symtab wet writes pretty JSON in serde field order" {
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = extvx_build(5u64, false, 250u64, 0x500u64)
+        let r: ExtrResult = ext_vxworks_symtab(buf.view_of(), 5u64, 4000u64, "/out", false)
+        assert r.success
+        assert r.size == 4000u64
+        assert r.do_not_recurse
+        let data: Vec<u8> = std.sys.Fs.read("/out/symtab.json")?
+        let json: str = try { std.bytes.to_str(data.view_of())? } catch { std.Malformed { .. } => "" }
+        let head: str = "[\n  {\n    \"size\": 16,\n    \"name\": 1,\n    \"value\": 256,\n    \"symtype\": \"function\"\n  },"
+        assert json.starts_with(head)
+        assert json.ends_with("\n  {\n    \"size\": 16,\n    \"name\": 250,\n    \"value\": 505,\n    \"symtype\": \"function\"\n  }\n]")
+        assert !json.ends_with("\n")
+    }
+}
+
+test "ext_vxworks_symtab big-endian types map to symtype strings" {
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = extvx_build(4u64, true, 250u64, 0x700u64)
+        let r: ExtrResult = ext_vxworks_symtab(buf.view_of(), 4u64, 4000u64, "/out", false)
+        assert r.success
+        assert r.size == 4000u64
+        let data: Vec<u8> = std.sys.Fs.read("/out/symtab.json")?
+        let json: str = try { std.bytes.to_str(data.view_of())? } catch { std.Malformed { .. } => "" }
+        assert json.contains("\"symtype\": \"initialized data\"")
+        assert json.contains("\"name\": 250,\n    \"value\": 505,")
+    }
+}
+
+test "ext_vxworks_symtab requires 250 valid entries and never traps" {
+    provide { std.sys.MemFs } {
+        let less: Vec<u8> = extvx_build(5u64, false, 249u64, 0x500u64)
+        let rl: ExtrResult = ext_vxworks_symtab(less.view_of(), 5u64, 0u64, "/out", true)
+        assert !rl.success
+        assert rl.size == 0u64
+
+        // 251 entries but the last one has name_ptr == 0: stops at 250 anyway.
+        let mut_buf: Vec<u8> = extvx_build(5u64, false, 251u64, 0x500u64)
+        extvx_put_u32(mut mut_buf, 5u64 + 250u64 * 16u64, 0u64, false)
+        let r2: ExtrResult = ext_vxworks_symtab(mut_buf.view_of(), 5u64, 0u64, "/out", true)
+        assert r2.success
+        assert r2.size == 4000u64
+
+        // Invalid entry in the middle stops the walk before 250.
+        let bad_mid: Vec<u8> = extvx_build(5u64, false, 250u64, 0x500u64)
+        extvx_put_u32(mut bad_mid, 5u64 + 100u64 * 16u64 + 8u64, 0x600u64, false)
+        assert !ext_vxworks_symtab(bad_mid.view_of(), 5u64, 0u64, "/out", true).success
+
+        // Huge offset and garbage never trap.
+        assert !ext_vxworks_symtab(less.view_of(), 18446744073709551615u64, 0u64, "/out", true).success
+        let junk: Vec<u8> = [0x11u8, 0x22u8, 0x33u8, 0x44u8]
+        assert !ext_vxworks_symtab(junk.view_of(), 0u64, 0u64, "/out", true).success
+    }
+}

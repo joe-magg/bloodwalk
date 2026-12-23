@@ -1,0 +1,206 @@
+/// Terminal display helpers (port of Binwalk 3.x src/display.rs): pure
+/// formatting, wrapping, color predicate, stats line and header layout.
+namespace bloodwalk
+
+test "pad_to_length pads right, leaves exact, never truncates" {
+    assert pad_to_length("abc", 5u64) == "abc  "
+    assert pad_to_length("abcde", 5u64) == "abcde"
+    assert pad_to_length("abcdef", 5u64) == "abcdef"
+    assert pad_to_length("", 3u64) == "   "
+}
+
+test "line delimiter is width dashes" {
+    assert line_delimiter_for(0u64) == ""
+    assert line_delimiter_for(5u64) == "-----"
+    let d: str = line_delimiter_for(DEFAULT_TERMINAL_WIDTH)
+    assert d.len() == 200u64
+    assert d.starts_with("-----")
+    assert d.ends_with("-----")
+}
+
+test "center_text matches display.rs integer division and clamping" {
+    assert center_text_for("abc", 10u64) == "    abc"
+    assert center_text_for("abc", 4u64) == " abc"
+    assert center_text_for("abcdef", 4u64) == "abcdef"
+    // Reference zip.bin absolute path at the 200-column piped fallback: 77 spaces.
+    let title: str = center_text_for("/tmp/opencode/binwalk-src/tests/inputs/zip.bin", 200u64)
+    assert title == "                                                                             /tmp/opencode/binwalk-src/tests/inputs/zip.bin"
+    assert title.len() == 77u64 + 46u64
+}
+
+test "hit row columns use fixed 35/35 widths and hex format" {
+    let h: Hit = Hit {
+        name: "zip",
+        offset: 0u64,
+        size: 10u64,
+        description: "ZIP archive, file count: 1, total size: 605739 bytes",
+        confidence: CONF_HIGH,
+    }
+    // Piped fallback width 200: no wrap.
+    let row: str = format_hit_line(h.clone(), 200u64)
+    assert row == "0                                  0x0                                ZIP archive, file count: 1, total size: 605739 bytes"
+    // Width 40 (< 70 prefix): Rust release underflow disables wrapping.
+    let row40: str = format_hit_line(h.clone(), 40u64)
+    assert row40 == "0                                  0x0                                ZIP archive, file count: 1, total size: 605739 bytes"
+    // Offset formatting keeps lowercase 0x and uppercase hex digits.
+    let h2: Hit = Hit { name: "x", offset: 255u64, size: 0u64, description: "desc", confidence: CONF_LOW }
+    let row2: str = format_hit_line(h2, 200u64)
+    assert row2 == "255${repeat_text(" ", 32u64)}0xFF${repeat_text(" ", 31u64)}desc"
+}
+
+test "long description wraps at terminal width with 70-space continuation and trailing space quirk" {
+    let h: Hit = Hit {
+        name: "zip",
+        offset: 0u64,
+        size: 10u64,
+        description: "ZIP archive, file count: 1, total size: 605739 bytes",
+        confidence: CONF_HIGH,
+    }
+    let row: str = format_hit_line(h, 100u64)
+    assert row == "0                                  0x0                                ZIP archive, file count: 1, \n                                                                      total size: 605739 bytes"
+}
+
+test "line_wrap_for wraps a long description at width 40 with a custom prefix" {
+    let text: str = "ZIP archive, file count: 1, total size: 605739 bytes extra words to force wrapping over forty columns"
+    let wrapped: str = line_wrap_for(text, 10u64, 40u64)
+    assert wrapped == "ZIP archive, file count: 1, \n          total size: 605739 bytes \n          extra words to force wrapping \n          over forty columns"
+    // Strict `<` budget with a tiny prefix.
+    assert line_wrap_for("aaa bbb ccc ddd", 10u64, 20u64) == "aaa bbb \n          ccc ddd"
+}
+
+test "width equal to prefix wraps every word; less than prefix collapses whitespace" {
+    let h: Hit = Hit {
+        name: "zip",
+        offset: 0u64,
+        size: 10u64,
+        description: "ZIP archive, file count: 1, total size: 605739 bytes",
+        confidence: CONF_HIGH,
+    }
+    let row70: str = format_hit_line(h.clone(), 70u64)
+    assert row70 == "0                                  0x0                                ZIP \n                                                                      archive, \n                                                                      file \n                                                                      count: \n                                                                      1, \n                                                                      total \n                                                                      size: \n                                                                      605739 \n                                                                      bytes"
+    // Width 40 with the fixed 70-byte column prefix does not wrap.
+    let collapsed: str = line_wrap_for("  a   b\tc  ", 70u64, 40u64)
+    assert collapsed == "a b c"
+    // Width 80 puts as many words as fit (strictly under 10 chars).
+    let row80: str = format_hit_line(h, 80u64)
+    assert row80 == "0                                  0x0                                ZIP \n                                                                      archive, \n                                                                      file \n                                                                      count: 1, \n                                                                      total \n                                                                      size: \n                                                                      605739 \n                                                                      bytes"
+}
+
+test "format_hit_lines returns one entry per hit and keeps wrapped newlines" {
+    let hs: Vec<Hit> = Vec.new<Hit>()
+    hs.push(Hit { name: "a", offset: 0u64, size: 0u64, description: "one two three", confidence: CONF_HIGH })
+    hs.push(Hit { name: "b", offset: 16u64, size: 0u64, description: "four", confidence: CONF_MED })
+    let rows: Vec<str> = format_hit_lines(hs.view_of(), 200u64)
+    assert rows.len() == 2u64
+    assert rows[0u64] == "0                                  0x0                                one two three"
+    assert rows[1u64] == "16                                 0x10                               four"
+}
+
+test "confidence color bands match display.rs HIGH/MEDIUM/LOW" {
+    assert confidence_ansi(CONF_HIGH) == "\x1b[32m"
+    assert confidence_ansi(CONF_HIGH - 1u64) == "\x1b[33m"
+    assert confidence_ansi(CONF_MED) == "\x1b[33m"
+    assert confidence_ansi(CONF_MED - 1u64) == "\x1b[31m"
+    assert confidence_ansi(CONF_LOW) == "\x1b[31m"
+    assert paint("hi", "") == "hi"
+    assert paint("hi", ANSI_GREEN) == "\x1b[32mhi\x1b[0m"
+}
+
+test "use_color matches colored crate env/pipe behavior" {
+    // Plain TTY: color; plain pipe: no color.
+    assert use_color(true, .None, .None, .None)
+    assert !use_color(false, .None, .None, .None)
+    // NO_COLOR is presence-only (empty and "0" both disable).
+    assert !use_color(true, .Some(""), .None, .None)
+    assert !use_color(true, .Some("1"), .None, .None)
+    assert !use_color(true, .Some("0"), .None, .None)
+    // CLICOLOR=0 disables; other CLICOLOR values leave TTY decision.
+    assert !use_color(true, .None, .Some("0"), .None)
+    assert use_color(true, .None, .Some("1"), .None)
+    assert !use_color(false, .None, .Some("1"), .None)
+    // CLICOLOR_FORCE: present and != "0" forces even on pipes/NO_COLOR/CLICOLOR=0.
+    assert use_color(false, .None, .None, .Some("1"))
+    assert use_color(false, .None, .None, .Some(""))
+    assert use_color(false, .Some("1"), .Some("0"), .Some("1"))
+    assert !use_color(false, .None, .None, .Some("0"))
+}
+
+test "header block matches display.rs line order and spacing" {
+    let hs: Vec<Hit> = Vec.new<Hit>()
+    hs.push(Hit { name: "png", offset: 16u64, size: 8u64, description: "PNG image", confidence: CONF_HIGH })
+    let out: str = format_results("/x.bin", hs.view_of(), 80u64, false)
+    let dash: str = repeat_text("-", 80u64)
+    let expected: str = ""
+    expected.push("\n")
+    expected.push(repeat_text(" ", 37u64))
+    expected.push("/x.bin\n")
+    expected.push(dash.clone())
+    expected.push("\n")
+    expected.push("DECIMAL")
+    expected.push(repeat_text(" ", 28u64))
+    expected.push("HEXADECIMAL")
+    expected.push(repeat_text(" ", 24u64))
+    expected.push("DESCRIPTION\n")
+    expected.push(dash.clone())
+    expected.push("\n")
+    expected.push("16")
+    expected.push(repeat_text(" ", 33u64))
+    expected.push("0x10")
+    expected.push(repeat_text(" ", 31u64))
+    expected.push("PNG image\n")
+    expected.push(dash.clone())
+    expected.push("\n\n")
+    assert out == expected
+
+    let colored: str = format_results("/x.bin", hs.view_of(), 80u64, true)
+    assert colored.starts_with("\n\x1b[1;35m")
+    assert colored.contains("\x1b[1;94m${dash}\x1b[0m\n")
+    assert colored.contains("\x1b[1;94mDECIMAL")
+    assert colored.contains("\x1b[32m16")
+    assert colored.ends_with("${dash}\x1b[0m\n\n")
+}
+
+test "stats time units match display.rs formatting" {
+    assert format_stats_time(0u64) == "0.0 milliseconds"
+    assert format_stats_time(3u64) == "3.0 milliseconds"
+    assert format_stats_time(999u64) == "999.0 milliseconds"
+    assert format_stats_time(1000u64) == "1.0 seconds"
+    assert format_stats_time(1500u64) == "1.5 seconds"
+    assert format_stats_time(60000u64) == "1.0 minutes"
+    assert format_stats_time(90000u64) == "1.5 minutes"
+    assert format_stats_time(3600000u64) == "1.0 hours"
+    assert format_stats_time(5400000u64) == "1.5 hours"
+}
+
+test "stats line singular/plural and counts match display.rs print_stats" {
+    assert format_stats_line(3u64, 1u64, 85u64, 187u64) ==
+        "Analyzed 1 file for 85 file signatures (187 magic patterns) in 3.0 milliseconds"
+    assert format_stats_line(2500u64, 2u64, 29u64, 10u64) ==
+        "Analyzed 2 files for 29 file signatures (10 magic patterns) in 2.5 seconds"
+}
+
+test "scan state counts match the 3.1.0 summary line" {
+    let none: Vec<str> = Vec.new<str>()
+    let normal: ScanState = scan_state_new(none.view_of(), none.view_of(), false)
+    assert normal.signature_count == 85u64
+    assert normal.patterns.len() == 187u64
+    let all: ScanState = scan_state_new(none.view_of(), none.view_of(), true)
+    assert all.signature_count == 85u64
+    assert all.patterns.len() == 196u64
+    let some: ScanState = scan_state_new(["GZIP", "Zip"], none.view_of(), false)
+    assert some.signature_count == 2u64
+    let most: ScanState = scan_state_new(none.view_of(), ["GZIP"], false)
+    assert most.signature_count == 84u64
+    assert most.patterns.len() == 186u64
+}
+
+test "absolute display path matches Rust path::absolute lexically" {
+    assert absolute_display_path_for("/work", "/abs/x.bin") == "/abs/x.bin"
+    assert absolute_display_path_for("/work", "a/b.bin") == "/work/a/b.bin"
+    // `.` and repeated separators collapse; `..` is preserved.
+    assert absolute_display_path_for("/work", "./a/./b.bin") == "/work/a/b.bin"
+    assert absolute_display_path_for("/work", "../inputs/./zip.bin") == "/work/../inputs/zip.bin"
+    assert absolute_display_path_for("/work", "/x/./y//z.bin") == "/x/y/z.bin"
+    assert absolute_display_path_for("/work", "/tmp//a/../b.bin") == "/tmp/a/../b.bin"
+    assert absolute_display_path_for("/work", "//tmp/x.bin") == "//tmp/x.bin"
+}

@@ -1,0 +1,118 @@
+/// ZSTD: port of binwalk signatures/zstd.rs (+ structures/zstd.rs)
+///
+/// Mirrors the Rust parser's header and block walk exactly:
+///   - 4-byte magic 28 B5 2F FD + 1-byte frame header descriptor (5 bytes).
+///   - Descriptor bits 3 and 4 (mask 0b00011000) must be zero.
+///   - Optional window descriptor (1 byte) when single_segment_flag is clear.
+///   - Dictionary ID field size from dictionary_id_flag (0/1/2/4 bytes).
+///   - Frame content size field: flag 0 + single_segment => 1 byte; flag 1 => 2,
+///     flag 2 => 4, flag 3 => 8; flag 0 without single_segment => 0 bytes.
+///   - Walk 3-byte little-endian block headers (last bit, 2-bit type, 21-bit
+///     size; RLE type overrides size to 1; reserved type 3 is invalid).
+///   - On a last block after at least MIN_BLOCK_COUNT (2) blocks, size is
+///     next_offset - frame_start (+4 if content_checksum_present).
+///
+/// No decompression is performed by Rust for size (it only walks headers), so
+/// the computed size is exact and matches Rust; description is
+/// "ZSTD compressed data, total size: N bytes".
+namespace bloodwalk
+
+priv fn zstd_bytes_of(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+pub fn sig_zstd_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("zstd", zstd_bytes_of([0x28u8, 0xB5u8, 0x2Fu8, 0xFDu8])))
+    t
+}
+
+pub fn sig_zstd_parse(data: [u8], off: u64) -> Option<Hit> {
+    let MIN_BLOCK_COUNT: u64 = 2u64
+    let EOF_CHECKSUM_SIZE: u64 = 4u64
+
+    if !starts_with(data, off, zstd_bytes_of([0x28u8, 0xB5u8, 0x2Fu8, 0xFDu8])) {
+        return .None
+    }
+
+    // parse_zstd_header: magic u32 LE + frame_header_descriptor u8.
+    let desc_r = get_u8(data, off + 4u64)
+    let .Some(desc) = desc_r else { return .None }
+    let d: u64 = desc.to_u64()
+    if d & 24u64 != 0u64 { return .None } // unused bits 0b00011000 must be zero
+
+    let dictionary_id_flag: u64 = d & 3u64
+    let content_checksum_present: bool = (d & 4u64) != 0u64
+    let single_segment_flag: bool = (d & 32u64) != 0u64
+    let frame_content_flag: u64 = (d & 192u64) >> 6u64
+
+    // First block header starts after the fixed header plus optional fields.
+    let next_start_init: u64 = off + 5u64
+    let next_start: u64 = next_start_init
+    if !single_segment_flag { next_start = next_start + 1u64 }
+
+    if dictionary_id_flag == 1u64 {
+        next_start = next_start + 1u64
+    } else if dictionary_id_flag == 2u64 {
+        next_start = next_start + 2u64
+    } else if dictionary_id_flag == 3u64 {
+        next_start = next_start + 4u64
+    }
+
+    if frame_content_flag == 0u64 && single_segment_flag {
+        next_start = next_start + 1u64
+    } else if frame_content_flag == 1u64 {
+        next_start = next_start + 2u64
+    } else if frame_content_flag == 2u64 {
+        next_start = next_start + 4u64
+    } else if frame_content_flag == 3u64 {
+        next_start = next_start + 8u64
+    }
+
+    let available_data: u64 = data.len()
+    let prev_start: u64 = 0u64
+    let have_prev: bool = false
+    let block_count: u64 = 0u64
+
+    while true {
+        // is_offset_safe(available_data, next_start, prev_start)
+        if have_prev && prev_start >= next_start { break }
+        if next_start >= available_data { break }
+
+        // parse_block_header: 3-byte little-endian info bits.
+        let info_r = get_u24le(data, next_start)
+        let .Some(info_bits) = info_r else { break }
+
+        let last_block: bool = (info_bits & 1u64) != 0u64
+        let block_type: u64 = (info_bits & 6u64) >> 1u64
+        let raw_size: u64 = (info_bits & 16777208u64) >> 3u64
+
+        // Reserved block type is invalid.
+        if block_type == 3u64 { break }
+
+        // RLE block stores one raw byte that expands to block_size.
+        let block_size: u64 = if block_type == 1u64 { 1u64 } else { raw_size }
+
+        block_count = block_count + 1u64
+        prev_start = next_start
+        have_prev = true
+        next_start = next_start + 3u64 + block_size
+
+        if last_block {
+            let total: u64 = next_start - off
+            let total_size: u64 = if content_checksum_present { total + EOF_CHECKSUM_SIZE } else { total }
+            if block_count >= MIN_BLOCK_COUNT {
+                return .Some(Hit {
+                    name: "zstd",
+                    offset: off,
+                    size: total_size,
+                    description: "ZSTD compressed data, total size: ${total_size} bytes",
+                    confidence: CONF_HIGH,
+                })
+            }
+            break
+        }
+    }
+
+    .None
+}

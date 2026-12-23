@@ -1,0 +1,177 @@
+namespace bloodwalk
+
+priv fn cpio_t_buf(n: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0
+    while i < n {
+        v.push(0u8)
+        i = i + 1u64
+    }
+    v
+}
+
+priv fn cpio_t_put_bytes(mut v: Vec<u8>, off: u64, s: str) {
+    let bs: Vec<u8> = std.bytes.of_str(s)
+    let i: u64 = 0
+    while i < bs.len() {
+        v[off + i] = bs[i]
+        i = i + 1u64
+    }
+}
+
+/// Entry 1 at +0: "file.txt" (name size 9 incl NUL), data size 0.
+/// Header total 119 -> padded 120; data 0 -> 0; entry size 120.
+/// Entry 2 at +120: "TRAILER!!!" (name size 11 incl NUL), data size 0.
+/// Header total 121 -> padded 124; entry size 124. Total = 244.
+priv fn cpio_t_valid(base: u64, crc: bool) -> Vec<u8> {
+    let total_rel: u64 = 244u64
+    let v: Vec<u8> = cpio_t_buf(base + total_rel)
+    let i: u64 = 0
+    while i < base {
+        v[i] = 0xaau8
+        i = i + 1u64
+    }
+    let magic: str = if crc { "070702" } else { "070701" }
+
+    cpio_t_put_bytes(mut v, base, magic)
+    cpio_t_put_bytes(mut v, base + 54u64, "00000000")
+    cpio_t_put_bytes(mut v, base + 94u64, "00000009")
+    cpio_t_put_bytes(mut v, base + 110u64, "file.txt")
+
+    let e2: u64 = base + 120u64
+    cpio_t_put_bytes(mut v, e2, magic)
+    cpio_t_put_bytes(mut v, e2 + 54u64, "00000000")
+    cpio_t_put_bytes(mut v, e2 + 94u64, "0000000b")
+    cpio_t_put_bytes(mut v, e2 + 110u64, "TRAILER!!!")
+    v
+}
+
+test "cpio magic registration has both ASCII magics non-short" {
+    let ms = sig_cpio_magics()
+    assert ms.len() == 2u64
+    assert ms[0].name == "cpio"
+    assert ms[0].short == false
+    assert ms[0].magic_offset == 0u64
+    assert ms[0].pat.len() == 6u64
+    assert ms[0].pat[5] == 0x31u8
+    assert ms[1].name == "cpio"
+    assert ms[1].pat[5] == 0x32u8
+}
+
+test "cpio minimal valid archive at nonzero offset" {
+    let base: u64 = 5u64
+    let v: Vec<u8> = cpio_t_valid(base, false)
+    match sig_cpio_parse(v.view_of(), base) {
+        .Some(h) => {
+            assert h.name == "cpio"
+            assert h.offset == base
+            assert h.size == 244u64
+            assert h.description == "CPIO ASCII archive, file count: 1"
+            assert h.confidence == CONF_HIGH
+        }
+        .None => { assert false }
+    }
+}
+
+test "cpio CRC variant magic is accepted" {
+    let base: u64 = 9u64
+    let v: Vec<u8> = cpio_t_valid(base, true)
+    match sig_cpio_parse(v.view_of(), base) {
+        .Some(h) => {
+            assert h.offset == base
+            assert h.size == 244u64
+            assert h.description == "CPIO ASCII archive, file count: 1"
+            assert h.confidence == CONF_HIGH
+        }
+        .None => { assert false }
+    }
+}
+
+test "cpio trailer-only, missing trailer, bad hex and bad name rejected" {
+    let base: u64 = 4u64
+
+    // Trailer-only archive (header_count == 1) is rejected.
+    let v1: Vec<u8> = cpio_t_valid(base, false)
+    // Move the trailer entry to the start: copy its 124 bytes over offset 0.
+    let tr: Vec<u8> = cpio_t_buf(124u64)
+    let j: u64 = 0
+    while j < 124u64 {
+        tr[j] = v1[base + 120u64 + j]
+        j = j + 1u64
+    }
+    assert sig_cpio_parse(tr.view_of(), 0u64) is .None
+
+    // First entry only, no trailer.
+    let v2: Vec<u8> = cpio_t_valid(base, false)
+    assert sig_cpio_parse(v2.view_of()[0u64..base + 120u64], base) is .None
+
+    // Invalid hex in file size field.
+    let v3: Vec<u8> = cpio_t_valid(base, false)
+    cpio_t_put_bytes(mut v3, base + 54u64, "zzzzzzzz")
+    assert sig_cpio_parse(v3.view_of(), base) is .None
+
+    // Invalid hex in file name size field.
+    let v4: Vec<u8> = cpio_t_valid(base, false)
+    cpio_t_put_bytes(mut v4, base + 94u64, "0000000g")
+    assert sig_cpio_parse(v4.view_of(), base) is .None
+
+    // Zero file name size must not trap.
+    let v5: Vec<u8> = cpio_t_valid(base, false)
+    cpio_t_put_bytes(mut v5, base + 94u64, "00000000")
+    assert sig_cpio_parse(v5.view_of(), base) is .None
+
+    // Invalid UTF-8 file name.
+    let v6: Vec<u8> = cpio_t_valid(base, false)
+    v6[base + 110u64] = 0xffu8
+    assert sig_cpio_parse(v6.view_of(), base) is .None
+
+    // Wrong magic for second entry.
+    let v7: Vec<u8> = cpio_t_valid(base, false)
+    cpio_t_put_bytes(mut v7, base + 120u64, "070703")
+    assert sig_cpio_parse(v7.view_of(), base) is .None
+
+    // Offset past end of buffer.
+    assert sig_cpio_parse(v7.view_of(), v7.len() + 1u64) is .None
+}
+
+test "cpio every truncated prefix never traps" {
+    let base: u64 = 6u64
+    let v: Vec<u8> = cpio_t_valid(base, false)
+    let full: u64 = v.len()
+    let k: u64 = 0
+    while k < full {
+        let sub = v.view_of()[0u64..k]
+        match sig_cpio_parse(sub, base) {
+            .Some(h) => {
+                // Once the trailer header/name are fully present the parser
+                // accepts even without the final padding bytes (Rust does not
+                // bound-check total_size against available data).
+                assert h.offset == base
+                assert h.size == 244u64
+            }
+            .None => {}
+        }
+        k = k + 1u64
+    }
+    match sig_cpio_parse(v.view_of(), base) {
+        .Some(h) => {
+            assert h.offset == base
+            assert h.size == 244u64
+        }
+        .None => { assert false }
+    }
+}
+
+test "cpio garbage bytes at every offset never trap" {
+    let g: Vec<u8> = cpio_t_buf(300u64)
+    let i: u64 = 0
+    while i < 300u64 {
+        g[i] = 0xffu8
+        i = i + 1u64
+    }
+    let off: u64 = 0
+    while off <= 320u64 {
+        assert sig_cpio_parse(g.view_of(), off) is .None
+        off = off + 1u64
+    }
+}

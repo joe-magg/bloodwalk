@@ -1,0 +1,129 @@
+/// Android sparse image: port of binwalk signatures/androidsparse.rs
+/// (+ structures/androidsparse.rs + extractors/androidsparse.rs dry-run).
+///
+/// The Rust parser calls extract_android_sparse(..., None) as a dry run and
+/// only reports a hit when the chunk walk succeeds and processed_chunk_count
+/// equals the header's total_chunks. The dry run parses headers only; it never
+/// looks at chunk payload bytes or checks how many output blocks a chunk
+/// claims.
+///
+/// Header (little endian, 28 bytes):
+///   0..4    magic 0xED26FF3A (bytes 3A FF 26 ED)
+///   4..6    major_version (must be 1)
+///   6..8    minor_version (must be 0)
+///   8..10   header_size (must be 28)
+///   10..12  chunk_header_size (must be 12)
+///   12..16  block_size (u32, must be divisible by 4)
+///   16..20  block_count (u32, unsparsed blocks; unchecked here)
+///   20..24  total_chunks (u32)
+///   24..28  checksum (unchecked)
+///
+/// Chunk header (12 bytes LE): chunk_type u16 (RAW 0xCAC1, FILL 0xCAC2,
+/// DONT_CARE 0xCAC3, CRC 0xCAC4), reserved u16 (must be 0), output_block_count
+/// u32, total_size u32. The parser only requires the type to be known and
+/// reserved to be zero; total_size may even be smaller than the 12-byte
+/// header. Rust computes data_size = total_size - 12 with wrapping release
+/// arithmetic and advances by header_size + data_size, which wraps back to
+/// total_size; advancing by total_size reproduces both cases.
+///
+/// Each successful chunk increments processed_chunk_count and becomes the
+/// previous offset for is_offset_safe (strictly increasing, next < file len).
+/// On equality with total_chunks the reported size is next_chunk_offset - off,
+/// which can exceed the input when the last chunk claims more bytes than exist.
+/// Confidence HIGH. Description: `Android sparse image, version M.m, header
+/// size: N, block size: N, chunk count: N, total size: N bytes`.
+namespace bloodwalk
+
+priv fn android_sparse_bytes(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+pub fn sig_android_sparse_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("android_sparse", android_sparse_bytes([
+        0x3Au8, 0xFFu8, 0x26u8, 0xEDu8
+    ])))
+    t
+}
+
+priv const ANDROID_SPARSE_HEADER_SIZE: u64 = 28u64
+priv const ANDROID_SPARSE_CHUNK_HEADER_SIZE: u64 = 12u64
+priv const ANDROID_SPARSE_CHUNK_TYPE_RAW: u64 = 0xCAC1u64
+priv const ANDROID_SPARSE_CHUNK_TYPE_FILL: u64 = 0xCAC2u64
+priv const ANDROID_SPARSE_CHUNK_TYPE_DONT_CARE: u64 = 0xCAC3u64
+priv const ANDROID_SPARSE_CHUNK_TYPE_CRC: u64 = 0xCAC4u64
+
+pub fn sig_android_sparse_parse(data: [u8], off: u64) -> Option<Hit> {
+    let HEADER_SIZE: u64 = ANDROID_SPARSE_HEADER_SIZE
+    let CHUNK_HEADER_SIZE: u64 = ANDROID_SPARSE_CHUNK_HEADER_SIZE
+    let CHUNK_TYPE_RAW: u64 = ANDROID_SPARSE_CHUNK_TYPE_RAW
+    let CHUNK_TYPE_FILL: u64 = ANDROID_SPARSE_CHUNK_TYPE_FILL
+    let CHUNK_TYPE_DONT_CARE: u64 = ANDROID_SPARSE_CHUNK_TYPE_DONT_CARE
+    let CHUNK_TYPE_CRC: u64 = ANDROID_SPARSE_CHUNK_TYPE_CRC
+
+    // parse_android_sparse_header: 28-byte fixed header.
+    if !has_bytes(data, off, HEADER_SIZE) { return .None }
+    if !starts_with(data, off, android_sparse_bytes([
+        0x3Au8, 0xFFu8, 0x26u8, 0xEDu8
+    ])) {
+        return .None
+    }
+    let .Some(major_version) = get_u16le(data, off + 4u64) else { return .None }
+    let .Some(minor_version) = get_u16le(data, off + 6u64) else { return .None }
+    let .Some(header_size) = get_u16le(data, off + 8u64) else { return .None }
+    let .Some(chunk_header_size) = get_u16le(data, off + 10u64) else { return .None }
+    let .Some(block_size) = get_u32le(data, off + 12u64) else { return .None }
+    let .Some(block_count) = get_u32le(data, off + 16u64) else { return .None }
+    let .Some(chunk_count) = get_u32le(data, off + 20u64) else { return .None }
+    let _unchecked_blocks: u64 = block_count
+
+    if major_version != 1u64 || minor_version != 0u64 { return .None }
+    if header_size != HEADER_SIZE || chunk_header_size != CHUNK_HEADER_SIZE { return .None }
+    if block_size % 4u64 != 0u64 { return .None }
+
+    // extract_android_sparse dry-run: header-only chunk walk.
+    let available_data: u64 = data.len()
+    let processed_chunk_count: u64 = 0u64
+    let have_last: bool = false
+    let last_chunk_offset: u64 = 0u64
+    let next_chunk_offset: u64 = off + HEADER_SIZE
+
+    loop {
+        // Rust is_offset_safe: previous < next and next < available_data.
+        if have_last && last_chunk_offset >= next_chunk_offset { break }
+        if next_chunk_offset >= available_data { break }
+
+        // parse_android_sparse_chunk_header: needs 12 bytes at next_chunk_offset.
+        if !has_bytes(data, next_chunk_offset, CHUNK_HEADER_SIZE) { break }
+        let .Some(chunk_type) = get_u16le(data, next_chunk_offset) else { break }
+        let .Some(reserved) = get_u16le(data, next_chunk_offset + 2u64) else { break }
+        let .Some(chunk_blocks) = get_u32le(data, next_chunk_offset + 4u64) else { break }
+        let .Some(chunk_total_size) = get_u32le(data, next_chunk_offset + 8u64) else { break }
+        let _unchecked_chunk_blocks: u64 = chunk_blocks
+
+        if reserved != 0u64 { break }
+        let is_raw: bool = chunk_type == CHUNK_TYPE_RAW
+        let is_fill: bool = chunk_type == CHUNK_TYPE_FILL
+        let is_dont_care: bool = chunk_type == CHUNK_TYPE_DONT_CARE
+        let is_crc: bool = chunk_type == CHUNK_TYPE_CRC
+        if !(is_raw || is_fill || is_dont_care || is_crc) { break }
+
+        processed_chunk_count = processed_chunk_count + 1u64
+        have_last = true
+        last_chunk_offset = next_chunk_offset
+        next_chunk_offset = next_chunk_offset + chunk_total_size
+    }
+
+    if processed_chunk_count != chunk_count { return .None }
+
+    let total_size: u64 = next_chunk_offset - off
+    let desc: str = "Android sparse image, version ${major_version}.${minor_version}, header size: ${header_size}, block size: ${block_size}, chunk count: ${chunk_count}, total size: ${total_size} bytes"
+
+    .Some(Hit {
+        name: "android_sparse",
+        offset: off,
+        size: total_size,
+        description: desc,
+        confidence: CONF_HIGH,
+    })
+}

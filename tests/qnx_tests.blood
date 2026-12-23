@@ -1,0 +1,160 @@
+/// Tests for the QNX IFS image signature parser.
+namespace bloodwalk
+
+priv fn qnx_t_put_u16le(mut v: Vec<u8>, off: u64, x: u64) {
+    v[off] = (x % 256u64).to_u8()
+    v[off + 1u64] = ((x / 256u64) % 256u64).to_u8()
+}
+
+priv fn qnx_t_put_u32le(mut v: Vec<u8>, off: u64, x: u64) {
+    v[off] = (x % 256u64).to_u8()
+    v[off + 1u64] = ((x / 256u64) % 256u64).to_u8()
+    v[off + 2u64] = ((x / 65536u64) % 256u64).to_u8()
+    v[off + 3u64] = ((x / 16777216u64) % 256u64).to_u8()
+}
+
+/// Builds a 64-byte QNX IFS header at `base` with `stored_size` and `tail`
+/// trailing bytes. `flags2` and all zero fields are 0.
+priv fn qnx_t_valid(base: u64, stored_size: u64, tail: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(base + 64u64 + tail)
+    let i: u64 = 0
+    while i < base + 64u64 + tail {
+        v.push(0xccu8)
+        i = i + 1u64
+    }
+    // Clear header bytes first.
+    let j: u64 = 0
+    while j < 64u64 {
+        v[base + j] = 0u8
+        j = j + 1u64
+    }
+    // magic (EB 7E FF 00) + version 1 (01 00)
+    v[base] = 0xebu8
+    v[base + 1u64] = 0x7eu8
+    v[base + 2u64] = 0xffu8
+    v[base + 3u64] = 0x00u8
+    qnx_t_put_u16le(mut v, base + 4u64, 1u64)
+    v[base + 6u64] = 0x5au8 // flags1 (ignored)
+    v[base + 7u64] = 0x00u8 // flags2
+    qnx_t_put_u16le(mut v, base + 8u64, 64u64) // header_size (unchecked)
+    qnx_t_put_u16le(mut v, base + 10u64, 0x1234u64)
+    qnx_t_put_u32le(mut v, base + 12u64, 0x11223344u64)
+    qnx_t_put_u32le(mut v, base + 36u64, stored_size)
+    // zero_0 (50), zero_1..3 (52,56,60) already zero.
+    v
+}
+
+test "magics register QNX IFS magic+version bytes" {
+    let ms: Vec<Magic> = sig_qnx_ifs_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0].clone()
+    assert m.name == "qnx_ifs"
+    assert !m.short
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 6u64
+    assert m.pat[0] == 0xebu8 && m.pat[1] == 0x7eu8 && m.pat[2] == 0xffu8
+    assert m.pat[3] == 0x00u8 && m.pat[4] == 0x01u8 && m.pat[5] == 0x00u8
+}
+
+test "minimal valid QNX IFS header at nonzero offset parses" {
+    let base: u64 = 13u64
+    let buf: Vec<u8> = qnx_t_valid(base, 64u64, 8u64)
+    match sig_qnx_ifs_parse(buf.view_of(), base) {
+        .Some(h) => {
+            assert h.name == "qnx_ifs"
+            assert h.offset == base
+            assert h.size == 64u64
+            assert h.description == "QNX IFS image, total size: 64 bytes"
+            assert h.confidence == CONF_LOW
+        }
+        .None => assert false
+    }
+}
+
+test "QNX IFS stored_size smaller than available is accepted exactly" {
+    let base: u64 = 4u64
+    let buf: Vec<u8> = qnx_t_valid(base, 32u64, 8u64)
+    match sig_qnx_ifs_parse(buf.view_of(), base) {
+        .Some(h) => {
+            assert h.size == 32u64
+            assert h.description == "QNX IFS image, total size: 32 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "QNX IFS rejects bad magic, flags2, zero fields, truncation, oversize" {
+    let base: u64 = 13u64
+    let buf: Vec<u8> = qnx_t_valid(base, 64u64, 8u64)
+
+    // Bad magic/version.
+    let bad_m: Vec<u8> = buf.clone()
+    bad_m[base + 4u64] = 0x02u8
+    assert sig_qnx_ifs_parse(bad_m.view_of(), base) is .None
+
+    // flags2 must be 0.
+    let bad_f: Vec<u8> = buf.clone()
+    bad_f[base + 7u64] = 1u8
+    assert sig_qnx_ifs_parse(bad_f.view_of(), base) is .None
+
+    // zero_0 must be 0.
+    let bad_z0: Vec<u8> = buf.clone()
+    qnx_t_put_u16le(mut bad_z0, base + 50u64, 1u64)
+    assert sig_qnx_ifs_parse(bad_z0.view_of(), base) is .None
+
+    // zero_1, zero_2, zero_3 must each be 0.
+    let bad_z1: Vec<u8> = buf.clone()
+    qnx_t_put_u32le(mut bad_z1, base + 52u64, 1u64)
+    assert sig_qnx_ifs_parse(bad_z1.view_of(), base) is .None
+    let bad_z2: Vec<u8> = buf.clone()
+    qnx_t_put_u32le(mut bad_z2, base + 56u64, 1u64)
+    assert sig_qnx_ifs_parse(bad_z2.view_of(), base) is .None
+    let bad_z3: Vec<u8> = buf.clone()
+    qnx_t_put_u32le(mut bad_z3, base + 60u64, 1u64)
+    assert sig_qnx_ifs_parse(bad_z3.view_of(), base) is .None
+
+    // stored_size larger than remaining data.
+    let oversized: Vec<u8> = qnx_t_valid(base, 73u64, 8u64)
+    assert sig_qnx_ifs_parse(oversized.view_of(), base) is .None
+
+    // Truncated header (63 bytes available).
+    let trunc: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0
+    while k < base + 63u64 {
+        trunc.push(buf[k])
+        k = k + 1u64
+    }
+    assert sig_qnx_ifs_parse(trunc.view_of(), base) is .None
+}
+
+test "QNX IFS garbage and out-of-range offsets rejected" {
+    let g: Vec<u8> = Vec.with_capacity<u8>(128u64)
+    let i: u64 = 0
+    while i < 128u64 {
+        g.push(0x44u8)
+        i = i + 1u64
+    }
+    assert sig_qnx_ifs_parse(g.view_of(), 0u64) is .None
+    assert sig_qnx_ifs_parse(g.view_of(), 500u64) is .None
+}
+
+test "QNX IFS prefix loop never traps" {
+    let base: u64 = 13u64
+    let full: Vec<u8> = qnx_t_valid(base, 64u64, 8u64)
+    let n: u64 = 0
+    while n <= full.len() {
+        let sub: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0
+        while i < n {
+            sub.push(full[i])
+            i = i + 1u64
+        }
+        let ok = match sig_qnx_ifs_parse(sub.view_of(), base) {
+            .Some(h) => h.offset == base && h.size == 64u64,
+            .None => true,
+        }
+        assert ok
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}

@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Test bloodwalk against Binwalk 3.1.0, one format at a time.
+
+    tests/t ubi zip         these formats (names: tests/formats.toml), or `cli`
+    tests/t                 what the changes since main (or HEAD) can affect
+    tests/t --all           everything
+    tests/t ubi --only fuzz -n 500
+
+Checks, each runnable alone with --only:
+    unit     blood test on the format's own tests
+    scan     identical hits, with and without -a
+    extract  identical -e -M output trees, where there is something to extract
+    tools    identical calls to external tools (stubs record them)
+    fuzz     n random mutations per format; hits and extracted trees must agree
+    cost     instructions and peak memory within limits of tests/costs.json;
+             --accept-costs records the current values
+
+Results are remembered: only new work runs. --fresh repeats bloodwalk's side.
+A file the oracle hangs or crashes on just has to finish in bloodwalk.
+"""
+import argparse, collections, concurrent.futures as cf, fnmatch, json, os, random, shutil, subprocess, sys, tempfile, time, tomllib
+
+sys.dont_write_bytecode = True
+import harness as H
+
+ROOT = os.path.dirname(H.HERE)
+BIN = os.path.join(ROOT, "bloodwalk-test")
+BLOOD = os.environ.get("BLOOD", "blood")
+COSTS = os.path.join(H.HERE, "costs.json")
+PERF = os.path.join(os.path.dirname(H.SAMPLES), "samples-perf")
+CHECKS = ["unit", "scan", "extract", "tools", "fuzz", "cost"]
+FORMATS = tomllib.load(open(os.path.join(H.HERE, "formats.toml"), "rb"))
+Case = collections.namedtuple("Case", "format check label run")
+
+
+def generate(names):
+    """Rebuild sample directories whose generator changed."""
+    wanted = {g.split("/")[1] for n in names if n in FORMATS for g in FORMATS[n]["samples"] if g.startswith("generated/")}
+    for g in sorted(wanted):
+        script, out = os.path.join(H.HERE, "samples", g + ".py"), os.path.join(H.SAMPLES, "generated", g)
+        if H.store.get("gen", g) == H.digest(script) and os.path.isdir(out):
+            continue
+        shutil.rmtree(out, ignore_errors=True)
+        subprocess.run([sys.executable, script, out], check=True, stdout=subprocess.DEVNULL, timeout=120)
+        H.store.put(H.digest(script), "gen", g)
+
+
+def assign():
+    """format -> sample paths. Every generated file must belong somewhere."""
+    files = {}
+    for d, dirs, names in os.walk(H.SAMPLES):
+        dirs[:] = [x for x in dirs if not x.startswith("_")]
+        for n in names:
+            p = os.path.join(d, n)
+            if os.path.getsize(p):
+                files[os.path.relpath(p, H.SAMPLES)] = p
+    out = {f: [] for f in FORMATS}
+    for rel, p in sorted(files.items()):
+        owners = [f for f, spec in FORMATS.items() if any(fnmatch.fnmatchcase(rel, g) for g in spec["samples"])]
+        if not owners:
+            sys.exit(f"{rel} matches no format in tests/formats.toml")
+        for f in owners:
+            out[f].append(p)
+    return out
+
+
+def affected():
+    """Formats that the changes since main (on main: since HEAD) can affect."""
+    def git(*a):
+        return subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True).stdout.split("\n")
+    base = git("merge-base", "HEAD", "main")[0] or "HEAD"
+    changed = {f for f in git("diff", "--name-only", base) + git("ls-files", "-o", "--exclude-standard") if f}
+    out = set()
+    for c in changed:
+        owners = {f for f, spec in FORMATS.items() if c in spec.get("sources", []) or
+                  c in (f"src/signatures/{f}.blood", f"src/extractors/{f}.blood") or fnmatch.fnmatch(c, f"tests/{f}*_tests.blood")}
+        if c.startswith("tests/samples/"):
+            g = os.path.basename(c)[:-3]
+            owners = {f for f, spec in FORMATS.items() if any(s.startswith(f"generated/{g}/") for s in spec["samples"])}
+        elif c in ("src/cli.blood", "src/json.blood", "src/entropy.blood", "tests/cli_cases.py") or "display" in c:
+            owners = {"cli"}
+        elif c.endswith(".md") or c in ("LICENSE-binwalk", "tests/fetch", "tests/downloads.txt", "tests/gen_corpus.py", "tests/t", "tests/harness.py", "tests/cost.py", "tests/formats.toml", "tests/costs.json", ".gitignore", "env.sh"):
+            continue
+        if not owners:
+            print(f"{c} is shared: testing everything")
+            return set(FORMATS) | {"cli"}
+        out |= owners
+    return out
+
+
+def mutate(data, rng):
+    b, kind = bytearray(data), rng.randrange(4)
+    if kind == 0:
+        for _ in range(rng.randint(1, 16)):
+            b[rng.randrange(len(b))] = rng.randrange(256)
+    elif kind == 1:
+        del b[max(1, rng.randrange(len(b))):]
+    elif kind == 2:
+        s = rng.randrange(len(b))
+        n = min(rng.randint(1, 64), len(b) - s)
+        b[s:s + n] = bytes(n)
+    else:
+        for _ in range(rng.randint(1, 8)):
+            b[rng.randrange(min(len(b), 256))] ^= 1 << rng.randrange(8)
+    return bytes(b)
+
+
+class Runner:
+    def __init__(self, a, tmp):
+        self.a, self.tmp = a, tmp
+        self.bin_id = H.digest(BIN)
+        tools = [shutil.which(t) for t in H.TOOLS]
+        self.tools_id = H.hashlib.sha256(repr([(t, t and os.stat(t).st_mtime_ns) for t in tools]).encode()).hexdigest()[:16]
+        listing = [(l[35:70].strip(), l[70:].strip()) for l in subprocess.run([H.REF, "-L"], capture_output=True, text=True).stdout.splitlines()]
+        self.utility = {n: u for n, u in listing if n and " " not in n}
+        self.stub_mine, self.stub_ref = (H.stub_wrapper(t, tmp) for t in (BIN, H.REF))
+        self.shas = {}
+
+    def sha(self, path):
+        if path not in self.shas:
+            self.shas[path] = H.digest(path)
+        return self.shas[path]
+
+    def remembered(self, kind, key, work):
+        """Run work() unless this binary already passed this check."""
+        slot = ("pass", kind, key, self.bin_id)
+        if not self.a.fresh and (got := H.store.get(*slot)):
+            return got
+        status, lines = work()
+        if status in ("ok", "no-ref"):
+            H.store.put((status, []), *slot)
+        return status, lines
+
+    def scan(self, path, flags):
+        sha, kind = self.sha(path), "scan" + "".join(flags)
+        return self.remembered(kind, sha, lambda: H.compare(
+            kind, path, sha, lambda: H.scan(H.REF, path, flags, 5), H.scan(BIN, path, flags, H.MINE_TIMEOUT)))
+
+    def ref_hits(self, path):
+        got = H.oracle("scan", path, self.sha(path), lambda: H.scan(H.REF, path, [], 5))
+        return got if isinstance(got, list) else []
+
+    def extractable(self, path, external):
+        for h in self.ref_hits(path):
+            u = self.utility.get(h[2], "None")
+            if not h[6] and u != "None" and (not external or u != "Built-in"):
+                return True
+        return False
+
+    def tree(self, path, stub):
+        kind = "tools" if stub else "extract-" + self.tools_id
+        mine, ref = (self.stub_mine, self.stub_ref) if stub else (BIN, H.REF)
+        key = self.sha(path) + os.path.basename(path)  # the name shows in the tree
+        return self.remembered(kind, key, lambda: H.compare(
+            kind, path, key, lambda: H.extract(ref, path, 30), H.extract(mine, path, H.MINE_TIMEOUT),
+            lambda: H.extract(mine, path, H.MINE_TIMEOUT)))
+
+    def fuzz(self, fmt, paths, i):
+        rng = random.Random(f"{self.a.seed}:{fmt}:{i}")
+        src = rng.choice(paths)
+        with tempfile.NamedTemporaryFile(dir=self.tmp, prefix="fuzz-", suffix=".bin") as f:
+            f.write(mutate(open(src, "rb").read(), rng))
+            f.flush()
+            if i % 2:
+                status, lines = H.compare("fuzz", f.name, None, lambda: H.scan(H.REF, f.name, [], 2),
+                                          H.scan(BIN, f.name, [], H.MINE_TIMEOUT))
+            else:
+                ours = lambda: H.extract(BIN, f.name, H.MINE_TIMEOUT, ["-e"])
+                status, lines = H.compare("fuzz", f.name, None, lambda: H.extract(H.REF, f.name, 4, ["-e"]), ours(), ours)
+            if status in ("DIFF", "FAIL"):
+                os.makedirs("/tmp/opencode/fuzz-diffs", exist_ok=True)
+                keep = f"/tmp/opencode/fuzz-diffs/{fmt}-{self.a.seed}-{i}.bin"
+                shutil.copyfile(f.name, keep)
+                lines.insert(0, f"  from {os.path.relpath(src, H.SAMPLES)}, saved {keep}")
+            return status, lines
+
+    def soup(self, fmt, paths):
+        """The format's small samples, valid and rejected, over and over: shows
+        parsers that do too much work per candidate."""
+        small = b"".join(open(p, "rb").read() + b"\xcc" * 13 for p in paths if os.path.getsize(p) <= 1 << 16)
+        path = os.path.join(self.tmp, f"soup-{fmt}")
+        with open(path, "wb") as f:
+            f.write(small * min(200, 1 + (1 << 20) // max(1, len(small))))
+        return path
+
+    def cost(self, name, argv, limits, seen):
+        d = tempfile.mkdtemp(dir=self.tmp)
+        try:
+            got = H.cost([BIN, *argv], d)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        if got is None:
+            return "FAIL", ["  bloodwalk failed"]
+        seen[name] = got
+        old = limits.get(name)
+        if self.a.accept_costs:
+            return "ok", []
+        if old is None:
+            return "FAIL", [f"  no recorded cost; run with --accept-costs (now {got[0]:,} instructions, {got[1] // 1024} MiB)"]
+        lines = []
+        if got[0] > old[0] * 1.05 + 1_000_000:
+            lines.append(f"  instructions {old[0]:,} -> {got[0]:,} ({got[0] / old[0]:.2f}x)")
+        if got[1] > old[1] * 1.10 + 2048:
+            lines.append(f"  peak memory {old[1] // 1024} -> {got[1] // 1024} MiB")
+        return ("FAIL", lines) if lines else ("ok", [])
+
+
+def unit(names, everything):
+    targets = [] if everything else sorted(
+        os.path.join("tests", f) for n in names for f in os.listdir(H.HERE)
+        if fnmatch.fnmatch(f, f"{n}*_tests.blood") or f"tests/{f}" in FORMATS.get(n, {}).get("sources", []))
+    if not everything and not targets:
+        return "ok", []
+    out = subprocess.run([BLOOD, "test", *(targets or ["."])], cwd=ROOT, capture_output=True, text=True)
+    last = (out.stdout.strip().splitlines() or [""])[-1]
+    # A refused test did not compile, so it never ran.
+    if " failed=0 " in last and " refused=0 " in last:
+        return "ok", []
+    return "FAIL", ["  " + l for l in (out.stdout + out.stderr).splitlines() if l.startswith(("refused", "  fail", "error"))][:8] + ["  " + last]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("formats", nargs="*")
+    ap.add_argument("--all", action="store_true")
+    ap.add_argument("--only", help="comma-separated checks")
+    ap.add_argument("--fresh", action="store_true")
+    ap.add_argument("--accept-costs", action="store_true")
+    ap.add_argument("-n", type=int, default=20, help="fuzz mutations per format")
+    ap.add_argument("--seed", type=int, default=random.randrange(1 << 20))
+    ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    ap.add_argument("--lines", type=int, default=6)
+    a = ap.parse_args()
+    start = time.time()
+
+    names = set(FORMATS) | {"cli"} if a.all else set(a.formats) or affected()
+    if bad := names - set(FORMATS) - {"cli"}:
+        sys.exit(f"unknown: {' '.join(sorted(bad))}\nformats: cli {' '.join(FORMATS)}")
+    if not names:
+        print("nothing affected")
+        return 0
+    checks = a.only.split(",") if a.only else CHECKS
+    if bad := set(checks) - set(CHECKS):
+        sys.exit(f"unknown check: {' '.join(bad)}")
+
+    b = subprocess.run([BLOOD, "build", "--release", "bloodwalk.main", "-o", BIN], cwd=ROOT, capture_output=True, text=True)
+    if b.returncode:
+        sys.exit(b.stdout + b.stderr)
+    generate(names)
+    samples = assign()
+    limits = json.load(open(COSTS)) if os.path.exists(COSTS) else {}
+    seen, results = {}, collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
+    problems = []
+
+    with tempfile.TemporaryDirectory(prefix="bwt-run-", ignore_cleanup_errors=True) as tmp:
+        r = Runner(a, tmp)
+        cases, costs = [], []
+        for f in sorted(names - {"cli"}):
+            paths = samples[f]
+            for p in paths:
+                rel = os.path.relpath(p, H.SAMPLES)
+                if "scan" in checks:
+                    cases += [Case(f, "scan", rel, lambda p=p: r.scan(p, [])), Case(f, "scan", rel + " -a", lambda p=p: r.scan(p, ["-a"]))]
+                for check, stub in (("extract", False), ("tools", True)):
+                    if check in checks and r.extractable(p, stub):
+                        cases.append(Case(f, check, rel, lambda p=p, s=stub: r.tree(p, s)))
+            if "fuzz" in checks:
+                live = [p for p in paths if os.path.getsize(p) <= 1 << 22 and r.ref_hits(p)]
+                cases += [Case(f, "fuzz", f"mutation {i}", lambda f=f, l=live, i=i: r.fuzz(f, l, i)) for i in range(a.n if live else 0)]
+            if "cost" in checks and paths:
+                if f not in ("firmware", "unknown"):
+                    costs.append(Case(f, "cost", "many candidates", lambda f=f, p=paths: r.cost(f, ["-q", r.soup(f, p)], limits, seen)))
+                for big in FORMATS[f].get("perf", []):
+                    costs.append(Case(f, "cost", f"extract {big}", lambda b=big: r.cost(b, ["-q", "-e", "-M", os.path.join(PERF, b)], limits, seen)))
+        if "cli" in names and "scan" in checks:
+            import cli_cases
+            cases += [Case("cli", "scan", label, run) for label, run in cli_cases.cases(BIN)]
+
+        def record(case, status, lines):
+            results[case.format][case.check][status] += 1
+            if status in ("DIFF", "FAIL"):
+                problems.append(case)
+                print(f"{status} {case.format} {case.check}: {case.label}")
+                for l in lines[:a.lines]:
+                    print(l[:260])
+                if len(lines) > a.lines:
+                    print(f"  ... {len(lines) - a.lines} more")
+
+        with cf.ThreadPoolExecutor(a.j) as ex:
+            units = ex.submit(unit, names, a.all or len(names) > 20) if "unit" in checks else None
+            for case, (status, lines) in zip(cases, ex.map(lambda c: c.run(), cases)):
+                record(case, status, lines)
+            # Costs count instructions, so they can share the machine too.
+            for case, (status, lines) in zip(costs, ex.map(lambda c: c.run(), costs)):
+                record(case, status, lines)
+            if units:
+                record(Case("all" if a.all else "+".join(sorted(names))[:40], "unit", "blood test", None), *units.result())
+
+    if a.accept_costs and seen:
+        limits.update(seen)
+        with open(COSTS, "w") as f:
+            f.write("{\n" + ",\n".join(f'  "{k}": {list(v)}' for k, v in sorted(limits.items())) + "\n}\n")
+    total = collections.defaultdict(collections.Counter)
+    for by in results.values():
+        for check, c in by.items():
+            total[check] += c
+    for check in CHECKS:
+        if total[check]:
+            print(f"{check:8}", ", ".join(f"{n} {s}" for s, n in total[check].most_common()))
+    what = "everything" if a.all else " ".join(sorted(names)) if len(names) < 9 else f"{len(names)} formats"
+    print(f"{'FAILED' if problems else 'passed'}: {what} in {time.time() - start:.1f}s" + (f" (seed {a.seed})" if "fuzz" in checks else ""))
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

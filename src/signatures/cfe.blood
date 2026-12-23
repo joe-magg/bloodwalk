@@ -1,0 +1,44 @@
+/// cfe: port of binwalk signatures/cfe.rs
+///
+/// CFE bootloader. The only validation in the Rust parser is that the magic
+/// "CFE1CFE1" was found at least 28 bytes into the file: the reported offset
+/// is magic_offset - 28. The description is fixed, size is unknown (0), and
+/// confidence is LOW, upgraded to MEDIUM when the adjusted offset is 0.
+///
+/// The parser re-checks the magic on direct calls (the scanner only invokes
+/// it after a magic match).
+namespace bloodwalk
+
+priv fn cfe_bytes_of(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+pub fn sig_cfe_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("cfe", cfe_bytes_of([
+        0x43u8, 0x46u8, 0x45u8, 0x31u8, 0x43u8, 0x46u8, 0x45u8, 0x31u8,
+    ])))
+    t
+}
+
+pub fn sig_cfe_parse(data: [u8], off: u64) -> Option<Hit> {
+    let MAGIC_OFFSET: u64 = 28u64
+
+    if !starts_with(data, off, cfe_bytes_of([
+        0x43u8, 0x46u8, 0x45u8, 0x31u8, 0x43u8, 0x46u8, 0x45u8, 0x31u8,
+    ])) {
+        return .None
+    }
+    if off < MAGIC_OFFSET { return .None }
+
+    let start: u64 = off - MAGIC_OFFSET
+    let confidence: u64 = if start == 0u64 { CONF_MED } else { CONF_LOW }
+
+    .Some(Hit {
+        name: "cfe",
+        offset: start,
+        size: 0u64,
+        description: "CFE bootloader",
+        confidence: confidence,
+    })
+}

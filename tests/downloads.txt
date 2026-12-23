@@ -1,0 +1,30 @@
+# Tab-separated: SHA256 FILE URL [MEMBER]. See tests/fetch.
+7d32e2ef511d0ade372345440838165df828197eff4d7816880dafde690cce03	tool-rar4.rar	https://raw.githubusercontent.com/libarchive/libarchive/master/libarchive/test/test_read_format_rar_compress_normal.rar.uu
+68f9d7e2662cd5bc5607ba9c6bf1edbf121cf3b08011a7d8643091791750a7c8	tool-rar5.rar	https://raw.githubusercontent.com/libarchive/libarchive/master/libarchive/test/test_read_format_rar5_compressed.rar.uu
+5a21d44542141f93e26c3ff02057ebb6cc691c812897409f157dcaa27d629422	tool-udzo.dmg	https://raw.githubusercontent.com/log2timeline/dfvfs/main/test_data/hfsplus_zlib.dmg
+e3e3adcbbf189403d892b013d6cba155f2e58e42ff5eb541ec681c37a91a3f29	tool-apfs.img	https://raw.githubusercontent.com/log2timeline/dfvfs/main/test_data/apfs.raw
+ffbb39781a0e302031c3814bd69d9e6709490fe42d5058c7bd0f3608b3f89892	mikrotik-routeros-7.16.1-mipsbe.bin	https://download.mikrotik.com/routeros/7.16.1/routeros-7.16.1-mipsbe.npk	
+cff13a9914c5078d4c3505d72cd3babb2d7547b5d09d33351debbebe6d2423e2	ubiquiti-unifi-u7pg2-6.6.65.15248.bin	https://dl.ui.com/unifi/firmware/U7PG2/6.6.65.15248/BZ.qca956x_6.6.65+15248.240130.2327.bin	
+f7f5e9863d05b75c3e5c9b3c39857eab3084169086829b7c6b0cb1a05f5b6e7d	ddwrt-linksys-wrt1900ac-factory-2026-12-19.bin	https://download1.dd-wrt.com/dd-wrtv2/downloads/betas/latest/linksys-wrt1900ac/factory-to-ddwrt.bin	
+8ab75431512d4757ca4e49ac11707dc999f1c6a629f8151ff187803ce791fe47	tasmota-tasmota32-16.1.0.bin	https://ota.tasmota.com/tasmota32/release/tasmota32.bin	
+6566114f3776abd9b7fead410923ddd789fcf421c743fbf76517a2615bef6137	framework-laptop12-13thgen-bios-3.09.bin	https://downloads.frame.work/bios/Framework_Laptop_12_13th_Gen_Intel_Core_BIOS_3.09_2Stages_Updater_EFI.zip	Framework_Laptop_12_13th_Gen_Intel_Core_capsule_signed_allsku_3.09.cap
+3cec7dbb1e654e14c5e9977985c022b1bc1a901e783492f2c07e523fb21f0687	reolink-rlc810a-5764-2512171966.bin	https://cdn.reolink.com/wp-content/uploads/2026/01/20101346606991b3a8d8bf90.zip	RLC-810A.5764_2512171966.IPC_56064M8MP.paks
+68ae870ddd61e872696613bba35626a872b8a2ccb4ace11c679d4b2a3b123ffe	raspberrypi-eeprom-2712-2026-12-15.bin	https://raw.githubusercontent.com/raspberrypi/rpi-eeprom/master/firmware-2712/latest/pieeprom-2026-12-15.bin	
+e8d4ee866f5b2732b64ed3b61becf72f193a51b6f79b824fe1befd3cbb486116	synology-bc500-1.3.2-0988.bin	https://global.synologydownload.com/download/Firmware/BC500/1.3.2-0988/Synology_BC500_1.3.2_0988.sa.bin	
+89f7636e1796d1b5b2e65e8b1af9a21dc990e1c3e0d06c2d9e6de62661df432b	tp-link-td-w8960n-v6-151019.bin	https://static.tp-link.com/res/down/soft/TD-W8960N_V6_151019.zip	TD-W8960N_V6_151019/TD-W8960Nv6_un_1_1_1_151019R56486_2015-10-19_16.21.03.bin
+040fdd6081c8b5b3b4802bcdfc61b0008d4b1110660145d335ce0b56116a26d0	tp-link-archer-c50-v5-181019.bin	https://static.tp-link.com/2018/201812/20181213/Archer%20C50A5%28US%29_V5_181019.zip	Archer_C50v5_US_0.9.1_0.1_up_boot[181019-rel58740].bin
+14bab8d9cfe2062205ec6a3975d83b8dc1f770688008b8024a8bf214bfc7fcaa	tp-link-archer-c7-v5-220715.bin	https://static.tp-link.com/upload/firmware/2022/202211/20221108/Archer%20C7%28US%29_V5.0_220715.zip	Archer C7(US)_V5.0_220715/c7v5_us-up-ver1-2-1-P1[20220715-rel19099]_2022-07-15_17.44.43.bin
+6aeb631f23aab91515648afe500de72922e1c57d0eb9b33da8198265808958bc	tp-link-archer-ax23-v1.2-250904.bin	https://static.tp-link.com/upload/firmware/2025/202509/20250923/Archer%20AX23%28US%29_1.2_250904.zip	AX23v1.2_us_ca_tw-up-ver1-1-3-P1[20250904-rel60739]_2025-09-04_16.58.26.bin
+0e8f79a44207138776e4b03a65bdb6011261d59ac7c9e09dffc48f33ef8cc38c	netgear-wndr3800-v1.0.0.16.bin	https://www.downloads.netgear.com/files/GDC/WNDR3800/WNDR3800-V1.0.0.16.zip	WNDR3800-V1.0.0.16/WNDR3800-V1.0.0.16.img
+0193ca519f4479c988acefb9e80892f814ab904c190dd3f8a4fc8a6c4bfba661	netgear-r6400-v1.0.0.14.bin	https://www.downloads.netgear.com/files/GDC/R6400/R6400-V1.0.0.14_1.0.8.zip	R6400-V1.0.0.14_1.0.8.chk
+bbd7d7f57e10556fbacabeef1c610bb5813b98bdd80a9b42ed4667a6def17535	netgear-r6120-v1.0.0.16.bin	https://www.downloads.netgear.com/files/GDC/R6120/R6120_V1.0.0.16.zip	R6120_V1.0.0.16.img
+c8d8ca814449535b21f679fc45c6a7f309a528bcdb8a3d2f9d65872a2897d30e	netgear-rax40-v1.0.1.36.bin	https://www.downloads.netgear.com/files/GDC/RAX40/RAX40_V1.0.1.36_1.0.1.zip	RAX40-V1.0.1.36_1.0.1.img
+b5b07f01c2cf0d946d4e86e781da165c4e60b2f7c61bcb76ccea3977575f55fa	dlink-dir615-5.11b0029.bin	https://files.dlink.com.au/DIR-615/REV_E/Firmware/Firmware_5.11B0029/DIR615E4_FW511B0029.bin
+0fdd4259e2185ef09c53b7ab463c01d38658f5bbc465cd7a35dbbbfd7efbf073	dlink-dir825-2.06b05.bin	https://files.dlink.com.au/DIR-825/REV_B/Firmware/Firmware_v2.06/DIR825B1_FW206WWB05.zip	DIR825B1_FW206WWB05.bin
+5e900620d29b392bdfe186379ffb9de33991e5e2ef99e383fb3754d97c450070	dlink-dir880l-1.07b08.bin	https://files.dlink.com.au/DIR-880L/REV_A/Firmware/Firmware_v1.07b08/DIR880A1_FW107WWb08.bin
+07d61c0f698abf1a91aac513593e465a0b5ee045c2e424ad7069e52e708dee08	asus-rt-n66u-3.0.0.4.382_52747.bin	https://dlcdnets.asus.com/pub/ASUS/wireless/RT-N66U_B1/FW_RT_N66U_300438252747.zip	RT-N66U_3.0.0.4_382_52747-g224ea39.trx
+7870efb7f771783b627bd96c3db5e2d5261b05275435d2f3af85068e33860848	asus-rt-ac68u-3.0.0.4.384_45713.bin	https://dlcdnets.asus.com/pub/ASUS/wireless/RT-AC68U/FW_RT_AC68U_300438445713.zip	TempFolder_Firmware_Release/RT-AC68U_3.0.0.4_384_45713-g0f2983e.trx
+f2abae5ee9a89e0f1d16896a6aa4282d7e9b4c8e4301b743062b844fdc63b490	asus-rt-ac66u-3.0.0.4.382_52745.bin	https://dlcdnets.asus.com/pub/ASUS/wireless/RT-AC66U/FW_RT_AC66U_300438252745.zip	RT-AC66U_3.0.0.4_382_52745-g55be4f1.trx
+e631c57b46c34b6c0b8e0e7c7fc863a17beb21c2cb2a20f236b32f681be6e8b4	linksys-wrt110-1.0.04.010.bin	https://downloads.linksys.com/downloads/firmware/FW_WRT110_WRT100_1.0.04.010_EN_20080508.bin
+ec9b3311c752863e417da6f559ea8aed1010b62413ce4cabe8e64cac86472c9f	linksys-ea6350v3-3.1.10.191322.bin	https://downloads.linksys.com/downloads/firmware/FW_EA6350v3_3.1.10.191322_prod.img
+f06fe8c025148cec0ce770329f01f8306e4cf5a2986d0ccad2a75422ed75be0d	linksys-ea7500v2-2.0.8.194281.bin	https://downloads.linksys.com/support/assets/firmware/FW_EA7500v2_2.0.8.194281_prod.img

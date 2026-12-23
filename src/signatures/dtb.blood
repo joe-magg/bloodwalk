@@ -1,0 +1,86 @@
+/// Device tree blob (DTB): port of binwalk signatures/dtb.rs
+/// (+ structures/dtb.rs).
+///
+/// Header layout (big endian, 40 bytes):
+///   0..4    magic 0xD00DFEED
+///   4..8    total_size
+///   8..12   dt_struct_offset
+///   12..16  dt_strings_offset
+///   16..20  mem_reservation_block_offset
+///   20..24  version (must be 17)
+///   24..28  min_compatible_version (must be 16)
+///   28..32  cpu_id
+///   32..36  dt_strings_size
+///   36..40  dt_struct_size
+///
+/// Validation mirrors parse_dtb_header + dtb_parser:
+///   - version == 17 and min_compatible_version == 16;
+///   - struct offset passes Rust's `(offset & 4) == 0` bitwise test (not a
+///     true modulo check), mem-reservation offset is 8-byte aligned;
+///   - struct, strings and mem-reservation offsets are all >= 40;
+///   - file has bytes through offset + struct_offset + struct_size and
+///     offset + strings_offset + strings_size.
+/// The parser re-checks the magic (the Rust scanner guarantees it).
+/// Size is the header's total_size (which may exceed the input); confidence
+/// is CONF_MED. Description: `Device tree blob (DTB), version: N, CPU ID: N,
+/// total size: N bytes`.
+namespace bloodwalk
+
+priv fn dtb_bytes(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+pub fn sig_dtb_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("dtb", dtb_bytes([0xD0u8, 0x0Du8, 0xFEu8, 0xEDu8])))
+    t
+}
+
+priv const DTB_HEADER_SIZE: u64 = 40u64
+priv const DTB_EXPECTED_VERSION: u64 = 17u64
+priv const DTB_EXPECTED_COMPAT_VERSION: u64 = 16u64
+
+pub fn sig_dtb_parse(data: [u8], off: u64) -> Option<Hit> {
+    let HEADER_SIZE: u64 = DTB_HEADER_SIZE
+    let EXPECTED_VERSION: u64 = DTB_EXPECTED_VERSION
+    let EXPECTED_COMPAT_VERSION: u64 = DTB_EXPECTED_COMPAT_VERSION
+
+    if !has_bytes(data, off, HEADER_SIZE) { return .None }
+    if !starts_with(data, off, dtb_bytes([0xD0u8, 0x0Du8, 0xFEu8, 0xEDu8])) {
+        return .None
+    }
+
+    let .Some(total_size) = get_u32be(data, off + 4u64) else { return .None }
+    let .Some(struct_offset) = get_u32be(data, off + 8u64) else { return .None }
+    let .Some(strings_offset) = get_u32be(data, off + 12u64) else { return .None }
+    let .Some(mem_offset) = get_u32be(data, off + 16u64) else { return .None }
+    let .Some(version) = get_u32be(data, off + 20u64) else { return .None }
+    let .Some(min_compatible) = get_u32be(data, off + 24u64) else { return .None }
+    let .Some(cpu_id) = get_u32be(data, off + 28u64) else { return .None }
+    let .Some(strings_size) = get_u32be(data, off + 32u64) else { return .None }
+    let .Some(struct_size) = get_u32be(data, off + 36u64) else { return .None }
+
+    if version != EXPECTED_VERSION || min_compatible != EXPECTED_COMPAT_VERSION {
+        return .None
+    }
+    // Rust: (dt_struct_offset & STRUCT_ALIGNMENT) == 0, STRUCT_ALIGNMENT = 4.
+    if (struct_offset & 4u64) != 0u64 { return .None }
+    if mem_offset % 8u64 != 0u64 { return .None }
+    if struct_offset < HEADER_SIZE || strings_offset < HEADER_SIZE || mem_offset < HEADER_SIZE {
+        return .None
+    }
+
+    let struct_end: u64 = off + struct_offset + struct_size
+    let strings_end: u64 = off + strings_offset + strings_size
+    if data.len() < struct_end || data.len() < strings_end { return .None }
+
+    let desc: str = "Device tree blob (DTB), version: ${version}, CPU ID: ${cpu_id}, total size: ${total_size} bytes"
+
+    .Some(Hit {
+        name: "dtb",
+        offset: off,
+        size: total_size,
+        description: desc,
+        confidence: CONF_MED,
+    })
+}

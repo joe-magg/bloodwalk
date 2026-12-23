@@ -1,0 +1,70 @@
+/// Tests for the internal JBOOT SCH2 extractor (extractors/jboot.blood).
+namespace bloodwalk
+
+priv fn jbx_buf(n: u64, fill: u8) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0u64
+    while i < n {
+        v.push(fill)
+        i = i + 1u64
+    }
+    v
+}
+
+/// SCH2 header (40 bytes) + 16 kernel bytes 0x10..0x1f at `base`, then tail.
+priv fn jbx_sch2_valid(base: u64, tail: u64) -> Vec<u8> {
+    let v: Vec<u8> = jbx_buf(base + 40u64 + 16u64 + tail, 0xeeu8)
+    let header: [u8; 40] = [
+        0x24, 0x21, 0x02, 0x02, 0x3c, 0x2b, 0x1a, 0x00,
+        0x10, 0x00, 0x00, 0x00, 0x67, 0xfd, 0xa7, 0xf4,
+        0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+        0x01, 0x00, 0x00, 0x00, 0xaa, 0xbb, 0xcc, 0xdd,
+        0xc3, 0x51, 0x98, 0xc1, 0x28, 0x00, 0x04, 0x00,
+    ]
+    let i: u64 = 0u64
+    while i < 40u64 {
+        v[base + i] = header[i]
+        i = i + 1u64
+    }
+    let k: u64 = 0u64
+    while k < 16u64 {
+        v[base + 40u64 + k] = (0x10u64 + k).to_u8()
+        k = k + 1u64
+    }
+    v
+}
+
+test "ext_jboot_sch2 dry-run validates and writes nothing" {
+    provide { std.sys.MemFs } {
+        let base: u64 = 7u64
+        let buf: Vec<u8> = jbx_sch2_valid(base, 4u64)
+        let r: ExtrResult = ext_jboot_sch2(buf.view_of(), base, 56u64, "/out", true)
+        assert r.success
+        assert r.size == 56u64
+        assert r.out_dir == "/out"
+        assert !(std.sys.Fs.exists("/out/kernel.bin")?)
+    }
+}
+
+test "ext_jboot_sch2 dry=false writes kernel.bin after 40-byte header" {
+    provide { std.sys.MemFs } {
+        let base: u64 = 7u64
+        let buf: Vec<u8> = jbx_sch2_valid(base, 4u64)
+        let r: ExtrResult = ext_jboot_sch2(buf.view_of(), base, 56u64, "/out", false)
+        assert r.success
+        assert r.size == 56u64
+        let data: Vec<u8> = std.sys.Fs.read("/out/kernel.bin")?
+        assert data.len() == 16u64
+        assert data[0u64] == 0x10u8
+        assert data[15u64] == 0x1fu8
+    }
+}
+
+test "ext_jboot_sch2 rejects invalid header" {
+    provide { std.sys.MemFs } {
+        let base: u64 = 7u64
+        let sch2: Vec<u8> = jbx_sch2_valid(base, 4u64)
+        sch2[base + 32u64] = sch2[base + 32u64] ^ 1u8
+        assert !ext_jboot_sch2(sch2.view_of(), base, 56u64, "/out", true).success
+    }
+}

@@ -1,0 +1,357 @@
+/// Scan engine: port of Binwalk 3.1.0 `Binwalk::scan` (src/binwalk.rs) plus the
+/// signature registry. Signature modules live in signatures/*.blood and
+/// register here through `magic_table` and `parse_sig`.
+namespace bloodwalk
+
+priv fn extend_magics(mut t: Vec<Magic>, v: Vec<Magic>) {
+    for m in v.view_of() { t.push(m.clone()) }
+}
+
+/// All magic patterns, in the order of 3.1.0's `magic::patterns()`. The order
+/// is observable: it decides which parser runs first when patterns collide.
+pub fn magic_table() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    extend_magics(mut t, sig_gzip_magics())
+    extend_magics(mut t, sig_deb_magics())
+    extend_magics(mut t, sig_7z_magics())
+    extend_magics(mut t, sig_xz_magics())
+    extend_magics(mut t, sig_tar_magics())
+    extend_magics(mut t, sig_squashfs_magics())
+    extend_magics(mut t, sig_dlob_magics())
+    extend_magics(mut t, sig_lzma_magics())
+    extend_magics(mut t, sig_bzip2_magics())
+    extend_magics(mut t, sig_uimage_magics())
+    extend_magics(mut t, sig_packimg_magics())
+    extend_magics(mut t, sig_crc32_magics())
+    extend_magics(mut t, sig_sha256_magics())
+    extend_magics(mut t, sig_cpio_magics())
+    extend_magics(mut t, sig_iso9660_magics())
+    extend_magics(mut t, sig_linux_kernel_magics())
+    extend_magics(mut t, sig_linux_boot_image_magics())
+    extend_magics(mut t, sig_zstd_magics())
+    extend_magics(mut t, sig_zip_magics())
+    extend_magics(mut t, sig_pchrom_magics())
+    extend_magics(mut t, sig_uefi_pi_volume_magics())
+    extend_magics(mut t, sig_uefi_capsule_magics())
+    extend_magics(mut t, sig_pdf_magics())
+    extend_magics(mut t, sig_elf_magics())
+    extend_magics(mut t, sig_cramfs_magics())
+    extend_magics(mut t, sig_qnx_ifs_magics())
+    extend_magics(mut t, sig_romfs_magics())
+    extend_magics(mut t, sig_ext_magics())
+    extend_magics(mut t, sig_cab_magics())
+    extend_magics(mut t, sig_jffs2_magics())
+    extend_magics(mut t, sig_yaffs_magics())
+    extend_magics(mut t, sig_lz4_magics())
+    extend_magics(mut t, sig_lzop_magics())
+    extend_magics(mut t, sig_pe_magics())
+    extend_magics(mut t, sig_zlib_magics())
+    extend_magics(mut t, sig_gpg_magics())
+    extend_magics(mut t, sig_pem_magics())
+    extend_magics(mut t, sig_chk_magics())
+    extend_magics(mut t, sig_trx_magics())
+    extend_magics(mut t, sig_srecord_magics())
+    extend_magics(mut t, sig_srecord_generic_magics())
+    extend_magics(mut t, sig_android_sparse_magics())
+    extend_magics(mut t, sig_dtb_magics())
+    extend_magics(mut t, sig_ubi_magics())
+    extend_magics(mut t, sig_ubifs_magics())
+    extend_magics(mut t, sig_cfe_magics())
+    extend_magics(mut t, sig_seama_magics())
+    extend_magics(mut t, sig_compressd_magics())
+    extend_magics(mut t, sig_rar_magics())
+    extend_magics(mut t, sig_png_magics())
+    extend_magics(mut t, sig_jpeg_magics())
+    extend_magics(mut t, sig_arcadyan_magics())
+    extend_magics(mut t, sig_copyright_magics())
+    extend_magics(mut t, sig_wind_kernel_magics())
+    extend_magics(mut t, sig_vxworks_symtab_magics())
+    extend_magics(mut t, sig_ecos_magics())
+    extend_magics(mut t, sig_dmg_magics())
+    extend_magics(mut t, sig_riff_magics())
+    extend_magics(mut t, sig_openssl_magics())
+    extend_magics(mut t, sig_lzfse_magics())
+    extend_magics(mut t, sig_mbr_magics())
+    extend_magics(mut t, sig_tplink_magics())
+    extend_magics(mut t, sig_pjl_magics())
+    extend_magics(mut t, sig_jboot_arm_magics())
+    extend_magics(mut t, sig_jboot_stag_magics())
+    extend_magics(mut t, sig_jboot_sch2_magics())
+    extend_magics(mut t, sig_pcapng_magics())
+    extend_magics(mut t, sig_rsa_magics())
+    extend_magics(mut t, sig_gif_magics())
+    extend_magics(mut t, sig_svg_magics())
+    extend_magics(mut t, sig_linux_arm64_boot_image_magics())
+    extend_magics(mut t, sig_fat_magics())
+    extend_magics(mut t, sig_efigpt_magics())
+    extend_magics(mut t, sig_rtk_magics())
+    extend_magics(mut t, sig_aes_sbox_magics())
+    extend_magics(mut t, sig_luks_magics())
+    extend_magics(mut t, sig_tplink_rtos_magics())
+    extend_magics(mut t, sig_binhdr_magics())
+    extend_magics(mut t, sig_autel_magics())
+    extend_magics(mut t, sig_ntfs_magics())
+    extend_magics(mut t, sig_apfs_magics())
+    extend_magics(mut t, sig_btrfs_magics())
+    extend_magics(mut t, sig_wince_magics())
+    t
+}
+
+/// Dispatch a magic match to its signature parser by registry name.
+pub fn parse_sig(name: str, data: [u8], off: u64) -> Option<Hit> {
+    match name {
+        "gzip" => sig_gzip_parse(data, off),
+        "png" => sig_png_parse(data, off),
+        "jpeg" => sig_jpeg_parse(data, off),
+        "zip" => sig_zip_parse(data, off),
+        "elf" => sig_elf_parse(data, off),
+        "pdf" => sig_pdf_parse(data, off),
+        "gif" => sig_gif_parse(data, off),
+        "tarball" => sig_tar_parse(data, off),
+        "xz" => sig_xz_parse(data, off),
+        "bzip2" => sig_bzip2_parse(data, off),
+        "zstd" => sig_zstd_parse(data, off),
+        "7zip" => sig_7z_parse(data, off),
+        "riff" => sig_riff_parse(data, off),
+        "squashfs" => sig_squashfs_parse(data, off),
+        "uimage" => sig_uimage_parse(data, off),
+        "trx" => sig_trx_parse(data, off),
+        "romfs" => sig_romfs_parse(data, off),
+        "cramfs" => sig_cramfs_parse(data, off),
+        "mbr" => sig_mbr_parse(data, off),
+        "arcadyan" => sig_arcadyan_parse(data, off),
+        "pe" => sig_pe_parse(data, off),
+        "copyright" => sig_copyright_parse(data, off),
+        "packimg" => sig_packimg_parse(data, off),
+        "binhdr" => sig_binhdr_parse(data, off),
+        "autel" => sig_autel_parse(data, off),
+        "rtk" => sig_rtk_parse(data, off),
+        "android_sparse" => sig_android_sparse_parse(data, off),
+        "dtb" => sig_dtb_parse(data, off),
+        "cfe" => sig_cfe_parse(data, off),
+        "ecos" => sig_ecos_parse(data, off),
+        "wind_kernel" => sig_wind_kernel_parse(data, off),
+        "qnx_ifs" => sig_qnx_ifs_parse(data, off),
+        "jboot_arm" => sig_jboot_arm_parse(data, off),
+        "jboot_stag" => sig_jboot_stag_parse(data, off),
+        "jboot_sch2" => sig_jboot_sch2_parse(data, off),
+        "linux_kernel" => sig_linux_kernel_parse(data, off),
+        "linux_boot_image" => sig_linux_boot_image_parse(data, off),
+        "linux_arm64_boot_image" => sig_linux_arm64_boot_image_parse(data, off),
+        "vxworks_symtab" => sig_vxworks_symtab_parse(data, off),
+        "uefi_pi_volume" => sig_uefi_pi_volume_parse(data, off),
+        "uefi_capsule" => sig_uefi_capsule_parse(data, off),
+        "efigpt" => sig_efigpt_parse(data, off),
+        "wince" => sig_wince_parse(data, off),
+        "deb" => sig_deb_parse(data, off),
+        "cpio" => sig_cpio_parse(data, off),
+        "iso9660" => sig_iso9660_parse(data, off),
+        "fat" => sig_fat_parse(data, off),
+        "ext" => sig_ext_parse(data, off),
+        "pem_certificate" => sig_pem_certificate_parse(data, off),
+        "pem_public_key" => sig_pem_public_key_parse(data, off),
+        "pem_private_key" => sig_pem_private_key_parse(data, off),
+        "gpg_signed" => sig_gpg_parse(data, off),
+        "openssl" => sig_openssl_parse(data, off),
+        "rsa" => sig_rsa_parse(data, off),
+        "cab" => sig_cab_parse(data, off),
+        "rar" => sig_rar_parse(data, off),
+        "dmg" => sig_dmg_parse(data, off),
+        "pjl" => sig_pjl_parse(data, off),
+        "lzma" => sig_lzma_parse(data, off),
+        "lz4" => sig_lz4_parse(data, off),
+        "lzop" => sig_lzop_parse(data, off),
+        "zlib" => sig_zlib_parse(data, off),
+        "compressd" => sig_compressd_parse(data, off),
+        "apfs" => sig_apfs_parse(data, off),
+        "btrfs" => sig_btrfs_parse(data, off),
+        "ntfs" => sig_ntfs_parse(data, off),
+        "pchrom" => sig_pchrom_parse(data, off),
+        "jffs2" => sig_jffs2_parse(data, off),
+        "yaffs" => sig_yaffs_parse(data, off),
+        "ubi" => sig_ubi_parse(data, off),
+        "ubifs" => sig_ubifs_parse(data, off),
+        "chk" => sig_chk_parse(data, off),
+        "seama" => sig_seama_parse(data, off),
+        "tplink" => sig_tplink_parse(data, off),
+        "tplink_rtos" => sig_tplink_rtos_parse(data, off),
+        "dlob" => sig_dlob_parse(data, off),
+        "crc32" => sig_crc32_parse(data, off),
+        "sha256" => sig_sha256_parse(data, off),
+        "aes_sbox" => sig_aes_sbox_parse(data, off),
+        "luks" => sig_luks_parse(data, off),
+        "svg" => sig_svg_parse(data, off),
+        "pcapng" => sig_pcapng_parse(data, off),
+        "srecord" => sig_srecord_parse(data, off),
+        "srecord_generic" => sig_srecord_generic_parse(data, off),
+        "lzfse" => sig_lzfse_parse(data, off),
+        _ => .None,
+    }
+}
+
+priv fn magic_named(name: str, pat: Vec<u8>, short: bool, magic_offset: u64) -> Magic {
+    Magic { name: name.clone(), pat: pat.clone(), short: short, magic_offset: magic_offset }
+}
+
+pub fn mk_magic(name: str, bytes: Vec<u8>) -> Magic {
+    magic_named(name, bytes, false, 0)
+}
+
+pub fn mk_short_magic(name: str, bytes: Vec<u8>, magic_offset: u64) -> Magic {
+    magic_named(name, bytes, true, magic_offset)
+}
+
+pub fn pat_of(bytes: Vec<u8>) -> Vec<u8> { bytes.clone() }
+
+fn sort_by_offset(move hits: Vec<Hit>) -> Vec<Hit> {
+    let n: u64 = hits.len()
+    let i: u64 = 1
+    while i < n {
+        let key: Hit = hits[i].clone()
+        let j: u64 = i
+        while j > 0u64 && hits[j - 1u64].offset > key.offset {
+            hits[j] = hits[j - 1u64].clone()
+            j = j - 1u64
+        }
+        hits[j] = key
+        i = i + 1u64
+    }
+    hits
+}
+
+/// Port of `include_signature`: an include list wins over an exclude list, and
+/// names compare case-insensitively.
+pub fn sig_allowed(name: str, include: [str], exclude: [str]) -> bool {
+    let lname: str = ascii_lower(name)
+    if include.len() > 0u64 {
+        for n in include { if ascii_lower(n) == lname { return true } }
+        return false
+    }
+    for n in exclude { if ascii_lower(n) == lname { return false } }
+    true
+}
+
+/// Scanner configuration, built once per run and shared by every file:
+/// `patterns` feed the automaton, `shorts` only match at a fixed offset.
+pub struct ScanState {
+    shorts: Vec<Magic>
+    patterns: Vec<Magic>
+    ac: AcState
+    signature_count: u64
+}
+
+/// Port of the signature loading loop in `Binwalk::configure`. Under
+/// `search_all`, short patterns are searched for everywhere like any other.
+pub fn scan_state_new(include: [str], exclude: [str], search_all: bool) -> ScanState {
+    let shorts: Vec<Magic> = Vec.new<Magic>()
+    let patterns: Vec<Magic> = Vec.new<Magic>()
+    let names: Set<str> = Set.new<str>()
+    let all: Vec<Magic> = magic_table()
+    for m in all.view_of() {
+        if !sig_allowed(m.name, include, exclude) { continue }
+        names.insert(m.name.clone())
+        if m.short && !search_all {
+            shorts.push(m.clone())
+        } else {
+            patterns.push(Magic { name: m.name.clone(), pat: m.pat.clone(), short: false, magic_offset: m.magic_offset })
+        }
+    }
+    let ac: AcState = ac_build(patterns.view_of())
+    ScanState { shorts: shorts, patterns: patterns, ac: ac, signature_count: names.len() }
+}
+
+/// Full scan: port of Binwalk::scan. `include`/`exclude` are signature
+/// name filters (empty include = all allowed).
+pub fn scan(data: [u8], include: [str], exclude: [str], search_all: bool) -> Vec<Hit> {
+    scan_with(scan_state_new(include, exclude, search_all), data)
+}
+
+pub fn scan_with(state: ScanState, data: [u8]) -> Vec<Hit> {
+    let hits: Vec<Hit> = Vec.new<Hit>()
+    let available: u64 = data.len()
+    let next_valid: u64 = 0u64
+
+    // Short signatures: only at their fixed offset from the start of the file,
+    // and (upstream quirk) only if data extends past the magic bytes. Only the
+    // first valid pattern of each signature counts.
+    let done: str = ""
+    for m in state.shorts.view_of() {
+        if m.name == done { continue }
+        if available <= m.magic_offset + m.pat.len() { continue }
+        if !starts_with(data, m.magic_offset, m.pat.view_of()) { continue }
+        if parse_sig(m.name, data, m.magic_offset) is .Some(hit) {
+            if hit.confidence >= CONF_HIGH { next_valid = hit.offset + hit.size }
+            done = m.name.clone()
+            hits.push(hit.clone())
+        }
+    }
+
+    // Overlapping search. Matches arrive ordered by where they *end*, and every
+    // pattern ending at a byte is tried. A confident hit of known size restarts
+    // the automaton just past that hit; the outer loop ends once a pass makes
+    // no forward progress.
+    let started: bool = false
+    let prev_valid: u64 = 0u64
+    while next_valid < available && (!started || next_valid > prev_valid) {
+        started = true
+        prev_valid = next_valid
+        let i: u64 = next_valid
+        let node: u64 = 0u64
+        let restart: bool = false
+        while !restart {
+            let (at, reached): (u64, u64) = ac_advance(data, state.ac, i, node)
+            if at >= available { break }
+            node = reached
+            i = at + 1u64
+            for pi in state.ac.out[node].view_of() {
+                let moff: u64 = i - state.ac.pat_len[pi]
+                let found: Option<Hit> = parse_sig(state.patterns[pi].name, data, moff)
+                let .Some(hit) = found else { continue }
+                if hit.size > available || hit.offset > available - hit.size { continue }
+                let end: u64 = hit.offset + hit.size
+                let skip: bool = hit.confidence >= CONF_MED && hit.size > 0u64
+                hits.push(hit.clone())
+                if skip {
+                    next_valid = end
+                    restart = true
+                    break
+                }
+            }
+        }
+    }
+
+    fill_unknown_sizes(resolve_conflicts(sort_by_offset(move hits), available), available)
+}
+
+/// Drop hits that share an offset with, or fall inside, a hit already kept.
+/// Deviation: 3.1.0 orders equal offsets by a random UUID, so its choice
+/// between equal-confidence hits at one offset is arbitrary; ours is stable.
+priv fn resolve_conflicts(sorted: Vec<Hit>, available: u64) -> Vec<Hit> {
+    let out: Vec<Hit> = Vec.new<Hit>()
+    let next_valid: u64 = 0u64
+    for h in sorted.view_of() {
+        let n: u64 = out.len()
+        if n > 0u64 && out[n - 1u64].offset == h.offset {
+            if h.confidence <= out[n - 1u64].confidence { continue }
+            let _ = out.pop() ?? h.clone()
+        } else if h.offset < next_valid {
+            continue
+        }
+        if h.offset > available || h.size > available - h.offset { continue }
+        if h.confidence >= CONF_MED { next_valid = h.offset + h.size }
+        out.push(h.clone())
+    }
+    out
+}
+
+/// A hit of unknown size runs to the next medium+ confidence hit, or EOF.
+priv fn fill_unknown_sizes(move hits: Vec<Hit>, available: u64) -> Vec<Hit> {
+    let next_off: u64 = available
+    let i: u64 = hits.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if hits[i].size == 0u64 { hits[i].size = next_off - hits[i].offset }
+        if hits[i].confidence >= CONF_MED { next_off = hits[i].offset }
+    }
+    hits
+}

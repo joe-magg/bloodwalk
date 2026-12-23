@@ -1,0 +1,43 @@
+/// RIFF image extractor: port of Binwalk 3.1.0 extractors/riff.rs.
+///
+/// Tier: internal. `do_not_recurse = true` (Rust's riff_extractor sets it).
+/// Validates with the 3.1.0 `sig_riff_parse` semantics (16-byte header,
+/// "RIFF" magic1, "WEBP" magic2, UTF-8-trimmed 3-byte chunk_type at 12..15,
+/// total size = file_size + 8).
+///
+/// Output naming mirrors 3.1.0: `video.wav` when the parsed chunk_type is
+/// exactly "WAVE", otherwise `image.riff`. Under 3.1.0 semantics chunk_type
+/// is at most 3 bytes, so an accepted header can never equal "WAVE"; accepted
+/// files always carve to `image.riff` (the WAVE branch is kept for source
+/// fidelity).
+///
+/// `dry=true` validates and reports `size` without writing.
+/// `dry=false` carves `size` bytes from `off`; if the declared size extends
+/// past EOF dry-run still succeeds while wet carving fails through
+/// `carve_slice` (mirroring `chroot.carve_file` returning false).
+namespace bloodwalk
+
+pub fn ext_riff(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+    let _ = size
+    let fail: ExtrResult = ExtrResult { success: false, size: 0u64, out_dir: outdir.clone(), do_not_recurse: true }
+
+    let hit_opt: Option<Hit> = sig_riff_parse(data, off)
+    let .Some(hit) = hit_opt else { return fail }
+    let total_size: u64 = hit.size
+
+    if dry {
+        return ExtrResult { success: true, size: total_size, out_dir: outdir.clone(), do_not_recurse: true }
+    }
+
+    // 3.1.0 compares the trimmed chunk_type string (bytes 12..15) to "WAVE".
+    let is_wave: bool = try {
+        let raw: [u8] = data[off + 12u64..off + 15u64]
+        let s: str = std.text.from_utf8_slice(raw)?
+        s.trim() == "WAVE"
+    } catch {
+        std.Malformed { .. } => false,
+    }
+    let out_name: str = if is_wave { "video.wav" } else { "image.riff" }
+    let wrote: bool = carve_slice(outdir, out_name, data, off, total_size)
+    ExtrResult { success: wrote, size: total_size, out_dir: outdir.clone(), do_not_recurse: true }
+}

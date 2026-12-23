@@ -1,0 +1,237 @@
+/// PEM certificate / public key / private key: port of binwalk signatures/pem.rs
+/// (+ extractors/pem.rs get_pem_size dry-run).
+///
+/// Rust registers one parser for all three registry names; here each registry
+/// name has its own parse fn and they share the common validation path.
+///
+/// Match validation (Rust pem_parser): the first MIN_PEM_LEN=26 bytes at the
+/// match offset must equal the first 26 bytes of one of the registered magics
+/// for the type (the magic itself is longer for several key headers). The
+/// description is the corresponding PEM_*_DESCRIPTION.
+///
+/// Size (Rust extractor get_pem_size, invoked by the parser dry-run): scan
+/// from the match offset for the earliest occurrence of any of the seven END
+/// markers (PUBLIC KEY, CERTIFICATE, PRIVATE KEY, EC/RSA/DSA PRIVATE KEY,
+/// OPENSSH PRIVATE KEY); size = marker start + marker length, plus any
+/// immediately following CR/LF bytes. As in Rust, the END marker is not
+/// required to match the BEGIN type.
+///
+/// The slice is then validated like decode_pem_data: it must be valid UTF-8,
+/// contain at least one base64 line between the first two lines beginning
+/// with "--", and that concatenated text must be canonical standard base64
+/// (base64 crate BASE64_STANDARD: length multiple of 4, canonical padding,
+/// zero trailing bits). Confidence is CONFIDENCE_HIGH; size is pem_size.
+namespace bloodwalk
+
+pub fn sig_pem_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("pem_certificate", std.bytes.of_str("-----BEGIN CERTIFICATE-----")))
+    t.push(mk_magic("pem_public_key", std.bytes.of_str("-----BEGIN PUBLIC KEY-----")))
+    t.push(mk_magic("pem_private_key", std.bytes.of_str("-----BEGIN PRIVATE KEY-----")))
+    t.push(mk_magic("pem_private_key", std.bytes.of_str("-----BEGIN EC PRIVATE KEY-----")))
+    t.push(mk_magic("pem_private_key", std.bytes.of_str("-----BEGIN RSA PRIVATE KEY-----")))
+    t.push(mk_magic("pem_private_key", std.bytes.of_str("-----BEGIN DSA PRIVATE KEY-----")))
+    t.push(mk_magic("pem_private_key", std.bytes.of_str("-----BEGIN OPENSSH PRIVATE KEY-----")))
+    t
+}
+
+/// True when the 26 bytes at off equal the first 26 bytes of magic.
+priv fn pem_prefix26_is(data: [u8], off: u64, magic: str) -> bool {
+    if !has_bytes(data, off, 26u64) { return false }
+    let mb: Vec<u8> = std.bytes.of_str(magic)
+    if mb.len() < 26u64 { return false }
+    let i: u64 = 0u64
+    while i < 26u64 {
+        if data[off + i] != mb[i] { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn pem_is_certificate(data: [u8], off: u64) -> bool {
+    pem_prefix26_is(data, off, "-----BEGIN CERTIFICATE-----")
+}
+
+priv fn pem_is_public(data: [u8], off: u64) -> bool {
+    if pem_prefix26_is(data, off, "-----BEGIN PUBLIC KEY-----") { return true }
+    false
+}
+
+priv fn pem_is_private(data: [u8], off: u64) -> bool {
+    if pem_prefix26_is(data, off, "-----BEGIN PRIVATE KEY-----") { return true }
+    if pem_prefix26_is(data, off, "-----BEGIN EC PRIVATE KEY-----") { return true }
+    if pem_prefix26_is(data, off, "-----BEGIN RSA PRIVATE KEY-----") { return true }
+    if pem_prefix26_is(data, off, "-----BEGIN DSA PRIVATE KEY-----") { return true }
+    if pem_prefix26_is(data, off, "-----BEGIN OPENSSH PRIVATE KEY-----") { return true }
+    false
+}
+
+/// Port of extractors/pem.rs get_pem_size: earliest END marker from off,
+/// plus trailing CR/LF bytes.
+priv fn pem_find_size(data: [u8], off: u64) -> Option<u64> {
+    if off >= data.len() { return .None }
+    let markers: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    markers.push(std.bytes.of_str("-----END PUBLIC KEY-----"))
+    markers.push(std.bytes.of_str("-----END CERTIFICATE-----"))
+    markers.push(std.bytes.of_str("-----END PRIVATE KEY-----"))
+    markers.push(std.bytes.of_str("-----END EC PRIVATE KEY-----"))
+    markers.push(std.bytes.of_str("-----END RSA PRIVATE KEY-----"))
+    markers.push(std.bytes.of_str("-----END DSA PRIVATE KEY-----"))
+    markers.push(std.bytes.of_str("-----END OPENSSH PRIVATE KEY-----"))
+
+    let from: u64 = off
+    while find_from(data, from, b"-----END ") is .Some(i) {
+        for m in markers.view_of() {
+            if starts_with(data, i, m.view_of()) {
+                let pem_size0: u64 = (i - off) + m.len()
+                let pem_size: u64 = pem_size0
+                // Include trailing newline characters in the reported size.
+                let nl: u64 = pem_size
+                while off + nl < data.len() {
+                    let b: u8 = data[off + nl]
+                    if b == 0x0Du8 || b == 0x0Au8 {
+                        nl = nl + 1u64
+                    } else {
+                        break
+                    }
+                }
+                return .Some(nl)
+            }
+        }
+        from = i + 1u64
+    }
+    .None
+}
+
+/// Standard base64 alphabet value, or None for non-alphabet bytes.
+priv fn pem_b64_value(b: u8) -> Option<u64> {
+    if b >= 0x41u8 && b <= 0x5Au8 {
+        return .Some((b - 0x41u8).to_u64())
+    }
+    if b >= 0x61u8 && b <= 0x7Au8 {
+        return .Some((b - 0x61u8).to_u64() + 26u64)
+    }
+    if b >= 0x30u8 && b <= 0x39u8 {
+        return .Some((b - 0x30u8).to_u64() + 52u64)
+    }
+    if b == 0x2Bu8 { return .Some(62u64) }
+    if b == 0x2Fu8 { return .Some(63u64) }
+    .None
+}
+
+/// Canonical BASE64_STANDARD validation (matches base64 crate decode).
+priv fn pem_b64_valid(bs: [u8]) -> bool {
+    let n: u64 = bs.len()
+    if n == 0u64 { return false }
+    if n % 4u64 != 0u64 { return false }
+    let pad: u64 = 0u64
+    if bs[n - 1u64] == 0x3Du8 { pad = pad + 1u64 }
+    if n >= 2u64 && bs[n - 2u64] == 0x3Du8 { pad = pad + 1u64 }
+    if pad > 2u64 { return false }
+    let data_len: u64 = n - pad
+    let i: u64 = 0u64
+    while i < data_len {
+        let b: u8 = bs[i]
+        if b == 0x3Du8 { return false }
+        let v = pem_b64_value(b)
+        if v.is_none() { return false }
+        i = i + 1u64
+    }
+    // Padding bytes (the final pad positions) must all be '=' (already true
+    // by construction above); ensure no stray '=' after data.
+    let j: u64 = data_len
+    while j < n {
+        if bs[j] != 0x3Du8 { return false }
+        j = j + 1u64
+    }
+    if pad == 1u64 {
+        let v: u64 = match pem_b64_value(bs[data_len - 1u64]) {
+            .Some(x) => x,
+            .None => return false,
+        }
+        if (v & 3u64) != 0u64 { return false }
+    } else if pad == 2u64 {
+        let v: u64 = match pem_b64_value(bs[data_len - 1u64]) {
+            .Some(x) => x,
+            .None => return false,
+        }
+        if (v & 15u64) != 0u64 { return false }
+    }
+    true
+}
+
+/// Port of decode_pem_data: UTF-8 check, collect lines between the first two
+/// "--" lines, then validate the concatenated base64.
+priv fn pem_decode_ok(data: [u8], off: u64, size: u64) -> bool {
+    if off > data.len() || size > data.len() - off { return false }
+    let pem_region: [u8] = data[off..off + size]
+    let _u: str = try { std.text.from_utf8_slice(pem_region)? } catch {
+        std.Malformed { .. } => { return false },
+    }
+    let b64: Vec<u8> = Vec.new<u8>()
+    let delim: u64 = 0u64
+    let len: u64 = size
+    let pos: u64 = 0u64
+    while pos < len {
+        let nl: u64 = len
+        let scan: u64 = pos
+        let found_nl: bool = false
+        while scan < len {
+            if pem_region[scan] == 0x0Au8 {
+                nl = scan
+                found_nl = true
+                break
+            }
+            scan = scan + 1u64
+        }
+        let line_end0: u64 = nl
+        let line_end: u64 = line_end0
+        // Rust str::lines strips CR only as part of a CRLF terminator.
+        if found_nl && line_end > pos && pem_region[line_end - 1u64] == 0x0Du8 {
+            line_end = line_end - 1u64
+        }
+        let is_delim: bool = line_end >= pos + 2u64
+            && pem_region[pos] == 0x2Du8 && pem_region[pos + 1u64] == 0x2Du8
+        if is_delim {
+            delim = delim + 1u64
+            if delim == 2u64 { break }
+        } else {
+            let j: u64 = pos
+            while j < line_end {
+                b64.push(pem_region[j])
+                j = j + 1u64
+            }
+        }
+        if found_nl { pos = nl + 1u64 } else { pos = len }
+    }
+    pem_b64_valid(b64.view_of())
+}
+
+priv fn pem_make_hit(data: [u8], off: u64, name: str, description: str) -> Option<Hit> {
+    let sz_opt: Option<u64> = pem_find_size(data, off)
+    let .Some(pem_size) = sz_opt else { return .None }
+    if !pem_decode_ok(data, off, pem_size) { return .None }
+    .Some(Hit {
+        name: name.clone(),
+        offset: off,
+        size: pem_size,
+        description: description.clone(),
+        confidence: CONF_HIGH,
+        declined: off == 0u64 && pem_size == data.len(),
+    })
+}
+
+pub fn sig_pem_certificate_parse(data: [u8], off: u64) -> Option<Hit> {
+    if !pem_is_certificate(data, off) { return .None }
+    pem_make_hit(data, off, "pem_certificate", "PEM certificate")
+}
+
+pub fn sig_pem_public_key_parse(data: [u8], off: u64) -> Option<Hit> {
+    if !pem_is_public(data, off) { return .None }
+    pem_make_hit(data, off, "pem_public_key", "PEM public key")
+}
+
+pub fn sig_pem_private_key_parse(data: [u8], off: u64) -> Option<Hit> {
+    if !pem_is_private(data, off) { return .None }
+    pem_make_hit(data, off, "pem_private_key", "PEM private key")
+}

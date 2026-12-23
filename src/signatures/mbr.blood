@@ -1,0 +1,117 @@
+/// MBR: port of binwalk signatures/mbr.rs (+ structures/mbr.rs and the
+/// validation/size dry-run from extractors/mbr.rs).
+///
+/// Registration in Binwalk magic.rs is `short: true`, `magic_offset: 0x01FE`
+/// (0x55 0xAA at +510 from the start of the file). Binwalk's parser only
+/// accepts `offset == MAGIC_OFFSET`, rewinds `result.offset` to 0, validates
+/// the partition table, and reports the total image size computed from the
+/// farthest in-bounds partition end.
+namespace bloodwalk
+
+pub const SIG_MBR_MAGIC_OFFSET: u64 = 510u64
+
+priv fn sig_mbr_magic_bytes() -> Vec<u8> {
+    let p: Vec<u8> = Vec.new<u8>()
+    p.push(0x55u8)
+    p.push(0xaau8)
+    p
+}
+
+pub fn sig_mbr_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_short_magic("mbr", sig_mbr_magic_bytes(), SIG_MBR_MAGIC_OFFSET))
+    t
+}
+
+priv fn sig_mbr_partition_name(os_type: u8) -> str {
+    if os_type == 0x07u8 { return "NTFS_IFS_HPFS_exFAT" }
+    if os_type == 0x0bu8 || os_type == 0x0cu8 { return "FAT32" }
+    if os_type == 0x43u8 || os_type == 0x83u8 { return "Linux" }
+    if os_type == 0x4du8 { return "QNX Primary Volume" }
+    if os_type == 0x4eu8 { return "QNX Secondary Volume" }
+    if os_type == 0x81u8 { return "Minix" }
+    if os_type == 0x8eu8 { return "Linux LVM" }
+    if os_type == 0x96u8 { return "ISO-9660" }
+    if os_type == 0xb1u8 || os_type == 0xb2u8 || os_type == 0xb3u8 {
+        return "QNXv6 File System"
+    }
+    if os_type == 0xeeu8 { return "EFI GPT Protective" }
+    if os_type == 0xefu8 { return "EFI System Partition" }
+    "Unknown"
+}
+
+pub fn sig_mbr_parse(data: [u8], off: u64) -> Option<Hit> {
+    // Binwalk: signature only matches at MAGIC_OFFSET; rewind to format start.
+    if off != SIG_MBR_MAGIC_OFFSET { return .None }
+    if !starts_with(data, SIG_MBR_MAGIC_OFFSET, sig_mbr_magic_bytes().view_of()) {
+        return .None
+    }
+    let base: u64 = 0u64
+    let remaining: u64 = data.len() - base
+
+    let partition_table_offset: u64 = 446u64
+    let partition_entry_size: u64 = 16u64
+    let partition_count: u64 = 4u64
+    let block_size: u64 = 512u64
+    let min_image_size: u64 = block_size * 2u64
+
+    // structures::mbr::parse_mbr_image requires the whole 64-byte table.
+    if !has_bytes(data, base + partition_table_offset, partition_entry_size * partition_count) {
+        return .None
+    }
+
+    let names: Vec<str> = Vec.new<str>()
+    let image_size: u64 = 0u64
+    let i: u64 = 0u64
+    while i < partition_count {
+        let entry: u64 = base + partition_table_offset + i * partition_entry_size
+        let .Some(status) = get_u8(data, entry) else { return .None }
+        let .Some(os_type) = get_u8(data, entry + 4u64) else { return .None }
+        let .Some(lba_start) = get_u32le(data, entry + 8u64) else { return .None }
+        let .Some(lba_size) = get_u32le(data, entry + 12u64) else { return .None }
+
+        // OS type of zero or LBA size of 0 can be ignored.
+        if os_type != 0u8 || lba_size != 0u64 {
+            // Only status 0x00 or 0x80 entries are considered valid; others
+            // are silently skipped (not a hard parse error in Binwalk).
+            if status == 0u8 || status == 0x80u8 {
+                let start: u64 = lba_start * block_size
+                let part_size: u64 = lba_size * block_size
+                let end: u64 = start + part_size
+
+                // Out-of-bounds partitions are ignored.
+                if end <= remaining {
+                    if start != 0u64 {
+                        names.push(sig_mbr_partition_name(os_type))
+                    }
+                    if end > image_size {
+                        image_size = end
+                    }
+                }
+            }
+        }
+        i = i + 1u64
+    }
+
+    // At least one valid partition and image size above the 2-block minimum.
+    if names.len() == 0u64 { return .None }
+    if image_size <= min_image_size { return .None }
+
+    // extractor dry-run: reported size must not extend beyond EOF.
+    if remaining < image_size { return .None }
+
+    let description: str = "DOS Master Boot Record"
+    for name in names.view_of() {
+        description.push(", partition: ")
+        description.push(name.clone())
+    }
+    description.push(", image size: ${image_size} bytes")
+
+    return .Some(Hit {
+        name: "mbr",
+        offset: base,
+        size: image_size,
+        description: description,
+        confidence: CONF_MED,
+    })
+}

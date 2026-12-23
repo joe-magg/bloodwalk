@@ -1,0 +1,305 @@
+/// Seeded property tests for bloodwalk reader helpers and scan-level invariants.
+/// Uses pkg/verify (`verify.property`) over `std.Tape`; trials are modest so the
+/// default 8-seed sweep finishes quickly.
+namespace bloodwalk
+
+priv fn pr_opt_u64_eq(got: Option<u64>, want: u64) -> bool {
+    match got {
+        .Some(v) => v == want,
+        .None => false,
+    }
+}
+
+test "reader u32/u64/u24 getters round-trip seeded LE and BE encodings" (seed: u64) {
+    verify.property(
+        name: "reader_int_roundtrip",
+        seed: seed.wrapping_mul(0x9E3779B97F4A7C15u64).wrapping_add(1u64),
+        trials: 300u64,
+        shrink_replays: 64u64,
+    ) { mut t =>
+        let v32: u32 = t.draw<u32>()
+        let v64: u64 = t.draw<u64>()
+        let v24raw: u32 = t.draw<u32>()
+        let x32: u64 = v32.to_u64()
+        let x64: u64 = v64
+        let x24: u64 = v24raw.to_u64() % 16777216u64
+
+        // 2-byte prefix so every decode runs at a nonzero offset.
+        let b: Vec<u8> = Vec.new<u8>()
+        b.push(0xAAu8)
+        b.push(0x55u8)
+
+        // u32 LE
+        b.push((x32 % 256u64).to_u8())
+        b.push(((x32 / 256u64) % 256u64).to_u8())
+        b.push(((x32 / 65536u64) % 256u64).to_u8())
+        b.push(((x32 / 16777216u64) % 256u64).to_u8())
+        // u32 BE
+        b.push(((x32 / 16777216u64) % 256u64).to_u8())
+        b.push(((x32 / 65536u64) % 256u64).to_u8())
+        b.push(((x32 / 256u64) % 256u64).to_u8())
+        b.push((x32 % 256u64).to_u8())
+        // u64 LE
+        let k: u64 = 0u64
+        while k < 8u64 {
+            let shift: u64 = k * 8u64
+            b.push(((x64 >> shift) % 256u64).to_u8())
+            k = k + 1u64
+        }
+        // u64 BE
+        k = 0u64
+        while k < 8u64 {
+            let shift: u64 = (7u64 - k) * 8u64
+            b.push(((x64 >> shift) % 256u64).to_u8())
+            k = k + 1u64
+        }
+        // u24 LE
+        let off24: u64 = b.len()
+        b.push((x24 % 256u64).to_u8())
+        b.push(((x24 / 256u64) % 256u64).to_u8())
+        b.push(((x24 / 65536u64) % 256u64).to_u8())
+        // u24 BE
+        let off24be: u64 = b.len()
+        b.push(((x24 / 65536u64) % 256u64).to_u8())
+        b.push(((x24 / 256u64) % 256u64).to_u8())
+        b.push((x24 % 256u64).to_u8())
+
+        let data: [u8] = b.view_of()
+        if !pr_opt_u64_eq(get_u32le(data, 2u64), x32) { return false }
+        if !pr_opt_u64_eq(get_u32be(data, 6u64), x32) { return false }
+        if !pr_opt_u64_eq(get_u64le(data, 10u64), x64) { return false }
+        if !pr_opt_u64_eq(get_u64be(data, 18u64), x64) { return false }
+        if !pr_opt_u64_eq(get_u24le(data, off24), x24) { return false }
+        if !pr_opt_u64_eq(get_u24be(data, off24be), x24) { return false }
+        true
+    }
+}
+
+/// Table-free MSB-first CRC32 reference (IEEE polynomial 0x04C11DB7).
+/// Bit-reverses each input byte and performs polynomial long division from the
+/// top bit, which is mathematically identical to the reflected LSB-first form
+/// used by reader.crc32, but written independently.
+priv fn pr_crc32_msb(data: [u8], off: u64, n: u64) -> u64 {
+    let crc: u64 = 4294967295u64
+    let i: u64 = 0u64
+    while i < n {
+        let b: u64 = data[off + i].to_u64()
+        let rev: u64 = 0u64
+        let k: u64 = 0u64
+        while k < 8u64 {
+            rev = (rev << 1u64) | ((b >> k) & 1u64)
+            k = k + 1u64
+        }
+        crc = crc ^ (rev << 24u64)
+        let j: u64 = 0u64
+        while j < 8u64 {
+            if (crc & 2147483648u64) != 0u64 {
+                crc = ((crc << 1u64) & 4294967295u64) ^ 0x04C11DB7u64
+            } else {
+                crc = (crc << 1u64) & 4294967295u64
+            }
+            j = j + 1u64
+        }
+        i = i + 1u64
+    }
+    let fin: u64 = crc ^ 4294967295u64
+    let rev32: u64 = 0u64
+    let k: u64 = 0u64
+    while k < 32u64 {
+        rev32 = (rev32 << 1u64) | ((fin >> k) & 1u64)
+        k = k + 1u64
+    }
+    rev32
+}
+
+test "crc32 known vectors and bounds behavior" {
+    let v: Vec<u8> = std.bytes.of_str("123456789")
+    assert crc32(v.view_of(), 0u64, 9u64) == 0xCBF43926u64
+    assert crc32(v.view_of(), 0u64, 0u64) == 0u64
+    assert crc32(v.view_of(), 9u64, 0u64) == 0u64
+    assert crc32(v.view_of(), 0u64, 10u64) == 0u64 // out of range -> 0
+    assert adler32(v.view_of(), 0u64, 9u64) == 0x091E01DEu64
+}
+
+test "reader.crc32 matches independent MSB-first reference on seeded bytes" (seed: u64) {
+    verify.property(
+        name: "crc32_reference",
+        seed: seed.wrapping_mul(0x9E3779B97F4A7C15u64).wrapping_add(3u64),
+        trials: 300u64,
+        shrink_replays: 64u64,
+    ) { mut t =>
+        let n: u64 = t.uint_span(0u64, 48u64)
+        let b: Vec<u8> = Vec.new<u8>()
+        b.push(0x12u8)
+        b.push(0x34u8)
+        let i: u64 = 0u64
+        while i < n {
+            b.push(t.draw<u8>())
+            i = i + 1u64
+        }
+        let data: [u8] = b.view_of()
+        crc32(data, 2u64, n) == pr_crc32_msb(data, 2u64, n)
+    }
+}
+
+priv fn pr_push_token(mut b: Vec<u8>, tok: [u8]) {
+    let i: u64 = 0u64
+    while i < tok.len() {
+        b.push(tok[i])
+        i = i + 1u64
+    }
+}
+
+/// Validate the scan post-pass invariants for one result vector.
+priv fn pr_scan_invariants(buf: [u8], search_all: bool, mut t: std.Tape) -> bool {
+    let none: Vec<str> = Vec.new<str>()
+    let hits: Vec<Hit> = scan(buf, none.view_of(), none.view_of(), search_all)
+    let n: u64 = hits.len()
+    let len: u64 = buf.len()
+    let i: u64 = 0u64
+    while i < n {
+        let h: Hit = hits[i].clone()
+        // Sorted by offset, non-decreasing.
+        if i > 0u64 {
+            let prev: Hit = hits[i - 1u64].clone()
+            if prev.offset > h.offset {
+                t.show("unsorted_i", i)
+                t.show("prev_offset", prev.offset)
+                t.show("offset", h.offset)
+                return false
+            }
+        }
+        // Every hit fits within the buffer: offset + size <= len.
+        if h.offset > len || h.size > len - h.offset {
+            t.show("oob_i", i)
+            t.show("offset", h.offset)
+            t.show("size", h.size)
+            t.show("len", len)
+            return false
+        }
+        i = i + 1u64
+    }
+    // Post-pass conflict guarantee (matching upstream Rust scan): after a
+    // medium/high-confidence hit, no later medium/high hit starts inside
+    // its span. Low-confidence hits MAY lie inside a filled zero-size span
+    // (verified against Binwalk HEAD: ELF size-0 MED hit filled over a
+    // RAR LOW hit, both retained).
+    i = 0u64
+    while i < n {
+        let hi: Hit = hits[i].clone()
+        if hi.confidence >= CONF_MED {
+            let span_end: u64 = hi.offset + hi.size
+            let j: u64 = i + 1u64
+            while j < n {
+                let hj: Hit = hits[j].clone()
+                if hj.offset < span_end && hj.confidence >= CONF_MED {
+                    t.show("overlap_i", i)
+                    t.show("overlap_j", j)
+                    t.show("i_offset", hi.offset)
+                    t.show("i_size", hi.size)
+                    t.show("i_conf", hi.confidence)
+                    t.show("i_name", hi.name)
+                    t.show("j_offset", hj.offset)
+                    t.show("j_conf", hj.confidence)
+                    t.show("j_name", hj.name)
+                    return false
+                }
+                j = j + 1u64
+            }
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+test "scan invariants hold on magic-biased random buffers" (seed: u64) {
+    // Valid minimal ELF64: parser confidence is MED and reported size is 0,
+    // which stresses zero-size post-pass behavior alongside other hits.
+    let elf: Vec<u8> = [
+        0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0x02u8, 0x01u8, 0x01u8, 0x03u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x02u8, 0x00u8, 0x3eu8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x40u8, 0x00u8, 0x38u8, 0x00u8,
+        0x00u8, 0x00u8, 0x40u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+    ]
+    let tokens: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    tokens.push([0x1fu8, 0x8bu8, 0x08u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8])
+    tokens.push([0x50u8, 0x4bu8, 0x03u8, 0x04u8, 0x14u8, 0x00u8, 0x00u8, 0x00u8])
+    tokens.push([0xffu8, 0xd8u8, 0xffu8, 0xe0u8, 0x00u8, 0x10u8, 0x4au8, 0x46u8, 0x49u8, 0x46u8, 0x00u8])
+    tokens.push([0x89u8, 0x50u8, 0x4eu8, 0x47u8, 0x0du8, 0x0au8, 0x1au8, 0x0au8, 0x00u8, 0x00u8, 0x00u8, 0x0du8, 0x49u8, 0x48u8, 0x44u8, 0x52u8])
+    tokens.push([0xfdu8, 0x37u8, 0x7au8, 0x58u8, 0x5au8, 0x00u8, 0x00u8, 0x01u8])
+    tokens.push([0x68u8, 0x73u8, 0x71u8, 0x73u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8])
+    tokens.push([0x27u8, 0x05u8, 0x19u8, 0x56u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8])
+    tokens.push([0x42u8, 0x5au8, 0x68u8, 0x31u8, 0x31u8, 0x41u8, 0x59u8, 0x26u8, 0x53u8, 0x59u8])
+    tokens.push([0x2du8, 0x72u8, 0x6fu8, 0x6du8, 0x31u8, 0x66u8, 0x73u8, 0x2du8])
+    tokens.push([0x4du8, 0x5au8, 0x90u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x04u8, 0x00u8, 0x00u8, 0x00u8, 0xffu8, 0xffu8, 0x00u8, 0x00u8])
+    tokens.push(elf)
+    let ntok: u64 = tokens.len()
+    verify.property(
+        name: "scan_invariants_magic_bias",
+        seed: seed.wrapping_mul(0x9E3779B97F4A7C15u64).wrapping_add(5u64),
+        trials: 200u64,
+        shrink_replays: 128u64,
+    ) { mut t =>
+        let target: u64 = t.uint_span(0u64, 96u64)
+        let b: Vec<u8> = Vec.new<u8>()
+        while b.len() < target {
+            let pick: u64 = t.pick(10u64)
+            if pick < 6u64 {
+                let tok: Vec<u8> = tokens[t.pick(ntok)].clone()
+                for x in tok.view_of() { b.push(x) }
+            } else if pick == 6u64 {
+                b.push(0x1fu8)
+            } else if pick == 7u64 {
+                b.push(0x8bu8)
+            } else if pick == 8u64 {
+                b.push(0xffu8)
+            } else {
+                b.push(t.draw<u8>())
+            }
+        }
+        let search_all: bool = t.bool()
+        pr_scan_invariants(b.view_of(), search_all, mut t)
+    }
+}
+
+test "scan invariants hold on concatenated valid signatures" (seed: u64) {
+    verify.property(
+        name: "scan_valid_concat",
+        seed: seed.wrapping_mul(0x9E3779B97F4A7C15u64).wrapping_add(11u64),
+        trials: 200u64,
+        shrink_replays: 128u64,
+    ) { mut t =>
+        let elf: Vec<u8> = [
+            0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0x02u8, 0x01u8, 0x01u8, 0x03u8,
+            0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+            0x02u8, 0x00u8, 0x3eu8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8,
+            0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+            0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+            0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+            0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x40u8, 0x00u8, 0x38u8, 0x00u8,
+            0x00u8, 0x00u8, 0x40u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        ]
+        let gz: Vec<u8> = [0x1fu8, 0x8bu8, 0x08u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8]
+        let b: Vec<u8> = Vec.new<u8>()
+        b.push(0x41u8)
+        b.push(0x42u8)
+        let pick: u64 = t.uint_span(0u64, 3u64)
+        if pick == 0u64 || pick == 3u64 {
+            for x in elf.view_of() { b.push(x) }
+        }
+        if pick == 1u64 || pick == 3u64 {
+            b.push(0x11u8)
+            for x in gz.view_of() { b.push(x) }
+        }
+        if pick == 2u64 || pick == 3u64 {
+            let s: Vec<u8> = std.bytes.of_str("PK\x03\x04")
+            for x in s.view_of() { b.push(x) }
+        }
+        let search_all: bool = t.bool()
+        pr_scan_invariants(b.view_of(), search_all, mut t)
+    }
+}

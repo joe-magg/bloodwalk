@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Generate deterministic samples for the deflate tag signatures.
+
+Covers gzip, zlib, gpg_signed, bzip2, compressd: valid streams at offset 0,
+embedded streams (for --search-all on short signatures) and inputs just past
+each reject condition. Stdlib only; every file is far below 256 KiB.
+"""
+import bz2, gzip, os, struct, sys, zlib
+
+def stored_block(data, final=True):
+    n = len(data)
+    return bytes([
+        1 if final else 0,
+        n & 0xFF, (n >> 8) & 0xFF,
+        (~n) & 0xFF, ((~n) >> 8) & 0xFF,
+    ]) + data
+
+def raw_deflate(data):
+    c = zlib.compressobj(level=9, wbits=-15)
+    return c.compress(data) + c.flush()
+
+def gzip_header(flags=0, mtime=0, xfl=0, osid=3, extra=b"", name=None, comment=None):
+    h = bytearray(b"\x1f\x8b\x08")
+    h.append(flags)
+    h += struct.pack("<I", mtime)
+    h += bytes([xfl, osid])
+    if flags & 0x04:
+        h += struct.pack("<HH", 0x1234, len(extra)) + extra
+    if flags & 0x08:
+        h += (name if name is not None else b"sample") + b"\x00"
+    if flags & 0x10:
+        h += (comment if comment is not None else b"note") + b"\x00"
+    if flags & 0x02:
+        h += b"\x00\x00"
+    return bytes(h)
+
+def gzip_member(payload, header=None, trailer=True):
+    if header is None:
+        header = gzip_header()
+    body = header + raw_deflate(payload)
+    if trailer:
+        body += struct.pack("<II", zlib.crc32(payload) & 0xFFFFFFFF, len(payload) & 0xFFFFFFFF)
+    return body
+
+def write(outdir, name, data):
+    assert len(data) < 256 * 1024
+    with open(os.path.join(outdir, name), "wb") as f:
+        f.write(data)
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: deflate.py OUTDIR")
+    outdir = sys.argv[1]
+    os.makedirs(outdir, exist_ok=True)
+    payload = b"hello deflate world\n" * 8
+
+    # ---- gzip ----
+    write(outdir, "gzip_valid0.gz", gzip.compress(payload, mtime=0))
+    gz_embed = gzip_member(b"embedded gzip\n")
+    write(outdir, "gzip_embedded.bin", b"\x00\xaa\x55\xfe" + gz_embed + b"\x11\x22\x33\x44")
+    hdr_all = gzip_header(0x1E, mtime=1234567890, xfl=2, osid=0,
+                          extra=b"\x01\x02\x03", name=b"name.txt", comment=b"a comment")
+    write(outdir, "gzip_all_fields.gz", gzip_member(b"all fields\n", hdr_all))
+    for osid, label in [(0, "fat"), (255, "unknown")]:
+        write(outdir, f"gzip_os_{label}.gz", gzip_member(b"os\n", gzip_header(osid=osid)))
+    h = gzip_header(mtime=0)
+    write(outdir, "gzip_wrong_method.bin", b"\x1f\x8b\x07\x00\x00\x00\x00\x00\x00\x03" + raw_deflate(b"x"))
+    write(outdir, "gzip_reserved_flag.bin", gzip_member(b"x", gzip_header(flags=0x20)))
+    write(outdir, "gzip_unknown_os.bin", gzip_member(b"x", gzip_header(osid=0x80)))
+    write(outdir, "gzip_truncated_header.bin", b"\x1f\x8b\x08\x00\x00\x00")
+    write(outdir, "gzip_truncated_extra.bin", gzip_header(flags=0x04)[:12] + b"\x01\x02")
+    write(outdir, "gzip_bad_name.bin", gzip_header(flags=0x08)[:10] + b"no-nul-here")
+    write(outdir, "gzip_comment_no_nul.bin", gzip_header(flags=0x10)[:10] + b"no-nul")
+    write(outdir, "gzip_empty_deflate.bin", h[:10] + stored_block(b"") + struct.pack("<II", 0, 0))
+    write(outdir, "gzip_bad_block_type.bin", h[:10] + b"\x07" + b"\x00" * 8)
+    write(outdir, "gzip_truncated_deflate.bin", (h[:10] + raw_deflate(b"abcdef")[:-1]) + b"\x00" * 12)
+    write(outdir, "gzip_trailing_bad_trailer.bin", h[:10] + raw_deflate(b"trailer ignored") + b"\xff\xff\xff\xff\x00\x00\x00\x00")
+    # miniz_oxide accepts wrapping-window corruptions that strict inflaters reject:
+    # single-byte flips at offsets 55/56 of the upstream gzip fixture.
+    upstream_gz = bytes.fromhex(
+        "1f8b080844f4246700036c73622d72656c656173650073f10c0e09f2748af774b10d4d2acd2b29e572818a04"
+        "b9fab83a06bbda1a19e91998c0459dfd5d5cfd1c7d5d6db31273732be1c22eaec1ce419e"
+        "01219efe7eb64a108314c01af54c157c428295b800ea364ea068000000"
+    )
+    for off in (55, 56):
+        m = bytearray(upstream_gz)
+        m[off] = 12
+        write(outdir, f"gzip_corrupt_accept_{off}.gz", bytes(m))
+
+    # ---- zlib ----
+    zbody = zlib.compress(payload, 9)
+    assert len(zbody) > 2
+    for hdr, label in [(b"\x78\x9c", "9c"), (b"\x78\xda", "da"), (b"\x78\x5e", "5e")]:
+        write(outdir, f"zlib_valid_{label}.z", hdr + zbody[2:])
+    write(outdir, "zlib_embedded.bin", b"\x00\x11\x22\x33" + b"\x78\x9c" + zbody[2:] + b"\x99\x88")
+    bad_adler = zbody[:-1] + bytes([zbody[-1] ^ 1])
+    write(outdir, "zlib_bad_adler.z", bad_adler)
+    write(outdir, "zlib_bad_magic.z", b"\x78\x01" + zbody[2:])
+    write(outdir, "zlib_truncated_deflate.z", b"\x78\x9c" + raw_deflate(payload)[:10] + b"\x00")
+    write(outdir, "zlib_empty.z", b"\x78\x9c" + stored_block(b"") + b"\x00\x00\x00\x01")
+    write(outdir, "zlib_missing_checksum.z", b"\x78\x9c" + raw_deflate(b"no checksum"))
+
+    # ---- gpg_signed ----
+    raw = raw_deflate(b"gpg signed payload\n")
+    write(outdir, "gpg_valid0.bin", b"\xa3\x01" + raw)
+    write(outdir, "gpg_embedded.bin", b"\x00\x55\xaa" + b"\xa3\x01" + raw + b"\xde\xad\xbe\xef")
+    write(outdir, "gpg_empty.bin", b"\xa3\x01" + stored_block(b"") + b"\x00\x00\x00\x00")
+    write(outdir, "gpg_truncated.bin", b"\xa3\x01" + raw[:-1] + b"\x00" * 12)
+    write(outdir, "gpg_garbage.bin", b"\xa3\x01\xff\xff\xff\xff")
+    write(outdir, "gpg_short.bin", b"\xa3\x01\x00")
+
+    # ---- bzip2 ----
+    bz = bz2.compress(payload, 9)
+    write(outdir, "bzip2_valid0.bz2", bz)
+    write(outdir, "bzip2_embedded.bin", b"\x00\xff\x00" + bz + b"\xaa\xbb\xcc")
+    for lvl in range(1, 10):
+        write(outdir, f"bzip2_level{lvl}.bz2", bz2.compress(b"level %d\n" % lvl, lvl))
+    write(outdir, "bzip2_empty.bz2", bz2.compress(b"", 9))
+    write(outdir, "bzip2_trailing.bz2", bz + b"\x55" * 13)
+    write(outdir, "bzip2_bad_level.bz2", b"BZh0" + bz[4:])
+    bad_block_crc = bytearray(bz)
+    bad_block_crc[10] ^= 1
+    write(outdir, "bzip2_bad_block_crc.bz2", bytes(bad_block_crc))
+    bad_body = bytearray(bz)
+    bad_body[22] ^= 0x40
+    write(outdir, "bzip2_bad_body.bz2", bytes(bad_body))
+    bad_eof = bytearray(bz)
+    bad_eof[-2] ^= 1
+    write(outdir, "bzip2_bad_eof.bz2", bytes(bad_eof))
+    write(outdir, "bzip2_garbage.bin", b"\x42\x5a\x68\x39\x31\x41\x59\x26\x53\x59" + bytes(range(40)))
+
+    # ---- compressd ----
+    write(outdir, "compressd_valid0.Z", b"\x1f\x9d\x90compressed payload\n")
+    write(outdir, "compressd_embedded.bin", b"\x00\x11\x22" + b"\x1f\x9d\x90payload")
+    write(outdir, "compressd_short.Z", b"\x1f\x9d\x90")
+    write(outdir, "compressd_bad_magic.bin", b"\x1f\x9d\x91payload")
+    write(outdir, "compressd_two_bytes.bin", b"\x1f\x9d")
+
+if __name__ == "__main__":
+    main()

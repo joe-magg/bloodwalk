@@ -1,0 +1,212 @@
+/// Tests for the TRX signature parser (self-contained fixtures, checksums
+/// computed in-test as Binwalk's trx_crc32: reader.crc32 ^ 0xFFFFFFFF).
+namespace bloodwalk
+
+priv fn tt_put_u32le(mut buf: Vec<u8>, at: u64, v: u64) {
+    buf[at] = (v % 256u64).to_u8()
+    buf[at + 1u64] = ((v / 256u64) % 256u64).to_u8()
+    buf[at + 2u64] = ((v / 65536u64) % 256u64).to_u8()
+    buf[at + 3u64] = ((v / 16777216u64) % 256u64).to_u8()
+}
+
+priv fn tt_put_u16le(mut buf: Vec<u8>, at: u64, v: u64) {
+    buf[at] = (v % 256u64).to_u8()
+    buf[at + 1u64] = ((v / 256u64) % 256u64).to_u8()
+}
+
+/// Build a TRX image at `off` with 32-byte header + payload up to total_size.
+/// v2: partitions [32, 40, 0, 0]; v1: partitions [28, 36, 0, 20] (p4 ignored).
+priv fn tt_trx_valid(off: u64, version: u64, total_size: u64) -> Vec<u8> {
+    let buf: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < off {
+        buf.push(0x55u8)
+        i = i + 1u64
+    }
+    while buf.len() < off + 32u64 {
+        buf.push(0u8)
+    }
+    let p: u64 = 0
+    while buf.len() < off + total_size {
+        buf.push((0x10u64 + p).to_u8())
+        p = p + 1u64
+    }
+    tt_put_u32le(mut buf, off, 0x30524448u64) // "HDR0"
+    tt_put_u32le(mut buf, off + 4u64, total_size)
+    tt_put_u32le(mut buf, off + 8u64, 0u64) // checksum placeholder
+    tt_put_u16le(mut buf, off + 12u64, 0u64) // flags
+    tt_put_u16le(mut buf, off + 14u64, version)
+    if version == 2u64 {
+        tt_put_u32le(mut buf, off + 16u64, 32u64)
+        tt_put_u32le(mut buf, off + 20u64, 40u64)
+        tt_put_u32le(mut buf, off + 24u64, 0u64)
+        tt_put_u32le(mut buf, off + 28u64, 0u64)
+    } else {
+        tt_put_u32le(mut buf, off + 16u64, 28u64)
+        tt_put_u32le(mut buf, off + 20u64, 36u64)
+        tt_put_u32le(mut buf, off + 24u64, 0u64)
+        tt_put_u32le(mut buf, off + 28u64, 20u64)
+    }
+    let c: u64 = crc32(buf.view_of(), off + 12u64, total_size - 12u64) ^ 0xFFFFFFFFu64
+    tt_put_u32le(mut buf, off + 8u64, c)
+    buf
+}
+
+test "trx registers HDR0 magic" {
+    let ms: Vec<Magic> = sig_trx_magics()
+    assert ms.len() == 1u64
+    assert ms[0u64].name == "trx"
+    assert ms[0u64].pat.len() == 4u64
+    assert ms[0u64].pat[0u64] == 0x48u8 && ms[0u64].pat[1u64] == 0x44u8
+    assert ms[0u64].pat[2u64] == 0x52u8 && ms[0u64].pat[3u64] == 0x30u8
+}
+
+test "valid TRX v2 at nonzero offset validates checksum and description" {
+    let off: u64 = 12u64
+    let buf: Vec<u8> = tt_trx_valid(off, 2u64, 48u64)
+    match sig_trx_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "trx"
+            assert h.offset == off
+            assert h.size == 48u64
+            assert h.confidence == CONF_HIGH
+            assert h.description == "TRX firmware image, version 2, partition count: 2, header size: 32 bytes, total size: 48 bytes"
+        }
+        .None => { assert false }
+    }
+}
+
+test "valid TRX v1 has 28-byte header size and ignores partition4" {
+    let off: u64 = 7u64
+    let buf: Vec<u8> = tt_trx_valid(off, 1u64, 40u64)
+    match sig_trx_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.size == 40u64
+            assert h.confidence == CONF_HIGH
+            assert h.description == "TRX firmware image, version 1, partition count: 2, header size: 28 bytes, total size: 40 bytes"
+        }
+        .None => { assert false }
+    }
+}
+
+test "TRX v2 collects nonzero partition4 and does not sanity-check it" {
+    let off: u64 = 4u64
+    let total: u64 = 48u64
+    let buf: Vec<u8> = tt_trx_valid(off, 2u64, total)
+    // Rust only sanity-checks partition1..3; partition4 is collected if nonzero.
+    tt_put_u32le(mut buf, off + 28u64, total + 100u64)
+    let c: u64 = crc32(buf.view_of(), off + 12u64, total - 12u64) ^ 0xFFFFFFFFu64
+    tt_put_u32le(mut buf, off + 8u64, c)
+    match sig_trx_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.size == total
+            assert h.description == "TRX firmware image, version 2, partition count: 3, header size: 32 bytes, total size: 48 bytes"
+        }
+        .None => { assert false }
+    }
+}
+
+test "bad TRX checksum is rejected" {
+    let off: u64 = 12u64
+    let b: Vec<u8> = tt_trx_valid(off, 2u64, 48u64)
+    b[off + 8u64] = b[off + 8u64] ^ 1u8
+    assert sig_trx_parse(b.view_of(), off) is .None
+
+    // Corrupt payload instead of checksum field.
+    let p: Vec<u8> = tt_trx_valid(off, 2u64, 48u64)
+    let li: u64 = p.len() - 1u64
+    p[li] = p[li] ^ 1u8
+    assert sig_trx_parse(p.view_of(), off) is .None
+}
+
+test "TRX invalid fields are rejected" {
+    let off: u64 = 12u64
+    let total: u64 = 48u64
+
+    // total_size must be strictly greater than the 32-byte fixed structure.
+    let small: Vec<u8> = tt_trx_valid(off, 2u64, total)
+    tt_put_u32le(mut small, off + 4u64, 32u64)
+    assert sig_trx_parse(small.view_of(), off) is .None
+
+    // Version must be 1 or 2.
+    let v3: Vec<u8> = tt_trx_valid(off, 2u64, total)
+    tt_put_u16le(mut v3, off + 14u64, 3u64)
+    assert sig_trx_parse(v3.view_of(), off) is .None
+
+    let v0: Vec<u8> = tt_trx_valid(off, 2u64, total)
+    tt_put_u16le(mut v0, off + 14u64, 0u64)
+    assert sig_trx_parse(v0.view_of(), off) is .None
+
+    // Partition offsets 1..3 must not exceed total_size.
+    let p1: Vec<u8> = tt_trx_valid(off, 2u64, total)
+    tt_put_u32le(mut p1, off + 16u64, total + 1u64)
+    assert sig_trx_parse(p1.view_of(), off) is .None
+
+    let p2: Vec<u8> = tt_trx_valid(off, 2u64, total)
+    tt_put_u32le(mut p2, off + 20u64, total + 1u64)
+    assert sig_trx_parse(p2.view_of(), off) is .None
+
+    let p3: Vec<u8> = tt_trx_valid(off, 2u64, total)
+    tt_put_u32le(mut p3, off + 24u64, total + 1u64)
+    assert sig_trx_parse(p3.view_of(), off) is .None
+
+    // Bad magic.
+    let m: Vec<u8> = tt_trx_valid(off, 2u64, total)
+    m[off + 3u64] = 0x31u8 // "HDR1"
+    assert sig_trx_parse(m.view_of(), off) is .None
+}
+
+test "TRX truncation prefixes, varying prefixes and garbage never trap" {
+    let off: u64 = 12u64
+    let buf: Vec<u8> = tt_trx_valid(off, 2u64, 48u64)
+    let n: u64 = buf.len()
+    let i: u64 = 0
+    while i <= n {
+        let sub: Vec<u8> = Vec.new<u8>()
+        let j: u64 = 0
+        while j < i {
+            sub.push(buf[j])
+            j = j + 1u64
+        }
+        match sig_trx_parse(sub.view_of(), off) {
+            .Some(h) => {
+                assert i == n
+                assert h.size == 48u64
+            }
+            .None => {}
+        }
+        match sig_trx_parse(sub.view_of(), 0u64) {
+            .Some(h) => { assert false }
+            .None => {}
+        }
+        match sig_trx_parse(sub.view_of(), n + 100u64) {
+            .Some(h) => { assert false }
+            .None => {}
+        }
+        i = i + 1u64
+    }
+
+    let plen: u64 = 0
+    while plen <= 24u64 {
+        let b: Vec<u8> = tt_trx_valid(plen, 2u64, 48u64)
+        match sig_trx_parse(b.view_of(), plen) {
+            .Some(h) => {
+                assert h.offset == plen
+                assert h.size == 48u64
+            }
+            .None => { assert false }
+        }
+        plen = plen + 1u64
+    }
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0
+    while k < 128u64 {
+        g.push(((k * 53u64 + 7u64) % 256u64).to_u8())
+        k = k + 1u64
+    }
+    match sig_trx_parse(g.view_of(), 0u64) { .Some(h) => { assert false }, .None => {} }
+    match sig_trx_parse(g.view_of(), 10u64) { .Some(h) => { assert false }, .None => {} }
+    let empty: Vec<u8> = Vec.new<u8>()
+    match sig_trx_parse(empty.view_of(), 0u64) { .Some(h) => { assert false }, .None => {} }
+}

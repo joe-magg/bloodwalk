@@ -1,0 +1,59 @@
+/// RIFF: port of binwalk 3.1.0 signatures/riff.rs (+ structures/riff.rs).
+///
+/// 3.1.0 uses a 16-byte little-endian header structure:
+///   magic1    u32 @ 0   ("RIFF" == 0x46464952)
+///   file_size u32 @ 4
+///   magic2    u32 @ 8   ("WEBP" == 0x50424557)
+///   chunk_type u32 @ 12 (parsed but unused; the string comes from bytes 12..15)
+///
+/// - The full 16-byte structure must be available.
+/// - Both magic1 and magic2 must match, so only RIFF/WEBP is accepted;
+///   RIFF/WAVE and RIFF/AVI are rejected.
+/// - chunk_type is the UTF-8 decoding of bytes 12..15 (3 bytes, e.g. "VP8"
+///   from "VP8 "), whitespace-trimmed. If those bytes are not valid UTF-8 the
+///   header is rejected.
+/// - Total size = file_size + 8; the declared size is not bounds-checked
+///   against the available input.
+/// Description: "RIFF image, encoding type: {chunk_type}, total size: {size} bytes".
+namespace bloodwalk
+
+priv fn sig_riff_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+pub fn sig_riff_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    let p: Vec<u8> = Vec.new<u8>()
+    p.push(0x52u8) // 'R'
+    p.push(0x49u8) // 'I'
+    p.push(0x46u8) // 'F'
+    p.push(0x46u8) // 'F'
+    t.push(mk_magic("riff", sig_riff_bytes(p)))
+    t
+}
+
+pub fn sig_riff_parse(data: [u8], off: u64) -> Option<Hit> {
+    // 3.1.0's structure is four u32 fields (16 bytes).
+    if !has_bytes(data, off, 16u64) { return .None }
+
+    let .Some(magic1) = get_u32le(data, off) else { return .None }
+    if magic1 != 0x46464952u64 { return .None } // "RIFF"
+
+    let .Some(file_size) = get_u32le(data, off + 4u64) else { return .None }
+
+    let .Some(magic2) = get_u32le(data, off + 8u64) else { return .None }
+    if magic2 != 0x50424557u64 { return .None } // "WEBP"
+
+    // 3.1.0 reads the 3-byte first subchunk id at bytes 12..15 and trims it.
+    let chunk_type: str = try { trim_unicode(std.text.from_utf8_slice(data[off + 12u64..off + 15u64])?) } catch {
+        std.Malformed { .. } => return .None,
+    }
+
+    let total_size: u64 = file_size + 8u64
+    .Some(Hit {
+        name: "riff",
+        offset: off,
+        size: total_size,
+        description: "RIFF image, encoding type: ${chunk_type}, total size: ${total_size} bytes",
+        confidence: CONF_MED,
+        declined: off == 0u64 && total_size == data.len(),
+    })
+}

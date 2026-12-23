@@ -1,0 +1,82 @@
+/// Tests for signatures/pdf.blood
+namespace bloodwalk
+
+priv fn pdf_fixture(offset: u64) -> Vec<u8> {
+    let d: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < offset {
+        d.push(0xaau8)
+        i = i + 1u64
+    }
+    // 16-byte PDF header: %PDF-1.7\n% + padding
+    d.push(0x25u8)
+    d.push(0x50u8)
+    d.push(0x44u8)
+    d.push(0x46u8)
+    d.push(0x2du8)
+    d.push(0x31u8)
+    d.push(0x2eu8)
+    d.push(0x37u8)
+    d.push(0x0au8)
+    d.push(0x25u8)
+    d.push(0xe2u8)
+    d.push(0xe3u8)
+    d.push(0xcfu8)
+    d.push(0xd3u8)
+    d.push(0x0au8)
+    d.push(0x0du8)
+    d
+}
+
+test "pdf parses valid minimal header at nonzero offset" {
+    let d: Vec<u8> = pdf_fixture(5u64)
+    match sig_pdf_parse(d.view_of(), 5u64) {
+        .Some(h) => {
+            assert h.name == "pdf"
+            assert h.offset == 5u64
+            assert h.size == 0u64
+            assert h.confidence == CONF_LOW
+            assert h.description == "PDF document, version 1.7"
+        }
+        .None => assert false
+    }
+    let magics: Vec<Magic> = sig_pdf_magics()
+    assert magics.len() == 1u64
+    assert magics[0u64].name == "pdf"
+}
+
+test "pdf rejects truncated and garbage headers" {
+    let d: Vec<u8> = pdf_fixture(5u64)
+    // 15 bytes of the required 16-byte window
+    assert sig_pdf_parse(d.view_of()[0u64..20u64], 5u64) is .None
+    // empty buffer
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_pdf_parse(empty.view_of(), 0u64) is .None
+    // garbage bytes
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 32u64 {
+        g.push(0x41u8)
+        i = i + 1u64
+    }
+    assert sig_pdf_parse(g.view_of(), 0u64) is .None
+    assert sig_pdf_parse(g.view_of(), 4u64) is .None
+}
+
+test "pdf prefix truncations never trap" {
+    let full: Vec<u8> = pdf_fixture(5u64)
+    let n: u64 = 0u64
+    while n <= full.len() {
+        let r = sig_pdf_parse(full.view_of()[0u64..n], 5u64)
+        if n < 21u64 {
+            assert r is .None
+        } else {
+            match r {
+                .Some(h) => assert h.offset == 5u64 && h.name == "pdf",
+                .None => assert false,
+            }
+        }
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}

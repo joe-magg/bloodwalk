@@ -1,0 +1,522 @@
+/// Tests for the SquashFS signature parser (port of binwalk squashfs).
+namespace bloodwalk
+
+priv fn push_u16le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+}
+
+priv fn sq_push_u32le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+}
+
+priv fn sq_push_u64le(mut v: Vec<u8>, x: u64) {
+    sq_push_u32le(mut v, x % 4294967296u64)
+    sq_push_u32le(mut v, x / 4294967296u64)
+}
+
+priv fn push_u16be(mut v: Vec<u8>, x: u64) {
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push((x % 256u64).to_u8())
+}
+
+priv fn sq_push_u32be(mut v: Vec<u8>, x: u64) {
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push((x % 256u64).to_u8())
+}
+
+priv fn push_u64be(mut v: Vec<u8>, x: u64) {
+    sq_push_u32be(mut v, x / 4294967296u64)
+    sq_push_u32be(mut v, x % 4294967296u64)
+}
+
+priv fn push_zeros(mut v: Vec<u8>, n: u64) {
+    let i: u64 = 0
+    while i < n {
+        v.push(0u8)
+        i = i + 1u64
+    }
+}
+
+priv fn push_prefix(mut v: Vec<u8>, n: u64, fill: u8) {
+    let i: u64 = 0
+    while i < n {
+        v.push(fill)
+        i = i + 1u64
+    }
+}
+
+priv fn put_u32le(mut v: Vec<u8>, off: u64, x: u64) {
+    v[off] = (x % 256u64).to_u8()
+    v[off + 1u64] = ((x / 256u64) % 256u64).to_u8()
+    v[off + 2u64] = ((x / 65536u64) % 256u64).to_u8()
+    v[off + 3u64] = ((x / 16777216u64) % 256u64).to_u8()
+}
+
+priv fn put_u64le(mut v: Vec<u8>, off: u64, x: u64) {
+    put_u32le(mut v, off, x % 4294967296u64)
+    put_u32le(mut v, off + 4u64, x / 4294967296u64)
+}
+
+priv fn put_u32be(mut v: Vec<u8>, off: u64, x: u64) {
+    v[off] = ((x / 16777216u64) % 256u64).to_u8()
+    v[off + 1u64] = ((x / 65536u64) % 256u64).to_u8()
+    v[off + 2u64] = ((x / 256u64) % 256u64).to_u8()
+    v[off + 3u64] = (x % 256u64).to_u8()
+}
+
+priv fn put_u16le(mut v: Vec<u8>, off: u64, x: u64) {
+    v[off] = (x % 256u64).to_u8()
+    v[off + 1u64] = ((x / 256u64) % 256u64).to_u8()
+}
+
+priv fn put_u64be(mut v: Vec<u8>, off: u64, x: u64) {
+    put_u32be(mut v, off, x / 4294967296u64)
+    put_u32be(mut v, off + 4u64, x % 4294967296u64)
+}
+
+/// Build a big-endian v2/v3 superblock that Binwalk 3.1.0 accepts: all
+/// v3-layout fields are sane (image_size at +63, uid_start at +71), with no
+/// v1/v2 *_2 overrides. First UID entry (u32 BE at relative 200) = 250.
+priv fn build_v3be(prefix_len: u64, major: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    push_prefix(mut v, prefix_len, 0x42u8)
+    sq_push_u32be(mut v, 0x73717368u64)
+    sq_push_u32be(mut v, 5u64)           // inode_count
+    sq_push_u32be(mut v, 300u64)         // bytes_used_2 (ignored by 3.1.0)
+    sq_push_u32be(mut v, 200u64)         // uid_start_2 (ignored by 3.1.0)
+    sq_push_u32be(mut v, 0u64)           // guid_start_2
+    sq_push_u32be(mut v, 0u64)           // inode_table_start_2
+    sq_push_u32be(mut v, 0u64)           // directory_table_start_2
+    push_u16be(mut v, major)             // major_version
+    push_u16be(mut v, 0u64)              // minor_version
+    push_u16be(mut v, 0u64)              // block_size_1
+    push_u16be(mut v, 16u64)             // block_log
+    v.push(0u8)                     // flags
+    v.push(1u8)                     // uid_count
+    v.push(0u8)                     // guid_count
+    sq_push_u32be(mut v, 1234429795u64)  // modification_time ("2009-02-12 09:09:55")
+    push_u64be(mut v, 0u64)              // root_inode_ref
+    sq_push_u32be(mut v, 65536u64)       // block_size
+    sq_push_u32be(mut v, 0u64)           // fragment_entry_count
+    sq_push_u32be(mut v, 0u64)           // fragment_table_start_2
+    push_u64be(mut v, 300u64)            // image_size (v3 layout, +63)
+    push_u64be(mut v, 200u64)            // uid_start (v3 layout, +71)
+    push_u64be(mut v, 0u64)              // guid_start
+    push_u64be(mut v, 0u64)              // inode_table_start
+    push_u64be(mut v, 0u64)              // directory_table_start
+    push_u64be(mut v, 0u64)              // fragment_table_start
+    push_u64be(mut v, 0u64)              // lookup_table_start
+    push_zeros(mut v, 300u64 - 119u64)
+    put_u32be(mut v, prefix_len + 200u64, 250u64)
+    v
+}
+
+/// Build a valid big-endian v4 image of 300 bytes at relative offset 0.
+/// Fields are the big-endian counterpart of build_v4; first UID entry (u64
+/// BE at relative 200) = 0.
+priv fn build_v4_be(prefix_len: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    push_prefix(mut v, prefix_len, 0x41u8)
+    sq_push_u32be(mut v, 0x73717368u64)  // magic "sqsh"
+    sq_push_u32be(mut v, 42u64)          // inode_count
+    sq_push_u32be(mut v, 0x672699bfu64)  // modification_time
+    sq_push_u32be(mut v, 131072u64)      // block_size
+    sq_push_u32be(mut v, 3u64)           // fragment_count
+    push_u16be(mut v, 1u64)              // compression_id (gzip)
+    push_u16be(mut v, 17u64)             // block_log
+    push_u16be(mut v, 0x00c0u64)         // flags
+    push_u16be(mut v, 1u64)              // id_count
+    push_u16be(mut v, 4u64)              // major_version
+    push_u16be(mut v, 0u64)              // minor_version
+    push_u64be(mut v, 0x20u64)           // root_inode_ref
+    push_u64be(mut v, 300u64)            // image_size
+    push_u64be(mut v, 200u64)            // uid_start
+    push_zeros(mut v, 300u64 - 56u64)
+    v
+}
+
+/// Build a valid little-endian v4 image of 300 bytes at relative offset 0
+/// after `prefix_len` filler bytes.
+/// Fields: inode_count 42, mtime 0x672699bf ("2024-11-02 21:29:35"),
+/// block_size 131072 (block_log 17), compression 1 (gzip), version 4.0,
+/// image_size 300, uid_start 200, first UID entry 0.
+priv fn build_v4(prefix_len: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    push_prefix(mut v, prefix_len, 0x41u8)
+    // magic "hsqs"
+    v.push(0x68u8)
+    v.push(0x73u8)
+    v.push(0x71u8)
+    v.push(0x73u8)
+    sq_push_u32le(mut v, 42u64)          // inode_count
+    sq_push_u32le(mut v, 0x672699bfu64)  // modification_time
+    sq_push_u32le(mut v, 131072u64)      // block_size
+    sq_push_u32le(mut v, 3u64)           // fragment_count
+    push_u16le(mut v, 1u64)           // compression_id (gzip)
+    push_u16le(mut v, 17u64)          // block_log
+    push_u16le(mut v, 0x00c0u64)      // flags
+    push_u16le(mut v, 1u64)           // id_count
+    push_u16le(mut v, 4u64)           // major_version
+    push_u16le(mut v, 0u64)           // minor_version
+    sq_push_u64le(mut v, 0x20u64)        // root_inode_ref
+    sq_push_u64le(mut v, 300u64)         // image_size
+    sq_push_u64le(mut v, 200u64)         // uid_start
+    // pad to full image size; UID entry at relative 200 stays zero
+    push_zeros(mut v, 300u64 - 56u64)
+    v
+}
+
+/// Build a big-endian v2 image of 300 bytes at relative offset 0 after
+/// `prefix_len` filler bytes. Uses the v3 superblock layout with the v1/v2
+/// *_2 fields (bytes_used_2/uid_start_2) sane, but deliberately bogus
+/// image_size (+63) and uid_start (+71): Binwalk 3.1.0 has no v1/v2 *_2
+/// overrides and therefore rejects this image. First UID entry (u32 BE at
+/// relative 200) = 250.
+priv fn build_v2(prefix_len: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    push_prefix(mut v, prefix_len, 0x42u8)
+    // magic "sqsh" big-endian u32
+    sq_push_u32be(mut v, 0x73717368u64)
+    sq_push_u32be(mut v, 5u64)           // inode_count
+    sq_push_u32be(mut v, 300u64)         // bytes_used_2 -> image_size override
+    sq_push_u32be(mut v, 200u64)         // uid_start_2 -> uid_start override
+    sq_push_u32be(mut v, 0u64)           // guid_start_2
+    sq_push_u32be(mut v, 0u64)           // inode_table_start_2
+    sq_push_u32be(mut v, 0u64)           // directory_table_start_2
+    push_u16be(mut v, 2u64)           // major_version (v2)
+    push_u16be(mut v, 0u64)           // minor_version
+    push_u16be(mut v, 0u64)           // block_size_1
+    push_u16be(mut v, 16u64)          // block_log
+    v.push(0u8)                   // flags
+    v.push(1u8)                   // uid_count
+    v.push(0u8)                   // guid_count
+    sq_push_u32be(mut v, 1234429795u64)  // modification_time ("2009-02-12 09:09:55")
+    push_u64be(mut v, 0u64)           // root_inode_ref
+    sq_push_u32be(mut v, 65536u64)       // block_size
+    sq_push_u32be(mut v, 0u64)           // fragment_entry_count
+    sq_push_u32be(mut v, 0u64)           // fragment_table_start_2
+    push_u64be(mut v, 1u64)           // image_size (overridden for v2)
+    push_u64be(mut v, 2u64)           // uid_start (overridden for v2)
+    push_u64be(mut v, 0u64)           // guid_start
+    push_u64be(mut v, 0u64)           // inode_table_start
+    push_u64be(mut v, 0u64)           // directory_table_start
+    push_u64be(mut v, 0u64)           // fragment_table_start
+    push_u64be(mut v, 0u64)           // lookup_table_start
+    // 119 bytes so far; pad to 300, then set first UID entry to 250.
+    push_zeros(mut v, 300u64 - 119u64)
+    put_u32be(mut v, prefix_len + 200u64, 250u64)
+    v
+}
+
+test "squashfs magics register seven patterns under registry name" {
+    let m: Vec<Magic> = sig_squashfs_magics()
+    assert m.len() == 7u64
+    for i in 0..7u64 {
+        assert m[i].name == "squashfs"
+        assert m[i].short == false
+        assert m[i].magic_offset == 0u64
+        assert m[i].pat.len() == 4u64
+    }
+    assert m[0].pat[0] == 0x73u8 && m[0].pat[1] == 0x71u8 && m[0].pat[2] == 0x73u8 && m[0].pat[3] == 0x68u8
+    assert m[1].pat[0] == 0x68u8 && m[1].pat[3] == 0x73u8
+    assert m[2].pat[2] == 0x6cu8 && m[2].pat[3] == 0x7au8
+    assert m[3].pat[0] == 0x71u8 && m[3].pat[2] == 0x68u8
+    assert m[4].pat[0] == 0x74u8 && m[4].pat[1] == 0x71u8
+    assert m[5].pat[0] == 0x68u8 && m[5].pat[3] == 0x74u8
+    assert m[6].pat[0] == 0x73u8 && m[6].pat[1] == 0x68u8 && m[6].pat[2] == 0x73u8 && m[6].pat[3] == 0x71u8
+}
+
+test "valid minimal v4 superblock at nonzero offset parses exact fields" {
+    let buf: Vec<u8> = build_v4(7u64)
+    assert buf.len() == 307u64
+    let hit = sig_squashfs_parse(buf.view_of(), 7u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.name == "squashfs"
+    assert h.offset == 7u64
+    assert h.size == 300u64
+    assert h.confidence == CONF_HIGH
+    assert h.description == "SquashFS file system, little endian, version: 4.0, compression: gzip, inode count: 42, block size: 131072, image size: 300 bytes, created: 2024-11-02 21:29:35"
+}
+
+test "valid v4 parses at many nonzero offsets" {
+    let offs: Vec<u64> = [0u64, 1u64, 5u64, 7u64, 16u64, 57u64, 100u64]
+    for p in offs.view_of() {
+        let prefix: u64 = p
+        let buf: Vec<u8> = build_v4(prefix)
+        let hit = sig_squashfs_parse(buf.view_of(), prefix)
+        let .Some(h) = hit else { assert false; return }
+        assert h.offset == prefix
+        assert h.size == 300u64
+        assert h.description == "SquashFS file system, little endian, version: 4.0, compression: gzip, inode count: 42, block size: 131072, image size: 300 bytes, created: 2024-11-02 21:29:35"
+    }
+}
+
+test "big-endian v2 fixture with bogus +63/+71 fields rejected (3.1.0)" {
+    // Binwalk 3.1.0 has no v1/v2 *_2 overrides: it parses the v3 layout as-is
+    // and requires image_size (+63) > 120 and uid_start (+71) in range.
+    let buf: Vec<u8> = build_v2(3u64)
+    assert buf.len() == 303u64
+    let hit = sig_squashfs_parse(buf.view_of(), 3u64)
+    assert hit is .None
+}
+
+test "big-endian v1/v2/v3 with sane v3-layout fields accepted" {
+    let majors: Vec<u64> = [1u64, 2u64, 3u64]
+    for m in majors.view_of() {
+        let major: u64 = m
+        let buf: Vec<u8> = build_v3be(3u64, major)
+        assert buf.len() == 303u64
+        let hit = sig_squashfs_parse(buf.view_of(), 3u64)
+        let .Some(h) = hit else { assert false; return }
+        assert h.name == "squashfs"
+        assert h.offset == 3u64
+        assert h.size == 300u64
+        assert h.confidence == CONF_HIGH
+        let expected: str = "SquashFS file system, big endian, version: ${major}.0, compression: unknown, inode count: 5, block size: 65536, image size: 300 bytes, created: 2009-02-12 09:09:55"
+        assert h.description == expected
+    }
+}
+
+test "big-endian v4 accepted with exact description" {
+    let buf: Vec<u8> = build_v4_be(4u64)
+    assert buf.len() == 304u64
+    let hit = sig_squashfs_parse(buf.view_of(), 4u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.name == "squashfs"
+    assert h.offset == 4u64
+    assert h.size == 300u64
+    assert h.confidence == CONF_HIGH
+    assert h.description == "SquashFS file system, big endian, version: 4.0, compression: gzip, inode count: 42, block size: 131072, image size: 300 bytes, created: 2024-11-02 21:29:35"
+}
+
+test "compression names 0..6 and rejection above 6" {
+    let names: Vec<str> = ["unknown", "gzip", "lzma", "lzo", "xz", "lz4", "zstd"]
+    let i: u64 = 0u64
+    while i < 7u64 {
+        let buf: Vec<u8> = build_v4(5u64)
+        put_u16le(mut buf, 5u64 + 20u64, i)
+        let hit = sig_squashfs_parse(buf.view_of(), 5u64)
+        let .Some(h) = hit else { assert false; return }
+        let expected: str = "SquashFS file system, little endian, version: 4.0, compression: ${names[i]}, inode count: 42, block size: 131072, image size: 300 bytes, created: 2024-11-02 21:29:35"
+        assert h.description == expected
+        i = i + 1u64
+    }
+    let bad: Vec<u8> = build_v4(5u64)
+    put_u16le(mut bad, 5u64 + 20u64, 7u64)
+    let .None = sig_squashfs_parse(bad.view_of(), 5u64) else { assert false; return }
+    put_u16le(mut bad, 5u64 + 20u64, 65535u64)
+    let .None = sig_squashfs_parse(bad.view_of(), 5u64) else { assert false; return }
+}
+
+test "insane block_size or mismatched block_log is rejected" {
+    // block_size == 0 rejected
+    let zero: Vec<u8> = build_v4(5u64)
+    put_u32le(mut zero, 5u64 + 12u64, 0u64)
+    let .None = sig_squashfs_parse(zero.view_of(), 5u64) else { assert false; return }
+    // mismatched block_log rejected
+    let badlog: Vec<u8> = build_v4(5u64)
+    put_u16le(mut badlog, 5u64 + 22u64, 18u64)
+    let .None = sig_squashfs_parse(badlog.view_of(), 5u64) else { assert false; return }
+    let wrongsize: Vec<u8> = build_v4(5u64)
+    put_u32le(mut wrongsize, 5u64 + 12u64, 65536u64)
+    let .None = sig_squashfs_parse(wrongsize.view_of(), 5u64) else { assert false; return }
+    // Rust only checks block_log == ilog2(block_size); 131073 has ilog2 17
+    // and is accepted when block_log is 17.
+    let nonpow2: Vec<u8> = build_v4(5u64)
+    put_u32le(mut nonpow2, 5u64 + 12u64, 131073u64)
+    let hit = sig_squashfs_parse(nonpow2.view_of(), 5u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.size == 300u64
+    assert h.description == "SquashFS file system, little endian, version: 4.0, compression: gzip, inode count: 42, block size: 131073, image size: 300 bytes, created: 2024-11-02 21:29:35"
+}
+
+test "image_size sanity checks: >120 and <= available data" {
+    // image_size == 120 rejected
+    let tiny: Vec<u8> = build_v4(5u64)
+    put_u64le(mut tiny, 5u64 + 40u64, 120u64)
+    let .None = sig_squashfs_parse(tiny.view_of(), 5u64) else { assert false; return }
+    // image_size == 121 accepted (uid entry 0; buffer is longer than image)
+    let ok: Vec<u8> = build_v4(5u64)
+    put_u64le(mut ok, 5u64 + 40u64, 121u64)
+    let hit = sig_squashfs_parse(ok.view_of(), 5u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.size == 121u64
+    assert h.description == "SquashFS file system, little endian, version: 4.0, compression: gzip, inode count: 42, block size: 131072, image size: 121 bytes, created: 2024-11-02 21:29:35"
+    // image_size larger than available bytes rejected
+    let huge: Vec<u8> = build_v4(5u64)
+    put_u64le(mut huge, 5u64 + 40u64, 301u64)
+    let .None = sig_squashfs_parse(huge.view_of(), 5u64) else { assert false; return }
+    // v2 with sane bytes_used_2 but bogus +63 image_size is rejected.
+    let v2bogus: Vec<u8> = build_v2(3u64)
+    put_u32be(mut v2bogus, 3u64 + 8u64, 200u64)
+    let .None = sig_squashfs_parse(v2bogus.view_of(), 3u64) else { assert false; return }
+    // v2 v3-layout image_size (+63) larger than available rejected.
+    let v2huge: Vec<u8> = build_v3be(3u64, 2u64)
+    put_u64be(mut v2huge, 3u64 + 63u64, 301u64)
+    let .None = sig_squashfs_parse(v2huge.view_of(), 3u64) else { assert false; return }
+    // v2 v3-layout image_size 200 with UID entry 150 (in range) accepted.
+    let v2ok: Vec<u8> = build_v3be(3u64, 2u64)
+    put_u64be(mut v2ok, 3u64 + 63u64, 200u64)
+    put_u32be(mut v2ok, 3u64 + 200u64, 150u64)
+    let hit2 = sig_squashfs_parse(v2ok.view_of(), 3u64)
+    let .Some(h2) = hit2 else { assert false; return }
+    assert h2.size == 200u64
+}
+
+test "UID table validation: zero, in-range, and out-of-range entries" {
+    // uid_entry 0 accepted (default build)
+    let zero: Vec<u8> = build_v4(5u64)
+    let hit0 = sig_squashfs_parse(zero.view_of(), 5u64)
+    let .Some(h0) = hit0 else { assert false; return }
+    assert h0.size == 300u64
+
+    // uid_entry 250 (> header_size 56 and <= image_size 300) accepted
+    let inrange: Vec<u8> = build_v4(5u64)
+    put_u64le(mut inrange, 5u64 + 200u64, 250u64)
+    let hit1 = sig_squashfs_parse(inrange.view_of(), 5u64)
+    let .Some(h1) = hit1 else { assert false; return }
+    assert h1.size == 300u64
+
+    // uid_entry 57 accepted (just above header_size)
+    let edge_ok: Vec<u8> = build_v4(0u64)
+    put_u64le(mut edge_ok, 200u64, 57u64)
+    let hit2 = sig_squashfs_parse(edge_ok.view_of(), 0u64)
+    let .Some(h2) = hit2 else { assert false; return }
+    assert h2.size == 300u64
+
+    // uid_entry 56 (not > header_size) rejected
+    let edge_bad: Vec<u8> = build_v4(0u64)
+    put_u64le(mut edge_bad, 200u64, 56u64)
+    let .None = sig_squashfs_parse(edge_bad.view_of(), 0u64) else { assert false; return }
+
+    // uid_entry 301 (> image_size) rejected
+    let big: Vec<u8> = build_v4(0u64)
+    put_u64le(mut big, 200u64, 301u64)
+    let .None = sig_squashfs_parse(big.view_of(), 0u64) else { assert false; return }
+
+    // uid_start beyond available data rejected even if image_size fits
+    let nouid: Vec<u8> = build_v4(0u64)
+    put_u64le(mut nouid, 48u64, 300u64)
+    let .None = sig_squashfs_parse(nouid.view_of(), 0u64) else { assert false; return }
+
+    // uid_start pointing at/before absolute header_size rejected
+    let early: Vec<u8> = build_v4(0u64)
+    put_u64le(mut early, 48u64, 56u64)
+    let .None = sig_squashfs_parse(early.view_of(), 0u64) else { assert false; return }
+
+    // v2 UID entry big-endian u32 out of range rejected; 0 accepted
+    let v2bad: Vec<u8> = build_v3be(3u64, 2u64)
+    put_u32be(mut v2bad, 3u64 + 200u64, 301u64)
+    let .None = sig_squashfs_parse(v2bad.view_of(), 3u64) else { assert false; return }
+    let v2zero: Vec<u8> = build_v3be(3u64, 2u64)
+    put_u32be(mut v2zero, 3u64 + 200u64, 0u64)
+    let hit3 = sig_squashfs_parse(v2zero.view_of(), 3u64)
+    let .Some(h3) = hit3 else { assert false; return }
+    assert h3.size == 300u64
+}
+
+test "version validation: 0 and >4 rejected in both endiannesses" {
+    let v0: Vec<u8> = build_v4(5u64)
+    put_u16le(mut v0, 5u64 + 28u64, 0u64)
+    put_u16le(mut v0, 5u64 + 30u64, 0u64)
+    assert sig_squashfs_parse(v0.view_of(), 5u64) is .None
+
+    let v5: Vec<u8> = build_v4(5u64)
+    put_u16le(mut v5, 5u64 + 28u64, 5u64)
+    assert sig_squashfs_parse(v5.view_of(), 5u64) is .None
+
+    let v9be: Vec<u8> = build_v2(3u64)
+    put_u16le(mut v9be, 3u64 + 28u64, 0x0009u64) // BE bytes 00 09; LE read 0x0900 -> switch BE -> 9
+    assert sig_squashfs_parse(v9be.view_of(), 3u64) is .None
+}
+
+test "uid_start wraps when added to the match offset (Rust release semantics)" {
+    let prefix: u64 = 100u64
+    let buf: Vec<u8> = build_v4(prefix)
+    // offset + uid_start wraps to 80, where the prefix holds UID entry 0.
+    put_u64le(mut buf, prefix + 48u64, 18446744073709551596u64)
+    let i: u64 = 80u64
+    while i < 88u64 {
+        buf[i] = 0u8
+        i = i + 1u64
+    }
+    let hit = sig_squashfs_parse(buf.view_of(), prefix)
+    let .Some(h) = hit else { assert false; return }
+    assert h.offset == prefix
+    assert h.size == 300u64
+}
+
+test "truncated superblock prefixes return None and never trap" {
+    let buf: Vec<u8> = build_v4(7u64)
+    let n: u64 = 0u64
+    while n <= buf.len() {
+        let slice = buf.view_of()[0u64..n]
+        let hit = sig_squashfs_parse(slice, 7u64)
+        if n < buf.len() {
+            assert hit is .None
+        } else {
+            match hit {
+                .Some(h) => {
+                    assert h.size == 300u64
+                }
+                .None => assert false,
+            }
+        }
+        n = n + 1u64
+    }
+    assert n == buf.len() + 1u64
+    // The big-endian v2 fixture with bogus +63/+71 fields is rejected at
+    // every truncation length (including full length).
+    let v2: Vec<u8> = build_v2(3u64)
+    let k: u64 = 0u64
+    while k <= v2.len() {
+        let slice = v2.view_of()[0u64..k]
+        let hit = sig_squashfs_parse(slice, 3u64)
+        assert hit is .None
+        k = k + 1u64
+    }
+    assert k == v2.len() + 1u64
+    // Also sweep truncations of a sane big-endian v2 image.
+    let v2ok: Vec<u8> = build_v3be(3u64, 2u64)
+    let j: u64 = 0u64
+    while j <= v2ok.len() {
+        let slice = v2ok.view_of()[0u64..j]
+        let hit = sig_squashfs_parse(slice, 3u64)
+        if j < v2ok.len() {
+            assert hit is .None
+        } else {
+            match hit {
+                .Some(h) => {
+                    assert h.size == 300u64
+                }
+                .None => assert false,
+            }
+        }
+        j = j + 1u64
+    }
+    assert j == v2ok.len() + 1u64
+}
+
+test "garbage, empty, out-of-range offsets and missing UID entry return None" {
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 400u64 {
+        g.push(((i * 73u64 + 19u64) % 256u64).to_u8())
+        i = i + 1u64
+    }
+    assert sig_squashfs_parse(g.view_of(), 0u64) is .None
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_squashfs_parse(empty.view_of(), 0u64) is .None
+    let buf: Vec<u8> = build_v4(5u64)
+    assert sig_squashfs_parse(buf.view_of(), buf.len()) is .None
+    assert sig_squashfs_parse(buf.view_of(), buf.len() + 1u64) is .None
+    // valid header but buffer ends before UID table entry (relative 200)
+    let short: Vec<u8> = buf.view_of()[0u64..150u64].to_vec()
+    assert sig_squashfs_parse(short.view_of(), 5u64) is .None
+}

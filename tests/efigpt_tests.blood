@@ -1,0 +1,273 @@
+/// Tests for the EFI GPT signature parser (hand-built 92-byte GPT header and
+/// partition entry array CRC32, computed in-test via reader.crc32).
+/// 3.1.0 validates the entries CRC but ignores the header CRC, header_size,
+/// my_lba and alternate_lba fields.
+namespace bloodwalk
+
+priv fn tg_zeros(n: u64) -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < n { b.push(0u8); i = i + 1u64 }
+    b
+}
+
+priv fn tg_put_u32le(mut b: Vec<u8>, at: u64, v: u64) {
+    b[at] = (v & 255u64).to_u8()
+    b[at + 1u64] = ((v >> 8u64) & 255u64).to_u8()
+    b[at + 2u64] = ((v >> 16u64) & 255u64).to_u8()
+    b[at + 3u64] = ((v >> 24u64) & 255u64).to_u8()
+}
+
+priv fn tg_put_u64le(mut b: Vec<u8>, at: u64, v: u64) {
+    let i: u64 = 0u64
+    while i < 8u64 {
+        b[at + i] = ((v >> (i * 8u64)) & 255u64).to_u8()
+        i = i + 1u64
+    }
+}
+
+priv fn tg_put_at(mut b: Vec<u8>, at: u64, vals: Vec<u8>) {
+    let i: u64 = 0u64
+    while i < vals.len() {
+        b[at + i] = vals[i]
+        i = i + 1u64
+    }
+}
+
+priv fn tg_magic() -> Vec<u8> {
+    let p: Vec<u8> = Vec.new<u8>()
+    for x in [
+        0x55u8, 0xaau8, 0x45u8, 0x46u8, 0x49u8, 0x20u8,
+        0x50u8, 0x41u8, 0x52u8, 0x54u8
+    ] { p.push(x) }
+    p
+}
+
+/// Valid GPT image starting at `base`: 512-byte MBR prefix (with 55 AA at
+/// +510), 92-byte GPT header at +512, one 128-byte partition entry at LBA 2
+/// (offset 1024), ending_lba 4 => total_size 2048. Buffer length
+/// base + 2560 so Rust's available_data (len - magic_offset) >= 2048.
+priv fn tg_valid(base: u64) -> Vec<u8> {
+    let buf: Vec<u8> = tg_zeros(base + 2560u64)
+    let gpt: u64 = base + 512u64
+    tg_put_at(mut buf, base + 510u64, tg_magic())
+    // GPT header fields.
+    tg_put_u32le(mut buf, gpt + 8u64, 0x00010000u64) // revision
+    tg_put_u32le(mut buf, gpt + 12u64, 92u64)         // header_size
+    tg_put_u32le(mut buf, gpt + 16u64, 0u64)          // header_crc placeholder
+    tg_put_u32le(mut buf, gpt + 20u64, 0u64)          // reserved
+    tg_put_u64le(mut buf, gpt + 24u64, 1u64)          // my_lba
+    tg_put_u64le(mut buf, gpt + 32u64, 10u64)         // alternate_lba
+    tg_put_u64le(mut buf, gpt + 40u64, 2u64)          // first_usable_lba
+    tg_put_u64le(mut buf, gpt + 48u64, 6u64)          // last_usable_lba
+    tg_put_u64le(mut buf, gpt + 56u64, 0x1111222233334444u64)
+    tg_put_u64le(mut buf, gpt + 64u64, 0x5555666677778888u64)
+    tg_put_u64le(mut buf, gpt + 72u64, 2u64)          // partition_entry_lba
+    tg_put_u32le(mut buf, gpt + 80u64, 1u64)          // partition_entry_count
+    tg_put_u32le(mut buf, gpt + 84u64, 128u64)        // partition_entry_size
+
+    // Partition entry at base + 1024.
+    let ent: u64 = base + 1024u64
+    tg_put_u64le(mut buf, ent, 0xaaaaaaaau64)
+    tg_put_u64le(mut buf, ent + 8u64, 0xbbbbbbb0u64)
+    tg_put_u64le(mut buf, ent + 16u64, 0xcccccc00u64)
+    tg_put_u64le(mut buf, ent + 24u64, 0xdddddd00u64)
+    tg_put_u64le(mut buf, ent + 32u64, 2u64)  // starting_lba => 1024
+    tg_put_u64le(mut buf, ent + 40u64, 4u64)  // ending_lba => 2048
+    tg_put_u64le(mut buf, ent + 48u64, 0u64)  // attributes
+
+    let ecrc: u64 = crc32(buf.view_of(), ent, 128u64)
+    tg_put_u32le(mut buf, gpt + 88u64, ecrc)
+    // Header CRC over the 92-byte header with crc field zero.
+    let hcrc: u64 = crc32(buf.view_of(), gpt, 92u64)
+    tg_put_u32le(mut buf, gpt + 16u64, hcrc)
+    buf
+}
+
+test "efigpt registration is a normal 10-byte magic" {
+    let ms: Vec<Magic> = sig_efigpt_magics()
+    assert ms.len() == 1u64
+    assert ms[0u64].name == "efigpt"
+    assert ms[0u64].short == false
+    assert ms[0u64].magic_offset == 0u64
+    assert ms[0u64].pat.len() == 10u64
+    assert ms[0u64].pat[0u64] == 0x55u8 && ms[0u64].pat[1u64] == 0xaau8
+    assert ms[0u64].pat[2u64] == 0x45u8 && ms[0u64].pat[9u64] == 0x54u8
+}
+
+test "valid GPT at nonzero offset parses with CRC32 and size" {
+    let base: u64 = 16u64
+    let off: u64 = base + 510u64
+    let buf: Vec<u8> = tg_valid(base)
+    match sig_efigpt_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "efigpt"
+            assert h.offset == base
+            assert h.size == 2048u64
+            assert h.confidence == CONF_HIGH
+            assert h.description == "EFI Global Partition Table, total size: 2048"
+        }
+        .None => assert false
+    }
+}
+
+test "GPT size clamps to available_data measured from magic offset" {
+    let base: u64 = 16u64
+    let off: u64 = base + 510u64
+    let full: Vec<u8> = tg_valid(base)
+    // Trim to base + 2048: parser succeeds but Rust clamps size to
+    // len - magic_offset = base + 2048 - (base + 510) = 1538.
+    let small: Vec<u8> = tg_zeros(base + 2048u64)
+    let i: u64 = 0u64
+    while i < small.len() {
+        let .Some(b) = get_u8(full, i) else { break }
+        small[i] = b
+        i = i + 1u64
+    }
+    match sig_efigpt_parse(small.view_of(), off) {
+        .Some(h) => {
+            assert h.offset == base
+            assert h.size == 1538u64
+            assert h.description == "EFI Global Partition Table, total size: 1538"
+        }
+        .None => assert false
+    }
+}
+
+test "GPT rejects bad revision, reserved, entries CRC, and partition table" {
+    let base: u64 = 16u64
+    let off: u64 = base + 510u64
+    let gpt: u64 = base + 512u64
+    let good: Vec<u8> = tg_valid(base)
+
+    // Bad revision.
+    let bad_rev: Vec<u8> = good.clone()
+    tg_put_u32le(mut bad_rev, gpt + 8u64, 0x00020000u64)
+    assert sig_efigpt_parse(bad_rev.view_of(), off) is .None
+
+    // Reserved must be zero.
+    let bad_res: Vec<u8> = good.clone()
+    tg_put_u32le(mut bad_res, gpt + 20u64, 1u64)
+    assert sig_efigpt_parse(bad_res.view_of(), off) is .None
+
+    // Partition entries CRC mismatch.
+    let bad_ecrc: Vec<u8> = good.clone()
+    let ep: u8 = bad_ecrc[base + 1024u64 + 56u64]
+    bad_ecrc[base + 1024u64 + 56u64] = ep ^ 1u8
+    assert sig_efigpt_parse(bad_ecrc.view_of(), off) is .None
+
+    // Partition entries out of bounds.
+    let oob: Vec<u8> = good.clone()
+    tg_put_u64le(mut oob, gpt + 72u64, 100u64)
+    assert sig_efigpt_parse(oob.view_of(), off) is .None
+
+    // No non-null partitions => total_size 0 rejected.
+    let zero_part: Vec<u8> = good.clone()
+    tg_put_u64le(mut zero_part, base + 1024u64, 0u64)
+    tg_put_u64le(mut zero_part, base + 1024u64 + 8u64, 0u64)
+    let ecrc0: u64 = crc32(zero_part.view_of(), base + 1024u64, 128u64)
+    tg_put_u32le(mut zero_part, gpt + 88u64, ecrc0)
+    assert sig_efigpt_parse(zero_part.view_of(), off) is .None
+
+    // A partition with starting_lba == ending_lba contributes no size.
+    let equal_lba: Vec<u8> = good.clone()
+    tg_put_u64le(mut equal_lba, base + 1024u64 + 40u64, 2u64)
+    let ecrc_eq: u64 = crc32(equal_lba.view_of(), base + 1024u64, 128u64)
+    tg_put_u32le(mut equal_lba, gpt + 88u64, ecrc_eq)
+    assert sig_efigpt_parse(equal_lba.view_of(), off) is .None
+
+    // Offset below 510 rejected.
+    assert sig_efigpt_parse(good.view_of(), 0u64) is .None
+}
+
+test "GPT ignores header CRC, header_size, my_lba and alternate_lba" {
+    let base: u64 = 16u64
+    let off: u64 = base + 510u64
+    let gpt: u64 = base + 512u64
+    let good: Vec<u8> = tg_valid(base)
+
+    let bad_hcrc: Vec<u8> = good.clone()
+    let old: u8 = bad_hcrc[gpt + 16u64]
+    bad_hcrc[gpt + 16u64] = old ^ 1u8
+    match sig_efigpt_parse(bad_hcrc.view_of(), off) {
+        .Some(h) => { assert h.size == 2048u64 }
+        .None => assert false
+    }
+
+    let sizes: Vec<u64> = Vec.new<u64>()
+    sizes.push(0u64)
+    sizes.push(91u64)
+    sizes.push(513u64)
+    sizes.push(0xffffffffu64)
+    for hs in sizes.view_of() {
+        let buf: Vec<u8> = good.clone()
+        tg_put_u32le(mut buf, gpt + 12u64, hs)
+        match sig_efigpt_parse(buf.view_of(), off) {
+            .Some(h) => { assert h.size == 2048u64 }
+            .None => assert false
+        }
+    }
+
+    let bad_my: Vec<u8> = good.clone()
+    tg_put_u64le(mut bad_my, gpt + 24u64, 2u64)
+    assert sig_efigpt_parse(bad_my.view_of(), off) is .Some { .. }
+
+    let bad_alt: Vec<u8> = good.clone()
+    tg_put_u64le(mut bad_alt, gpt + 32u64, 1u64)
+    assert sig_efigpt_parse(bad_alt.view_of(), off) is .Some { .. }
+}
+
+test "GPT LBA-to-offset arithmetic wraps like release Rust" {
+    let base: u64 = 16u64
+    let off: u64 = base + 510u64
+    let gpt: u64 = base + 512u64
+    let ent: u64 = base + 1024u64
+    let wrap: u64 = 0x80000000000002u64 // 2^55 + 2
+
+    // (2^55 + 2) * 512 wraps to 1024, so entries at LBA 2 are still found.
+    let wrap_entry: Vec<u8> = tg_valid(base)
+    tg_put_u64le(mut wrap_entry, gpt + 72u64, wrap)
+    match sig_efigpt_parse(wrap_entry.view_of(), off) {
+        .Some(h) => { assert h.size == 2048u64 }
+        .None => assert false
+    }
+
+    // Wrapped partition LBAs still compare as start < end.
+    let wrap_part: Vec<u8> = tg_valid(base)
+    tg_put_u64le(mut wrap_part, ent + 32u64, wrap)
+    tg_put_u64le(mut wrap_part, ent + 40u64, wrap + 2u64)
+    let ecrc: u64 = crc32(wrap_part.view_of(), ent, 128u64)
+    tg_put_u32le(mut wrap_part, gpt + 88u64, ecrc)
+    match sig_efigpt_parse(wrap_part.view_of(), off) {
+        .Some(h) => { assert h.size == 2048u64 }
+        .None => assert false
+    }
+}
+
+test "GPT truncated prefixes and garbage never trap" {
+    let base: u64 = 16u64
+    let off: u64 = base + 510u64
+    let buf: Vec<u8> = tg_valid(base)
+    let all: [u8] = buf.view_of()
+    let n: u64 = 0u64
+    while n <= all.len() {
+        let r: Option<Hit> = sig_efigpt_parse(all[0u64..n], off)
+        // Header+entry array need base+604 and base+1152 bytes; before that
+        // the parse must reject. Later truncations may still be valid hits
+        // (size clamped), but must never trap.
+        if n < base + 1152u64 { assert r is .None }
+        assert sig_efigpt_parse(all[0u64..n], n + 100u64) is .None
+        n = n + 1u64
+    }
+
+    let g: Vec<u8> = tg_zeros(1200u64)
+    let i: u64 = 0u64
+    while i < 1200u64 {
+        g[i] = ((i * 29u64 + 17u64) & 255u64).to_u8()
+        i = i + 1u64
+    }
+    assert sig_efigpt_parse(g.view_of(), 510u64) is .None
+    assert sig_efigpt_parse(g.view_of(), 0u64) is .None
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_efigpt_parse(empty.view_of(), 510u64) is .None
+}

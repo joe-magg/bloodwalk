@@ -1,0 +1,120 @@
+/// lzfse: port of binwalk signatures/lzfse.rs (+ structures/lzfse.rs)
+///
+/// Magic patterns are the four LZFSE/LZVN block magics registered in
+/// magic.rs: "bvx-" (uncompressed), "bvx1"/"bvx2" (compressed v1/v2),
+/// and "bvxn" (LZVN). Validation walks blocks from the matched offset:
+///   - each block's header is parsed with the exact layouts/constants from
+///     structures/lzfse.rs (v1's parsed structure is 50 bytes but its
+///     header_size is 770; v2 reads packed payload byte counts from the
+///     two u64 fields and the variable header size from the header),
+///   - a block is accepted only if its full header is present,
+///   - unknown blocks, non-advancing blocks, truncated blocks and integer
+///     overflow all reject,
+///   - success requires an end-of-stream block ("bvx$", 4-byte magic only),
+///     and reports the total walked byte count.
+///
+/// Description and confidence match Rust: "LZFSE compressed data" with
+/// CONF_HIGH; on success the description gets ", total size: N bytes".
+namespace bloodwalk
+
+@derive(Copy)
+priv struct SigLzfseBlk {
+    eof: bool
+    data_size: u64
+    header_size: u64
+}
+
+priv fn sig_lzfse_bytes_of(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+/// Parse one LZFSE block header (mirrors structures/lzfse.rs exactly).
+priv fn sig_lzfse_parse_block(data: [u8], off: u64) -> Option<SigLzfseBlk> {
+    if !has_bytes(data, off, 4u64) { return .None }
+    let .Some(bt) = get_u32le(data, off) else { return .None }
+
+    if bt == 0x24787662u64 {
+        // End-of-stream ("bvx$"): 4-byte magic only.
+        return .Some(SigLzfseBlk { eof: true, data_size: 0u64, header_size: 4u64 })
+    }
+    if bt == 0x2d787662u64 {
+        // Uncompressed ("bvx-"): magic + n_raw_bytes, 8-byte header.
+        if !has_bytes(data, off, 8u64) { return .None }
+        let .Some(n_raw) = get_u32le(data, off + 4u64) else { return .None }
+        return .Some(SigLzfseBlk { eof: false, data_size: n_raw, header_size: 8u64 })
+    }
+    if bt == 0x31787662u64 {
+        // Compressed v1 ("bvx1"): structure is 50 bytes, header_size 770.
+        if !has_bytes(data, off, 50u64) { return .None }
+        let .Some(n_lit_payload) = get_u32le(data, off + 20u64) else { return .None }
+        let .Some(n_lmd_payload) = get_u32le(data, off + 24u64) else { return .None }
+        return .Some(SigLzfseBlk { eof: false, data_size: n_lit_payload + n_lmd_payload, header_size: 770u64 })
+    }
+    if bt == 0x32787662u64 {
+        // Compressed v2 ("bvx2"): 32-byte structure, variable-length header.
+        if !has_bytes(data, off, 32u64) { return .None }
+        let .Some(packed_1) = get_u64le(data, off + 8u64) else { return .None }
+        let .Some(packed_2) = get_u64le(data, off + 16u64) else { return .None }
+        let .Some(hdr_size) = get_u32le(data, off + 24u64) else { return .None }
+        // Payload counts are packed into 20-bit fields.
+        let mask: u64 = 0xfffffu64
+        let n_lmd: u64 = (packed_2 >> 40u64) & mask
+        let n_lit: u64 = (packed_1 >> 20u64) & mask
+        return .Some(SigLzfseBlk { eof: false, data_size: n_lmd + n_lit, header_size: hdr_size })
+    }
+    if bt == 0x6e787662u64 {
+        // Compressed LZVN ("bvxn"): magic + n_raw_bytes + n_payload_bytes, 12 bytes.
+        if !has_bytes(data, off, 12u64) { return .None }
+        let .Some(n_payload) = get_u32le(data, off + 8u64) else { return .None }
+        return .Some(SigLzfseBlk { eof: false, data_size: n_payload, header_size: 12u64 })
+    }
+    .None
+}
+
+/// Walk blocks from `off` until the end-of-stream block; returns total size.
+/// Mirrors signatures/lzfse.rs: an unknown block, a non-advancing block, a
+/// block past EOF, or an overflow terminates validation with None.
+priv fn sig_lzfse_walk(data: [u8], off: u64) -> Option<u64> {
+    let next: u64 = off
+    let prev: Option<u64> = .None
+    loop {
+        match prev {
+            .Some(p) => { if p >= next { return .None } },
+            .None => {},
+        }
+        if next >= data.len() { return .None }
+        prev = .Some(next)
+
+        let blk_opt: Option<SigLzfseBlk> = sig_lzfse_parse_block(data, next)
+        let .Some(blk) = blk_opt else { return .None }
+        if blk.header_size > std.u64.MAX - blk.data_size { return .None }
+        let step: u64 = blk.header_size + blk.data_size
+        if next > std.u64.MAX - step { return .None }
+        next = next + step
+        if blk.eof {
+            return .Some(next - off)
+        }
+    }
+}
+
+pub fn sig_lzfse_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("lzfse", sig_lzfse_bytes_of([0x62u8, 0x76u8, 0x78u8, 0x2Du8])))
+    t.push(mk_magic("lzfse", sig_lzfse_bytes_of([0x62u8, 0x76u8, 0x78u8, 0x31u8])))
+    t.push(mk_magic("lzfse", sig_lzfse_bytes_of([0x62u8, 0x76u8, 0x78u8, 0x32u8])))
+    t.push(mk_magic("lzfse", sig_lzfse_bytes_of([0x62u8, 0x76u8, 0x78u8, 0x6Eu8])))
+    t
+}
+
+pub fn sig_lzfse_parse(data: [u8], off: u64) -> Option<Hit> {
+    let parsed: Option<u64> = sig_lzfse_walk(data, off)
+    let .Some(size) = parsed else { return .None }
+    let desc: str = "LZFSE compressed data, total size: ${size} bytes"
+    .Some(Hit {
+        name: "lzfse",
+        offset: off,
+        size: size,
+        description: desc,
+        confidence: CONF_HIGH,
+    })
+}

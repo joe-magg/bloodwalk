@@ -1,0 +1,44 @@
+/// RTK firmware header: port of binwalk signatures/rtk.rs
+/// (+ structures/rtk.rs).
+///
+/// Registration is short:true at magic_offset 0 ("RTK0" only at file
+/// start); the parser itself is offset-relative like the Rust code.
+/// Layout (8 little-endian u32s, 32 bytes): magic (parsed, not compared),
+/// image_size at 4, checksum, unknown1, header_size_field at 16,
+/// unknown2, unknown3, identifier. Reported header size =
+/// header_size_field + 4 (magic size). Acceptance requires
+/// image_size == available_data (bytes from `off` to EOF) exactly.
+/// Hit.size is the reported header size. Confidence is CONF_MED.
+namespace bloodwalk
+
+priv fn rtk_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+pub fn sig_rtk_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    // "RTK0", short signature at file offset 0.
+    t.push(mk_short_magic("rtk", rtk_bytes([0x52u8, 0x54u8, 0x4bu8, 0x30u8]), 0u64))
+    t
+}
+
+pub fn sig_rtk_parse(data: [u8], off: u64) -> Option<Hit> {
+    let MAGIC_SIZE: u64 = 4u64
+
+    if off > data.len() { return .None }
+    // 8 u32 fields = 32 bytes.
+    if !has_bytes(data, off, 32u64) { return .None }
+
+    let .Some(image_size) = get_u32le(data, off + 4u64) else { return .None }
+    let .Some(header_field) = get_u32le(data, off + 16u64) else { return .None }
+    let header_size: u64 = header_field + MAGIC_SIZE
+
+    let available_data: u64 = data.len() - off
+    if image_size != available_data { return .None }
+
+    .Some(Hit {
+        name: "rtk",
+        offset: off,
+        size: header_size,
+        description: "RTK firmware header, header size: ${header_size} bytes, image size: ${image_size}",
+        confidence: CONF_MED,
+    })
+}

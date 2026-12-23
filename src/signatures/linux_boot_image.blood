@@ -1,0 +1,57 @@
+/// linux_boot_image: port of binwalk signatures/linux.rs
+/// (linux_boot_image_magic + linux_boot_image_parser).
+///
+/// Validation: 16-byte x86 setup-header magic at `off`, plus the literal
+/// "!HdrS" at off + 514. Rust does not validate anything else, reports size
+/// 0 and default (low) confidence. Parser also verifies the registered magic
+/// at `off` (Rust relies on the scanner's magic match).
+namespace bloodwalk
+
+priv fn linux_boot_image_bytes(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+pub fn sig_linux_boot_image_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("linux_boot_image", linux_boot_image_bytes([
+        0xb8u8, 0xc0u8, 0x07u8, 0x8eu8, 0xd8u8, 0xb8u8, 0x00u8, 0x90u8,
+        0x8eu8, 0xc0u8, 0xb9u8, 0x00u8, 0x01u8, 0x29u8, 0xf6u8, 0x29u8,
+    ])))
+    t
+}
+
+pub fn sig_linux_boot_image_parse(data: [u8], off: u64) -> Option<Hit> {
+    // Magic (16 bytes) at off and "!HdrS" at off + 514 (ends at off + 519).
+    if !has_bytes(data, off, 519u64) { return .None }
+
+    // Verify the 16-byte setup magic at off.
+    let setup_magic: Vec<u8> = Vec.new<u8>()
+    setup_magic.push(0xb8u8)
+    setup_magic.push(0xc0u8)
+    setup_magic.push(0x07u8)
+    setup_magic.push(0x8eu8)
+    setup_magic.push(0xd8u8)
+    setup_magic.push(0xb8u8)
+    setup_magic.push(0x00u8)
+    setup_magic.push(0x90u8)
+    setup_magic.push(0x8eu8)
+    setup_magic.push(0xc0u8)
+    setup_magic.push(0xb9u8)
+    setup_magic.push(0x00u8)
+    setup_magic.push(0x01u8)
+    setup_magic.push(0x29u8)
+    setup_magic.push(0xf6u8)
+    setup_magic.push(0x29u8)
+    if !starts_with(data, off, setup_magic.view_of()) { return .None }
+
+    let hdrs: Vec<u8> = std.bytes.of_str("!HdrS")
+    if !starts_with(data, off + 514u64, hdrs.view_of()) { return .None }
+
+    .Some(Hit {
+        name: "linux_boot_image",
+        offset: off,
+        size: 0u64,
+        description: "Linux kernel boot image",
+        confidence: CONF_LOW,
+    })
+}

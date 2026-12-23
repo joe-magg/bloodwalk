@@ -1,0 +1,90 @@
+/// Internal Arcadyan obfuscated LZMA extractor: port of binwalk 3.1.0
+/// extractors/arcadyan.rs (+ lzma.rs output semantics).
+///
+/// Container size must be > 0x100 and <= 0x1B0000 bytes. The whole container
+/// is deobfuscated, then the LZMA auto decoder runs on the deobfuscated data
+/// at offset 4. Success requires StreamEnd with non-empty output; `size` is
+/// the exact consumed stream byte count (relative to deobfuscated offset 4).
+namespace bloodwalk
+
+priv const EXT_ARC_FLUSH: u64 = 262144u64
+
+priv fn extarcadyan_nibble_swap(b: u8) -> u8 {
+    let x: u64 = b.to_u64()
+    (((x & 15u64) << 4u64) | ((x >> 4u64) & 15u64)).to_u8()
+}
+
+/// Deobfuscate `available` bytes starting at `off` (the container start).
+pub fn extarcadyan_deobfuscate(data: [u8], off: u64, available: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(available)
+    let c: [u8] = data[off..off + available]
+    out.push_bytes(c[0u64..4u64])
+    out.push_bytes(c[104u64..136u64])
+    out.push_bytes(c[36u64..104u64])
+    out.push_bytes(c[4u64..36u64])
+    out.push_bytes(c[136u64..available])
+
+    let k: u64 = 4u64
+    while k < 36u64 {
+        out[k] = extarcadyan_nibble_swap(out[k])
+        k = k + 1u64
+    }
+    k = 4u64
+    while k < 36u64 {
+        let b0: u8 = out[k]
+        out[k] = out[k + 1u64]
+        out[k + 1u64] = b0
+        k = k + 2u64
+    }
+    out
+}
+
+pub fn ext_arcadyan(data: [u8], off: u64, size: u64, outdir: str, dry: bool)
+        -> ExtrResult needs { std.sys.Fs } {
+    let _ = size
+    let fail: ExtrResult = ExtrResult {
+        success: false,
+        size: 0u64,
+        out_dir: outdir.clone(),
+        do_not_recurse: false,
+    }
+    let MIN_DATA_SIZE: u64 = 0x100u64
+    let MAX_DATA_SIZE: u64 = 0x1B0000u64
+    if off > data.len() { return fail }
+    let available: u64 = data.len() - off
+    if available <= MIN_DATA_SIZE || available > MAX_DATA_SIZE { return fail }
+
+    let deobf: Vec<u8> = extarcadyan_deobfuscate(data, off, available)
+    if deobf.len() <= 4u64 { return fail }
+    if dry {
+        let (ok, consumed, out_len) =
+            lzma_auto_decompress_count(deobf.view_of(), 4u64, LZDEC_UNKNOWN)
+        if !ok || out_len == 0u64 { return fail }
+        return ExtrResult {
+            success: true,
+            size: consumed,
+            out_dir: outdir.clone(),
+            do_not_recurse: false,
+        }
+    }
+    let stream: LzStream = lzma_stream_start(deobf.view_of(), 4u64)
+    while true {
+        let step: LzStreamStep = lzma_stream_next(deobf.view_of(), mut stream, EXT_ARC_FLUSH)
+        if step.out.len() > 0u64 {
+            if !append_file_under(outdir, "decompressed.bin", step.out.view_of()) {
+                return fail
+            }
+        }
+        if step.done {
+            if !step.ok || step.out_len == 0u64 { return fail }
+            return ExtrResult {
+                success: true,
+                size: step.consumed,
+                out_dir: outdir.clone(),
+                do_not_recurse: false,
+            }
+        }
+        if !step.ok { return fail }
+    }
+    fail
+}

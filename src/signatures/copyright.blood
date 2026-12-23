@@ -1,0 +1,70 @@
+/// Copyright text: port of Binwalk 3.1.0 signatures/copyright.rs.
+///
+/// Binwalk registers three 9-byte magics ("copyright", "Copyright",
+/// "COPYRIGHT") under the registry name "copyright". The Rust parser reads a
+/// C-style string starting at the match offset via `common::get_cstring`:
+///   - only a NUL byte (0x00) terminates the string (EOF also ends it);
+///   - the whole byte run up to NUL/EOF is decoded as UTF-8, and if it is not
+///     valid UTF-8 `get_cstring` returns "" (so the candidate is rejected);
+///   - non-printable bytes that are valid UTF-8 are kept as-is.
+/// The hit is accepted iff the string's byte length is > 9 (bare "copyright"
+/// or shorter is rejected). Size is that byte length; confidence is HIGH.
+/// Description is `Copyright text: "<first 100 chars>"` — Rust's `{:.100}`
+/// truncates by Unicode scalar count, not bytes (replicated here).
+///
+/// As in Rust, the parser does not re-check the magic bytes itself (the
+/// registry only invokes it after a magic match).
+namespace bloodwalk
+
+pub fn sig_copyright_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("copyright", std.bytes.of_str("copyright")))
+    t.push(mk_magic("copyright", std.bytes.of_str("Copyright")))
+    t.push(mk_magic("copyright", std.bytes.of_str("COPYRIGHT")))
+    t
+}
+
+/// First 100 Unicode scalar values of `s` (matches Rust's `{:.100}` for str).
+priv fn sig_copyright_truncate_100(s: str) -> str {
+    let bs: Vec<u8> = std.bytes.of_str(s)
+    let n: u64 = bs.len()
+    let chars: u64 = 0u64
+    let cut: u64 = n
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = bs[i]
+        // UTF-8 scalar start: anything that is not a 10xxxxxx continuation.
+        if (b & 0xc0u8) != 0x80u8 {
+            if chars == 100u64 {
+                cut = i
+                break
+            }
+            chars = chars + 1u64
+        }
+        i = i + 1u64
+    }
+    if cut == n { s.clone() } else { s[0u64..cut].clone() }
+}
+
+pub fn sig_copyright_parse(data: [u8], off: u64) -> Option<Hit> {
+    if off > data.len() { return .None }
+
+    // Same semantics as Rust get_cstring(&file_data[offset..]): NUL/EOF ends
+    // the byte run; invalid UTF-8 anywhere before it yields "".
+    let copyright_string: str = cstring(data, off, data.len() - off)
+    let slen: u64 = copyright_string.len()
+
+    // Must be more than just the 9-byte "copyright" magic text.
+    if slen <= 9u64 { return .None }
+
+    let shown: str = sig_copyright_truncate_100(copyright_string)
+    let description: str = "Copyright text: \"${shown}\""
+
+    .Some(Hit {
+        name: "copyright",
+        offset: off,
+        size: slen,
+        description: description,
+        confidence: CONF_HIGH,
+    })
+}

@@ -1,0 +1,46 @@
+/// wind_kernel: port of binwalk signatures/vxworks.rs (WIND kernel version)
+///
+/// The magic "WIND version " (13 bytes) must be followed by a non-empty
+/// NUL-terminated version string (to EOF if unterminated). Size is
+/// 13 + version string length (not including the NUL). Description appends
+/// the version, confidence LOW.
+namespace bloodwalk
+
+priv fn wind_kernel_bytes_of(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+priv fn wind_kernel_magic_bytes() -> Vec<u8> {
+    wind_kernel_bytes_of([
+        0x57u8, 0x49u8, 0x4eu8, 0x44u8, 0x20u8, 0x76u8, 0x65u8, 0x72u8,
+        0x73u8, 0x69u8, 0x6fu8, 0x6eu8, 0x20u8,
+    ])
+}
+
+pub fn sig_wind_kernel_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("wind_kernel", wind_kernel_magic_bytes()))
+    t
+}
+
+pub fn sig_wind_kernel_parse(data: [u8], off: u64) -> Option<Hit> {
+    let MAGIC_SIZE: u64 = 13u64
+
+    if !starts_with(data, off, wind_kernel_magic_bytes()) { return .None }
+    let version_offset: u64 = off + MAGIC_SIZE
+    if version_offset > data.len() { return .None }
+
+    let version_string: str = cstring(data, version_offset, data.len() - version_offset)
+    if version_string.is_empty() { return .None }
+
+    let size: u64 = MAGIC_SIZE + version_string.len()
+    let description: str = "VxWorks WIND kernel version ${version_string}"
+
+    .Some(Hit {
+        name: "wind_kernel",
+        offset: off,
+        size: size,
+        description: description,
+        confidence: CONF_LOW,
+    })
+}

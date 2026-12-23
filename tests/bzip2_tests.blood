@@ -1,0 +1,191 @@
+/// Tests for the bzip2 signature parser (port of binwalk signatures/bzip2.rs).
+namespace bloodwalk
+
+priv fn bzt_from_hex(h: str) -> Vec<u8> {
+    std.text.from_hex(h) ?? Vec.new<u8>()
+}
+
+priv fn bzt_hello() -> Vec<u8> { bzt_from_hex("425a6831314159265359c1c080e2000001410000100244a00030cd00c3462997177245385090c1c080e2") }
+priv fn bzt_empty() -> Vec<u8> { bzt_from_hex("425a683117724538509000000000") }
+priv fn bzt_random() -> Vec<u8> { bzt_from_hex("425a68393141592653596a8175fa0001b0ffffffffffffefffffffffffffffffffffffffffffffffffffffffffffffffffffffc002b6d1dc5dbb4eee204da2308c8da9a69e89821801326001a08f534c2609813d2346418009898013010f5308c981a8d91313118348f41326daa31909b44c8f4c21a86d43626809b409369a9a3684d3d469e907a9a0f22621b4434d3234d3d464c4d323d469a0f53348d03d4d0c8c02623d13d4d3d46c4269a34dea468d3d4f247a23d953c9a8db546d264f48da6a6d4347e947a4c9800988cca0da224d193d4d190f5311faa683d4cd43d462640f4d4f50c993d1a6a36a31326d34868d3d0da9193f54fd434479353d1a3d53d264f408d3c918134683d4c8c4193d4f421a1ea0cca7a20c136a36a34646d47a9a19ea1081327a99a9b534c9a6d4c27a0d4c264da686809801a4d32604f49a60001a2600261a04c266a6133208c8c026d46984c11802626d03209800010f46a3234c3453abcd732ce925de59c8f972a688eedfca06b520ca49efd3a060cce4426df8b699f528e67d2700edc12eb18f1574cc40f0c3b50fe66c29c5d5ef2ea18fa8cad1ecc84490049e3dc0d17ea3ef4d6a3dd6e8f8b314775d9f858b9a4060b0424058417a66cbb30313344fb07375c219bff78f6a376c702006530e3039ca8f2ebfb84491df0df2d99efb32d17811f578e01889a56b57d8fbc40909a142a8dcf8dfa265a12c568510e59d473d4d7b6d00ce648a93814ee317d0611a1811a850f2012bc0db323acd6b8ab0c02ed2a4f2d2bb59e448327c296fee32fc48fcc4810a2d2b1c6614030e075e79718b368888ea43e7c2b78f017aab62d0e91ec05f310700cafca2a297365233b63eb2f0e0824fa011723d6140628ecea1ade50d37b2622c2ea9396276f47a5457ac3014a6ce4553c5b2634e51c4f4a6818c0b672f8b54026618a150619ed93d5fb17a41084a892c341c918f816432dcf9b902138b0f16d028a228d8bb38c911a88937d737c015444c43c464332c6130d85f00e268da22bf7b63fcea82681f7f07d68d6dbd4ce4dced8c762ba5e6a845529445edea7d7afc6f15c2f31d0b9177e12e49deeb1807c8d36a8e3ab87c569c20eb07919f7fea617d50d0f64e51c734d9a752f7863d9aa8ea291df0c70554b1985ef2dacb4601fd10447f07ffdba2027691dc82160f4ba2a30a3ae9b55b16927c9f146fb9488b990cd77c95c81fc2d05b665284850204962a2535c7ebad0003e3df09621f3726f67b4d6538aadf88e994c35dbac5916345570ae6381a084fd0d412d9047971e880fe93df1320dce1a111ec0bf949382efa5a3d48996b8544918ddc6ac3f9172ba5f75a8832ad9366f4e6156e23f419e0023f07c8317e06c768d2ea063ef53a4d568bc898c67434a505c15438787e9b400c74f47d6817bf36e8e3433a7e09b3278899e575d9fa94f88755441f6350d73679c86d323a86d9539a24c60ae5f2d4acc202f1937099dfc4aa8139c1860aaad8ec9455cbaaf0efe4491d089ad71678de72f709060217ff4727bfeeff1fe6e1e9c7d30761fb5cddaf26a2fb701202445fa9abde6c61811cca1f8de12da1dbd4c785b82d320b31b065b9f88b05222796b3d6e0491238d52e81a5766cee512674f99506df7408db066b0f908d51c14467d9fc1ae1fcc568eb7816a684fcd8de406b030fae1b5b8c89c9718b1a7f8d7866fc3123489b2ff56a61c00c4a655f69bac85e61b490e58ea81733b7f13fad92777629671452fa8bc3ab296cc101d754f3043a60df8537f9a193305bfef28b009e29d690757c187be1345bcf751a4070ff5ba690508bf8144e6f27e45224f2099fcd94f98023a2185ec4f8743237458e90ba3f096dd3233ae615947ef8bb9229c28483540bafd0") }
+priv fn bzt_repetitive() -> Vec<u8> { bzt_from_hex("425a683931415926535905cd3754000130d580e11044203e000644908000082000705309a680d31029554fd46a30da537a275df137fcdf7c91688b3b718bc885c60511daedc62f16de6db38bdd9d11688bfe859e48b922d845d11688ba22fde442d67e8bb9229c284802e69baa00") }
+
+priv fn bzt_prefixed(prefix_len: u64, body: [u8]) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < prefix_len {
+        v.push(0x55u8)
+        i = i + 1u64
+    }
+    let j: u64 = 0u64
+    while j < body.len() {
+        v.push(body[j])
+        j = j + 1u64
+    }
+    v
+}
+
+test "bzip2: magics register all nine level patterns in order" {
+    let m: Vec<Magic> = sig_bzip2_magics()
+    assert m.len() == 9u64
+    let i: u64 = 0u64
+    while i < 9u64 {
+        assert m[i].name == "bzip2"
+        assert m[i].short == false
+        assert m[i].magic_offset == 0u64
+        assert m[i].pat.len() == 10u64
+        assert m[i].pat[0u64] == 0x42u8
+        assert m[i].pat[1u64] == 0x5Au8
+        assert m[i].pat[2u64] == 0x68u8
+        assert m[i].pat[3u64] == (0x39u8 - i.to_u8())
+        assert m[i].pat[4u64] == 0x31u8
+        assert m[i].pat[5u64] == 0x41u8
+        assert m[i].pat[6u64] == 0x59u8
+        assert m[i].pat[7u64] == 0x26u8
+        assert m[i].pat[8u64] == 0x53u8
+        assert m[i].pat[9u64] == 0x59u8
+        i = i + 1u64
+    }
+}
+
+test "bzip2: real hello stream at nonzero offset reports exact size and description" {
+    let s: Vec<u8> = bzt_hello()
+    let buf: Vec<u8> = bzt_prefixed(7u64, s.view_of())
+    let hit = sig_bzip2_parse(buf.view_of(), 7u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.name == "bzip2"
+    assert h.offset == 7u64
+    assert h.size == 42u64
+    assert h.description == "bzip2 compressed data, total size: 42 bytes"
+    assert h.confidence == CONF_HIGH
+}
+
+test "bzip2: larger streams report exact consumed sizes" {
+    let rnd: Vec<u8> = bzt_random()
+    let buf: Vec<u8> = bzt_prefixed(3u64, rnd.view_of())
+    let hit = sig_bzip2_parse(buf.view_of(), 3u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.name == "bzip2"
+    assert h.offset == 3u64
+    assert h.size == 1350u64
+    assert h.description == "bzip2 compressed data, total size: 1350 bytes"
+    assert h.confidence == CONF_HIGH
+
+    let rep: Vec<u8> = bzt_repetitive()
+    let hit2 = sig_bzip2_parse(rep.view_of(), 0u64)
+    let .Some(h2) = hit2 else { assert false; return }
+    assert h2.offset == 0u64
+    assert h2.size == 110u64
+    assert h2.description == "bzip2 compressed data, total size: 110 bytes"
+}
+
+test "bzip2: all header levels 1..9 accepted with exact size" {
+    let base: Vec<u8> = bzt_hello()
+    let lvl: u8 = 0x31u8
+    while lvl <= 0x39u8 {
+        let s: Vec<u8> = base.clone()
+        s[3u64] = lvl
+        let hit = sig_bzip2_parse(s.view_of(), 0u64)
+        let .Some(h) = hit else { assert false; return }
+        assert h.offset == 0u64
+        assert h.size == 42u64
+        assert h.description == "bzip2 compressed data, total size: 42 bytes"
+        assert h.confidence == CONF_HIGH
+        lvl = lvl + 1u8
+    }
+}
+
+test "bzip2: empty stream validated like Rust dry-run (size 14)" {
+    let e: Vec<u8> = bzt_empty()
+    let hit = sig_bzip2_parse(e.view_of(), 0u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.name == "bzip2"
+    assert h.offset == 0u64
+    assert h.size == 14u64
+    assert h.description == "bzip2 compressed data, total size: 14 bytes"
+    assert h.confidence == CONF_HIGH
+}
+
+test "bzip2: every truncated prefix is rejected" {
+    let body: Vec<u8> = bzt_hello()
+    let buf: Vec<u8> = bzt_prefixed(5u64, body.view_of())
+    let n: u64 = 0u64
+    let total: u64 = buf.len()
+    while n < total {
+        let slice = buf.view_of()[0u64..n]
+        let hit = sig_bzip2_parse(slice, 5u64)
+        if n < 5u64 + 42u64 {
+            assert hit is .None
+        } else {
+            match hit {
+                .Some(h) => {
+                    assert h.offset == 5u64
+                    assert h.size == 42u64
+                }
+                .None => assert false,
+            }
+        }
+        n = n + 1u64
+    }
+    assert n == total
+}
+
+test "bzip2: corrupt stream fields are rejected" {
+    let base: Vec<u8> = bzt_hello()
+
+    let bad_hdr: Vec<u8> = base.clone()
+    bad_hdr[0u64] = 0x41u8
+    assert sig_bzip2_parse(bad_hdr.view_of(), 0u64).is_none()
+
+    let bad_lvl: Vec<u8> = base.clone()
+    bad_lvl[3u64] = 0x30u8
+    assert sig_bzip2_parse(bad_lvl.view_of(), 0u64).is_none()
+
+    let bad_bmagic: Vec<u8> = base.clone()
+    bad_bmagic[4u64] = 0x32u8
+    assert sig_bzip2_parse(bad_bmagic.view_of(), 0u64).is_none()
+
+    let bad_bcrc: Vec<u8> = base.clone()
+    bad_bcrc[10u64] = bad_bcrc[10u64] ^ 0x01u8
+    assert sig_bzip2_parse(bad_bcrc.view_of(), 0u64).is_none()
+
+    let bad_body: Vec<u8> = base.clone()
+    bad_body[22u64] = bad_body[22u64] ^ 0x40u8
+    assert sig_bzip2_parse(bad_body.view_of(), 0u64).is_none()
+
+    let bad_eof: Vec<u8> = base.clone()
+    bad_eof[32u64] = bad_eof[32u64] ^ 0x01u8
+    assert sig_bzip2_parse(bad_eof.view_of(), 0u64).is_none()
+
+    let bad_combined: Vec<u8> = base.clone()
+    bad_combined[38u64] = bad_combined[38u64] ^ 0x01u8
+    assert sig_bzip2_parse(bad_combined.view_of(), 0u64).is_none()
+}
+
+test "bzip2: trailing bytes ignored for size; garbage and OOB rejected" {
+    let s: Vec<u8> = bzt_hello()
+    let mut_buf: Vec<u8> = bzt_prefixed(4u64, s.view_of())
+    let k: u64 = 0u64
+    while k < 11u64 {
+        mut_buf.push(0x99u8)
+        k = k + 1u64
+    }
+    let hit = sig_bzip2_parse(mut_buf.view_of(), 4u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.offset == 4u64
+    assert h.size == 42u64
+    assert h.description == "bzip2 compressed data, total size: 42 bytes"
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 64u64 {
+        g.push(((i * 37u64 + 11u64) % 256u64).to_u8())
+        i = i + 1u64
+    }
+    assert sig_bzip2_parse(g.view_of(), 0u64).is_none()
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_bzip2_parse(empty.view_of(), 0u64).is_none()
+    assert sig_bzip2_parse(s.view_of(), 10u64).is_none()
+    assert sig_bzip2_parse(s.view_of(), 1000000u64).is_none()
+    assert sig_bzip2_parse(s.view_of(), 0xFFFFFFFFFFFFFFFFu64).is_none()
+}

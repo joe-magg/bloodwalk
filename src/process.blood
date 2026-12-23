@@ -1,0 +1,122 @@
+/// External tool runner for extractors. Mirrors the spawn behavior Rust's
+/// `extractors::common` uses for external extractors: a missing tool is a
+/// clean failure (`ran == false`, never a trap), stdout is captured as raw
+/// bytes, stderr is discarded, and the child runs in `cwd` (the extraction
+/// directory) with the supplied stdin bytes.
+namespace bloodwalk
+
+/// Outcome of one external tool invocation. `ran` is false when the program
+/// could not be started at all (for example, not found); `code` is the exit
+/// status (128 + signal number when killed by a signal, 255 when unknown).
+pub struct ToolResult {
+    ran: bool
+    code: u64
+    stdout: Vec<u8>
+}
+
+/// Build a `std.sys.Command` from `argv` (argv[0] is the program) and `cwd`.
+priv fn tool_command(argv: Vec<str>, cwd: str) -> std.sys.Command {
+    let program: str = argv[0u64].clone()
+    let cmd: std.sys.Command = std.sys.command(program)
+    let i: u64 = 1u64
+    while i < argv.len() {
+        std.sys.arg(mut cmd, argv[i].clone())
+        i = i + 1u64
+    }
+    if cwd.len() > 0u64 {
+        std.sys.in_dir(mut cmd, cwd.clone())
+    }
+    cmd
+}
+
+/// Spawn `cmd`, feed `stdin_data`, optionally capture stdout, then reap.
+/// Consumes the linear PipeChild on every path after a successful spawn.
+priv fn tool_run_command(move cmd: std.sys.Command, stdin_data: [u8], capture_stdout: bool) -> ToolResult needs { std.sys.Process } {
+    std.sys.Process.ignore_sigpipe()
+    let spawned: Option<std.sys.PipeChild> = try {
+        .Some(std.sys.spawn_stdin(cmd)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    let .Some(child) = spawned else {
+        return ToolResult { ran: false, code: 0u64, stdout: Vec.new<u8>() }
+    }
+    if stdin_data.len() > 0u64 {
+        let _wrote: bool = try {
+            child.write_all(stdin_data)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+    }
+    child.close_stdin()
+
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    if capture_stdout {
+        loop {
+            let got: u64 = try {
+                child.read_some(mut out)?
+            } catch {
+                std.sys.IoError { .. } => 0u64
+            }
+            if got == 0u64 { break }
+        }
+    }
+
+    let exit_opt: Option<std.sys.Exit> = try {
+        .Some(child.close_exit()?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    let exit: std.sys.Exit = match exit_opt {
+        .Some(e) => e,
+        .None => std.sys.Exit.Unknown,
+    }
+    let code: u64 = match exit {
+        std.sys.Exit.Code { code } => code.to_u64(),
+        std.sys.Exit.Signal { number } => 128u64 + number.to_u64(),
+        std.sys.Exit.Unknown => 255u64,
+    }
+    let stdout: Vec<u8> = std.bytes.Bytes.into_vec(out)
+    ToolResult { ran: true, code: code, stdout: stdout }
+}
+
+/// Run `argv` in `cwd`, feeding `stdin_data` and capturing stdout bytes.
+/// stderr is sent to the null device. A missing executable yields
+/// `ToolResult { ran: false, code: 0, stdout: [] }`.
+pub fn run_tool(argv: Vec<str>, cwd: str, stdin_data: Vec<u8>) -> ToolResult needs { std.sys.Process } {
+    if argv.len() == 0u64 {
+        return ToolResult { ran: false, code: 0u64, stdout: Vec.new<u8>() }
+    }
+    let cmd: std.sys.Command = tool_command(argv.clone(), cwd.clone())
+    cmd.stderr = std.sys.Stream.Null
+    // stdout stays Stream.Capture from std.sys.command.
+    tool_run_command(move cmd, stdin_data.view_of(), true)
+}
+
+/// Variant of `run_tool` that sends stdout to the file `stdout_path` (append
+/// when `append` is true) instead of capturing it in memory; stderr is
+/// discarded. Passing `"/dev/null"` discards stdout. The returned
+/// `ToolResult.stdout` is always empty. Useful for external extractors such
+/// as `tar`, which write extracted files into `cwd` and whose stdout is not
+/// needed.
+pub fn run_tool_to_file(argv: Vec<str>, cwd: str, stdin_data: Vec<u8>, stdout_path: str, append: bool) -> ToolResult needs { std.sys.Process } {
+    if argv.len() == 0u64 {
+        return ToolResult { ran: false, code: 0u64, stdout: Vec.new<u8>() }
+    }
+    let cmd: std.sys.Command = tool_command(argv, cwd)
+    cmd.stdout = std.sys.Stream.File { path: stdout_path.clone(), append: append }
+    cmd.stderr = std.sys.Stream.Null
+    tool_run_command(move cmd, stdin_data.view_of(), false)
+}
+
+/// Convenience: run with both stdout and stderr discarded (stdout -> null).
+pub fn run_tool_discard(argv: Vec<str>, cwd: str, stdin_data: Vec<u8>) -> ToolResult needs { std.sys.Process } {
+    if argv.len() == 0u64 {
+        return ToolResult { ran: false, code: 0u64, stdout: Vec.new<u8>() }
+    }
+    let cmd: std.sys.Command = tool_command(argv, cwd)
+    cmd.stdout = std.sys.Stream.Null
+    cmd.stderr = std.sys.Stream.Null
+    tool_run_command(move cmd, stdin_data.view_of(), false)
+}

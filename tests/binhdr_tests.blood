@@ -1,0 +1,113 @@
+/// Tests for the BIN firmware header (binhdr) signature parser.
+namespace bloodwalk
+
+priv fn t_binhdr_push_u32le(mut b: Vec<u8>, v: u64) {
+    b.push((v & 255u64).to_u8())
+    b.push(((v >> 8u64) & 255u64).to_u8())
+    b.push(((v >> 16u64) & 255u64).to_u8())
+    b.push(((v >> 24u64) & 255u64).to_u8())
+}
+
+priv fn t_binhdr_ascii(mut b: Vec<u8>, s: str) {
+    for x in std.bytes.of_str(s).view_of() { b.push(x) }
+}
+
+priv fn t_binhdr_prepend(v: [u8], n: u64, fill: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < n { out.push(fill); i = i + 1u64 }
+    for x in v { out.push(x) }
+    out
+}
+
+/// 30-byte header: board "ABCD", reserved1 0, build_date, version 2.5,
+/// "U2ND" at +14, hardware_id 2 ("4712L"), reserved2/reserved3 zero.
+priv fn t_binhdr_valid(board: str, hw: u64) -> Vec<u8> {
+    let raw: Vec<u8> = Vec.new<u8>()
+    t_binhdr_ascii(mut raw, board)
+    t_binhdr_push_u32le(mut raw, 0u64) // reserved1
+    t_binhdr_push_u32le(mut raw, 0x12345678u64) // build_date (unchecked)
+    raw.push(2u8)
+    raw.push(5u8)
+    t_binhdr_ascii(mut raw, "U2ND")
+    raw.push(hw.to_u8())
+    raw.push(0u8); raw.push(0u8); raw.push(0u8) // reserved2 u24
+    let i: u64 = 0
+    while i < 8u64 { raw.push(0u8); i = i + 1u64 } // reserved3 u64
+    assert raw.len() == 30u64
+    raw
+}
+
+test "binhdr registration" {
+    let ms: Vec<Magic> = sig_binhdr_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "binhdr" && !m.short
+    assert m.pat.len() == 4u64 && m.pat[0] == 0x55u8 && m.pat[1] == 0x32u8
+}
+
+test "binhdr valid header parses with hit offset 14 before the magic" {
+    let raw: Vec<u8> = t_binhdr_valid("ABCD", 2u64)
+    let buf: Vec<u8> = t_binhdr_prepend(raw.view_of(), 3u64, 0xeeu8)
+    // Magic "U2ND" sits at 3 + 14 = 17.
+    match sig_binhdr_parse(buf.view_of(), 17u64) {
+        .Some(h) => {
+            assert h.name == "binhdr"
+            assert h.offset == 3u64
+            assert h.size == 0u64
+            assert h.confidence == CONF_MED
+            assert h.description == "BIN firmware header, board ID: ABCD, hardware revision: 4712L, firmware version: 2.5"
+        }
+        .None => assert false
+    }
+    // Each known hardware id maps to its revision string.
+    let raw0: Vec<u8> = t_binhdr_valid("WXYZ", 0u64)
+    match sig_binhdr_parse(raw0.view_of(), 14u64) {
+        .Some(h) => assert h.description == "BIN firmware header, board ID: WXYZ, hardware revision: 4702, firmware version: 2.5"
+        .None => assert false
+    }
+}
+
+test "binhdr rejects nonzero reserved, unknown hardware, NUL board id, small offset" {
+    // reserved1 nonzero (byte at base+4)
+    let bad1: Vec<u8> = t_binhdr_valid("ABCD", 1u64)
+    bad1[4u64] = 1u8
+    assert sig_binhdr_parse(bad1.view_of(), 14u64) is .None
+    // reserved3 nonzero (last byte)
+    let bad2: Vec<u8> = t_binhdr_valid("ABCD", 1u64)
+    bad2[29u64] = 9u8
+    assert sig_binhdr_parse(bad2.view_of(), 14u64) is .None
+    // unknown hardware id
+    let bad3: Vec<u8> = t_binhdr_valid("ABCD", 9u64)
+    assert sig_binhdr_parse(bad3.view_of(), 14u64) is .None
+    // board id containing a NUL -> cstring length < 4
+    let bad4: Vec<u8> = t_binhdr_valid("ABCD", 1u64)
+    bad4[1u64] = 0u8
+    assert sig_binhdr_parse(bad4.view_of(), 14u64) is .None
+    // magic offset < 14 cannot back up to a header start
+    let good: Vec<u8> = t_binhdr_valid("ABCD", 1u64)
+    assert sig_binhdr_parse(good.view_of(), 13u64) is .None
+    assert sig_binhdr_parse(good.view_of(), 0u64) is .None
+}
+
+test "binhdr truncated prefixes are rejected and never trap" {
+    let raw: Vec<u8> = t_binhdr_valid("ABCD", 3u64)
+    let buf: Vec<u8> = t_binhdr_prepend(raw.view_of(), 3u64, 0x55u8)
+    let all: [u8] = buf.view_of()
+    let n: u64 = 0
+    while n <= all.len() {
+        let r: Option<Hit> = sig_binhdr_parse(all[0u64..n], 17u64)
+        if n < all.len() { assert r is .None } else { assert r is .Some(_) }
+        n = n + 1u64
+    }
+}
+
+test "binhdr garbage returns none" {
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 64u64 {
+        g.push(((i * 29u64 + 5u64) & 255u64).to_u8())
+        i = i + 1u64
+    }
+    assert sig_binhdr_parse(g.view_of(), 20u64) is .None
+}

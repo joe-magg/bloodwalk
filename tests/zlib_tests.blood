@@ -1,0 +1,164 @@
+/// Tests for the zlib signature parser (port of binwalk zlib.rs / extractors/zlib.rs).
+namespace bloodwalk
+
+priv fn zlib_t_push(mut v: Vec<u8>, bytes: Vec<u8>) {
+    for b in bytes.view_of() {
+        v.push(b)
+    }
+}
+
+priv fn zlib_t_append(mut v: Vec<u8>, bytes: [u8]) {
+    for b in bytes {
+        v.push(b)
+    }
+}
+
+/// zlib stream for "hello": 78 9C header, one final stored DEFLATE block
+/// (01 05 00 fa ff + "hello"), Adler-32 0x062c0215 big-endian => 16 bytes.
+priv fn zlib_t_valid() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    zlib_t_append(mut v, [0x78u8, 0x9cu8])
+    zlib_t_append(mut v, [0x01u8, 0x05u8, 0x00u8, 0xfau8, 0xffu8])
+    zlib_t_append(mut v, [0x68u8, 0x65u8, 0x6cu8, 0x6cu8, 0x6fu8])
+    zlib_t_append(mut v, [0x06u8, 0x2cu8, 0x02u8, 0x15u8])
+    v
+}
+
+test "zlib: magic table registers three 2-byte short patterns at offset 0" {
+    let ms: Vec<Magic> = sig_zlib_magics()
+    assert ms.len() == 3u64
+    let want: [u64; 3] = [0x9c78u64, 0xda78u64, 0x5e78u64]
+    let i: u64 = 0
+    while i < 3u64 {
+        let m: Magic = ms[i].clone()
+        assert m.name == "zlib"
+        assert m.short == true
+        assert m.magic_offset == 0u64
+        assert m.pat.len() == 2u64
+        let v: u64 = m.pat[0u64].to_u64() + m.pat[1u64].to_u64() * 256u64
+        assert v == want[i]
+        i = i + 1u64
+    }
+}
+
+test "zlib: hand-built stored-block stream at nonzero offset parses with exact size" {
+    let body: Vec<u8> = zlib_t_valid()
+    assert body.len() == 16u64
+    let buf: Vec<u8> = Vec.new<u8>()
+    zlib_t_append(mut buf, [0xaa, 0xbb, 0xcc])
+    zlib_t_push(mut buf, body)
+    let hit = sig_zlib_parse(buf.view_of(), 3u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.name == "zlib"
+    assert h.offset == 3u64
+    assert h.size == 16u64
+    assert h.description == "Zlib compressed file, total size: 16 bytes"
+    assert h.confidence == CONF_HIGH
+}
+
+test "zlib: all three registered header magics parse; trailing bytes are ignored" {
+    let base: Vec<u8> = zlib_t_valid()
+    let da: Vec<u8> = base.clone()
+    da[1u64] = 0xdau8
+    let hit = sig_zlib_parse(da.view_of(), 0u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.size == 16u64
+
+    let five_e: Vec<u8> = base.clone()
+    five_e[1u64] = 0x5eu8
+    let hit2 = sig_zlib_parse(five_e.view_of(), 0u64)
+    let .Some(h2) = hit2 else { assert false; return }
+    assert h2.size == 16u64
+
+    // Trailing junk after the Adler-32 checksum does not change the size.
+    let trailing: Vec<u8> = base.clone()
+    zlib_t_append(mut trailing, [0xdeu8, 0xadu8, 0xbeu8, 0xefu8, 0x00u8])
+    let hit3 = sig_zlib_parse(trailing.view_of(), 0u64)
+    let .Some(h3) = hit3 else { assert false; return }
+    assert h3.size == 16u64
+    assert h3.description == "Zlib compressed file, total size: 16 bytes"
+}
+
+test "zlib: multi-block deflate stream consumes all blocks and verifies Adler-32" {
+    // Non-final stored block "abc" (00 03 00 fc ff + abc) then final stored
+    // block "de" (01 02 00 fd ff + de); Adler-32("abcde") = 0x05c801f0.
+    let v: Vec<u8> = Vec.new<u8>()
+    zlib_t_append(mut v, [0x78u8, 0x9cu8])
+    zlib_t_append(mut v, [0x00u8, 0x03u8, 0x00u8, 0xfcu8, 0xffu8, 0x61u8, 0x62u8, 0x63u8])
+    zlib_t_append(mut v, [0x01u8, 0x02u8, 0x00u8, 0xfdu8, 0xffu8, 0x64u8, 0x65u8])
+    zlib_t_append(mut v, [0x05u8, 0xc8u8, 0x01u8, 0xf0u8])
+    assert v.len() == 21u64
+    let hit = sig_zlib_parse(v.view_of(), 0u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.size == 21u64
+    assert h.description == "Zlib compressed file, total size: 21 bytes"
+}
+
+test "zlib: bad Adler-32/header are ignored; bad deflate/empty output rejected" {
+    let base: Vec<u8> = zlib_t_valid()
+
+    // Corrupt Adler-32: upstream zlib_parser never reads or checks it.
+    let bad_adler: Vec<u8> = base.clone()
+    bad_adler[15u64] = bad_adler[15u64] ^ 0x01u8
+    let .Some(ah) = sig_zlib_parse(bad_adler.view_of(), 0u64) else { assert false; return }
+    assert ah.size == 16u64
+
+    // Truncated stored block payload (deflate stream itself is incomplete).
+    let trunc: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 11u64 { trunc.push(base[i]); i = i + 1u64 }
+    assert sig_zlib_parse(trunc.view_of(), 0u64).is_none()
+
+    // Missing checksum bytes: the parser reports the nominal size; the
+    // scanner rejects it later because it extends beyond EOF.
+    let no_adler: Vec<u8> = Vec.new<u8>()
+    let j: u64 = 0
+    while j < 15u64 { no_adler.push(base[j]); j = j + 1u64 }
+    let .Some(nh) = sig_zlib_parse(no_adler.view_of(), 0u64) else { assert false; return }
+    assert nh.size == 16u64
+
+    // Unregistered zlib header magic: Rust's parser never inspects it.
+    let bad_magic: Vec<u8> = base.clone()
+    bad_magic[1u64] = 0x01u8
+    let .Some(bh) = sig_zlib_parse(bad_magic.view_of(), 0u64) else { assert false; return }
+    assert bh.size == 16u64
+
+    // Valid empty stored block: decompressed output is empty, Rust requires > 0.
+    let empty_stream: Vec<u8> = Vec.new<u8>()
+    zlib_t_append(mut empty_stream, [0x78u8, 0x9cu8])
+    zlib_t_append(mut empty_stream, [0x01u8, 0x00u8, 0x00u8, 0xffu8, 0xffu8])
+    zlib_t_append(mut empty_stream, [0x00u8, 0x00u8, 0x00u8, 0x01u8])
+    assert sig_zlib_parse(empty_stream.view_of(), 0u64).is_none()
+}
+
+test "zlib: every prefix truncation and garbage never traps" {
+    let body: Vec<u8> = zlib_t_valid()
+    let buf: Vec<u8> = Vec.new<u8>()
+    zlib_t_append(mut buf, [0x11u8, 0x22u8, 0x33u8])
+    zlib_t_push(mut buf, body)
+    let n: u64 = 0
+    while n <= buf.len() {
+        let slice = buf.view_of()[0u64..n]
+        let r: Option<Hit> = sig_zlib_parse(slice, 3u64)
+        if n < 15u64 {
+            assert r.is_none()
+        } else {
+            let .Some(h) = r else { assert false; return }
+            assert h.offset == 3u64
+            assert h.size == 16u64
+            assert h.description == "Zlib compressed file, total size: 16 bytes"
+        }
+        n = n + 1u64
+    }
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 48u64 {
+        g.push(((i * 43u64 + 9u64) % 256u64).to_u8())
+        i = i + 1u64
+    }
+    assert sig_zlib_parse(g.view_of(), 0u64).is_none()
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_zlib_parse(empty.view_of(), 0u64).is_none()
+    assert sig_zlib_parse(body.view_of(), 0xffffffffffffffffu64).is_none()
+}

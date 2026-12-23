@@ -1,0 +1,222 @@
+/// uImage: port of binwalk signatures/uimage.rs (+ structures/uimage.rs,
+/// extractors/uimage.rs dry-run header+data CRC validation).
+///
+/// The signature parser only succeeds when the extractor dry-run succeeds:
+/// the header CRC, OS/CPU/image/compression lookups and data CRC must all
+/// validate. Size is 64 + data_size; extraction is declined when data_size is
+/// 0. Confidence is always high.
+namespace bloodwalk
+
+priv fn uimage_bytes(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+pub fn sig_uimage_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("uimage", uimage_bytes([0x27u8, 0x05u8, 0x19u8, 0x56u8])))
+    t
+}
+
+priv fn uimage_os_name(v: u64) -> Option<str> {
+    if v == 1u64 { return .Some("OpenBSD") }
+    if v == 2u64 { return .Some("NetBSD") }
+    if v == 3u64 { return .Some("FreeBSD") }
+    if v == 4u64 { return .Some("4.4BSD") }
+    if v == 5u64 { return .Some("Linux") }
+    if v == 6u64 { return .Some("SVR4") }
+    if v == 7u64 { return .Some("Esix") }
+    if v == 8u64 { return .Some("Solaris") }
+    if v == 9u64 { return .Some("Irix") }
+    if v == 10u64 { return .Some("SCO") }
+    if v == 11u64 { return .Some("Dell") }
+    if v == 12u64 { return .Some("NCR") }
+    if v == 13u64 { return .Some("LynxOS") }
+    if v == 14u64 { return .Some("VxWorks") }
+    if v == 15u64 { return .Some("pSOS") }
+    if v == 16u64 { return .Some("QNX") }
+    if v == 17u64 { return .Some("Firmware") }
+    if v == 18u64 { return .Some("RTEMS") }
+    if v == 19u64 { return .Some("ARTOS") }
+    if v == 20u64 { return .Some("Unity OS") }
+    if v == 21u64 { return .Some("INTEGRITY") }
+    if v == 22u64 { return .Some("OSE") }
+    if v == 23u64 { return .Some("Plan 9") }
+    if v == 24u64 { return .Some("OpenRTOS") }
+    if v == 25u64 { return .Some("ARM Trusted Firmware") }
+    if v == 26u64 { return .Some("Trusted Execution Environment") }
+    if v == 27u64 { return .Some("OpenSBI") }
+    if v == 28u64 { return .Some("EFI Firmware") }
+    if v == 29u64 { return .Some("ELF Image") }
+    .None
+}
+
+priv fn uimage_cpu_name(v: u64) -> Option<str> {
+    if v == 1u64 { return .Some("Alpha") }
+    if v == 2u64 { return .Some("ARM") }
+    if v == 3u64 { return .Some("Intel x86") }
+    if v == 4u64 { return .Some("IA64") }
+    if v == 5u64 { return .Some("MIPS32") }
+    if v == 6u64 { return .Some("MIPS64") }
+    if v == 7u64 { return .Some("PowerPC") }
+    if v == 8u64 { return .Some("IBM S390") }
+    if v == 10u64 { return .Some("SuperH") }
+    if v == 11u64 { return .Some("Sparc") }
+    if v == 12u64 { return .Some("Sparc64") }
+    if v == 13u64 { return .Some("M68K") }
+    if v == 14u64 { return .Some("Nios-32") }
+    if v == 15u64 { return .Some("MicroBlaze") }
+    if v == 16u64 { return .Some("Nios-II") }
+    if v == 17u64 { return .Some("Blackfin") }
+    if v == 18u64 { return .Some("AVR32") }
+    if v == 19u64 { return .Some("ST200") }
+    if v == 20u64 { return .Some("Sandbox") }
+    if v == 21u64 { return .Some("NDS32") }
+    if v == 22u64 { return .Some("OpenRISC") }
+    if v == 23u64 { return .Some("ARM64") }
+    if v == 24u64 { return .Some("ARC") }
+    if v == 25u64 { return .Some("x86-64") }
+    if v == 26u64 { return .Some("Xtensa") }
+    if v == 27u64 { return .Some("RISC-V") }
+    .None
+}
+
+priv fn uimage_comp_name(v: u64) -> Option<str> {
+    if v == 0u64 { return .Some("none") }
+    if v == 1u64 { return .Some("gzip") }
+    if v == 2u64 { return .Some("bzip2") }
+    if v == 3u64 { return .Some("lzma") }
+    if v == 4u64 { return .Some("lzo") }
+    if v == 5u64 { return .Some("lz4") }
+    if v == 6u64 { return .Some("zstd") }
+    .None
+}
+
+priv fn uimage_image_name(v: u64) -> Option<str> {
+    if v == 1u64 { return .Some("Standalone Program") }
+    if v == 2u64 { return .Some("OS Kernel Image") }
+    if v == 3u64 { return .Some("RAMDisk Image") }
+    if v == 4u64 { return .Some("Multi-File Image") }
+    if v == 5u64 { return .Some("Firmware Image") }
+    if v == 6u64 { return .Some("Script file") }
+    if v == 7u64 { return .Some("Filesystem Image") }
+    if v == 8u64 { return .Some("Binary Flat Device Tree Blob") }
+    if v == 9u64 { return .Some("Kirkwood Boot Image") }
+    if v == 10u64 { return .Some("Freescale IMXBoot Image") }
+    if v == 11u64 { return .Some("Davinci UBL Image") }
+    if v == 12u64 { return .Some("TI OMAP Config Header Image") }
+    if v == 13u64 { return .Some("TI Davinci AIS Image") }
+    if v == 14u64 { return .Some("OS Kernel Image") }
+    if v == 15u64 { return .Some("Freescale PBL Boot Image") }
+    if v == 16u64 { return .Some("Freescale MXSBoot Image") }
+    if v == 17u64 { return .Some("TI Keystone GPHeader Image") }
+    if v == 18u64 { return .Some("ATMEL ROM bootable Image") }
+    if v == 19u64 { return .Some("Altera SOCFPGA CV/AV Preloader") }
+    if v == 20u64 { return .Some("x86 setup.bin Image") }
+    if v == 21u64 { return .Some("x86 setup.bin Image") }
+    if v == 22u64 { return .Some("A list of typeless images") }
+    if v == 23u64 { return .Some("Rockchip Boot Image") }
+    if v == 24u64 { return .Some("Rockchip SD card") }
+    if v == 25u64 { return .Some("Rockchip SPI image") }
+    if v == 26u64 { return .Some("Xilinx Zynq Boot Image") }
+    if v == 27u64 { return .Some("Xilinx ZynqMP Boot Image") }
+    if v == 28u64 { return .Some("Xilinx ZynqMP Boot Image (bif)") }
+    if v == 29u64 { return .Some("FPGA Image") }
+    if v == 30u64 { return .Some("VYBRID .vyb Image") }
+    if v == 31u64 { return .Some("Trusted Execution Environment OS Image") }
+    if v == 32u64 { return .Some("Firmware Image with HABv4 IVT") }
+    if v == 33u64 { return .Some("TI Power Management Micro-Controller Firmware") }
+    if v == 34u64 { return .Some("STMicroelectronics STM32 Image") }
+    if v == 35u64 { return .Some("Altera SOCFPGA A10 Preloader") }
+    if v == 36u64 { return .Some("MediaTek BootROM loadable Image") }
+    if v == 37u64 { return .Some("Freescale IMX8MBoot Image") }
+    if v == 38u64 { return .Some("Freescale IMX8Boot Image") }
+    if v == 39u64 { return .Some("Coprocessor Image for remoteproc") }
+    if v == 40u64 { return .Some("Allwinner eGON Boot Image") }
+    if v == 41u64 { return .Some("Allwinner TOC0 Boot Image") }
+    if v == 42u64 { return .Some("Binary Flat Device Tree Blob in a Legacy Image") }
+    if v == 43u64 { return .Some("Renesas SPKG image") }
+    if v == 44u64 { return .Some("StarFive SPL image") }
+    .None
+}
+
+/// Rust format `{:#X}`: lowercase 0x prefix, uppercase digits, "0x0" for zero.
+priv fn uimage_hex_upper(v: u64) -> str {
+    let out: str = "0x"
+    if v == 0u64 {
+        out.push("0")
+        return out
+    }
+    let digits: [u8] = std.bytes.of_str("0123456789ABCDEF")
+    let tmp: Vec<u8> = Vec.new<u8>()
+    let n: u64 = v
+    while n > 0u64 {
+        tmp.push(digits[n % 16u64])
+        n = n / 16u64
+    }
+    let i: u64 = tmp.len()
+    while i > 0u64 {
+        i = i - 1u64
+        out.push_byte(tmp[i])
+    }
+    out
+}
+
+pub fn sig_uimage_parse(data: [u8], off: u64) -> Option<Hit> {
+    // 64-byte header must be present.
+    if !has_bytes(data, off, 64u64) { return .None }
+
+    let .Some(magic) = get_u32be(data, off) else { return .None }
+    if magic != 0x27051956u64 { return .None }
+    let .Some(header_crc) = get_u32be(data, off + 4u64) else { return .None }
+    let .Some(timestamp) = get_u32be(data, off + 8u64) else { return .None }
+    let .Some(data_size) = get_u32be(data, off + 12u64) else { return .None }
+    let .Some(load_address) = get_u32be(data, off + 16u64) else { return .None }
+    let .Some(entry_point) = get_u32be(data, off + 20u64) else { return .None }
+    let .Some(data_crc) = get_u32be(data, off + 24u64) else { return .None }
+    let .Some(os_type) = get_u8(data, off + 28u64) else { return .None }
+    let .Some(cpu_type) = get_u8(data, off + 29u64) else { return .None }
+    let .Some(image_type) = get_u8(data, off + 30u64) else { return .None }
+    let .Some(comp_type) = get_u8(data, off + 31u64) else { return .None }
+
+    let .Some(os_name) = uimage_os_name(os_type.to_u64()) else { return .None }
+    let .Some(cpu_name) = uimage_cpu_name(cpu_type.to_u64()) else { return .None }
+    let .Some(image_name) = uimage_image_name(image_type.to_u64()) else { return .None }
+    let .Some(comp_name) = uimage_comp_name(comp_type.to_u64()) else { return .None }
+
+    // Header CRC: crc32 of the 64-byte header with the crc field zeroed.
+    let hdr: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 64u64 {
+        hdr.push(data[off + i])
+        i = i + 1u64
+    }
+    let z: u64 = 4u64
+    while z < 8u64 {
+        hdr[z] = 0u8
+        z = z + 1u64
+    }
+    if crc32(hdr.view_of(), 0u64, 64u64) != header_crc { return .None }
+
+    // Extract dry-run: the data_size bytes after the 64-byte header must fit
+    // and match the data CRC.
+    let data_start: u64 = off + 64u64
+    if data_size > data.len() - data_start { return .None }
+    if crc32(data, data_start, data_size) != data_crc { return .None }
+
+    let name_off: u64 = off + 32u64
+    let name: str = cstring(data, name_off, data.len() - name_off)
+    // Upstream truncates the timestamp to u32 before formatting.
+    let created: str = epoch_str(timestamp % 4294967296u64)
+
+    let desc: str = "uImage firmware image"
+    desc.push(", header size: 64 bytes, data size: ${data_size} bytes, compression: ${comp_name}, CPU: ${cpu_name}, OS: ${os_name}, image type: ${image_name}, load address: ${uimage_hex_upper(load_address)}, entry point: ${uimage_hex_upper(entry_point)}, creation time: ${created}, image name: \"${name}\"")
+
+    .Some(Hit {
+        name: "uimage",
+        offset: off,
+        size: 64u64 + data_size,
+        description: desc,
+        confidence: CONF_HIGH,
+        declined: data_size == 0u64,
+    })
+}

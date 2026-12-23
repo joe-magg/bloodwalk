@@ -1,0 +1,83 @@
+/// External extractors: upstream describes each one purely as data (command,
+/// arguments, accepted exit codes), so they share one runner here.
+/// Transcribed from the v3.1.0 `extractors/*.rs` definitions.
+namespace bloodwalk
+
+/// Stands for the carved input file in `ExternalTool.args`.
+priv const CARVED: str = "%e"
+
+pub struct ExternalTool {
+    command: str
+    extension: str
+    args: Vec<str>
+    /// Accepted exit codes; 0 is always accepted.
+    exit_codes: Vec<u64> = Vec.new<u64>()
+    do_not_recurse: bool = false
+}
+
+/// The external tool for a signature, or None when its extractor is internal
+/// (or it has none).
+pub fn external_tool(name: str) -> Option<ExternalTool> {
+    match name {
+        "7zip" | "zip" | "cpio" | "cramfs" | "compressd" | "efigpt" =>
+            .Some(ExternalTool { command: "7z", extension: "bin", args: ["x", "-y", "-o.", CARVED], exit_codes: [2u64] }),
+        "apfs" => .Some(ExternalTool { command: "7zzs", extension: "img", args: ["x", "-y", "-o.", CARVED], exit_codes: [2u64] }),
+        "tarball" => .Some(ExternalTool { command: "tar", extension: "tar", args: ["-x", "-f", CARVED], exit_codes: [2u64] }),
+        "squashfs" => .Some(ExternalTool { command: "sasquatch", extension: "sqsh", args: [CARVED], exit_codes: [2u64] }),
+        "iso9660" | "ext" | "fat" | "ntfs" =>
+            .Some(ExternalTool { command: "tsk_recover", extension: "img", args: ["-i", "raw", "-a", CARVED, "rootfs"] }),
+        "cab" => .Some(ExternalTool { command: "cabextract", extension: "cab", args: [CARVED] }),
+        "dmg" => .Some(ExternalTool { command: "dmg2img", extension: "dmg", args: ["-i", CARVED, "-o", "mbr.img"], exit_codes: [1u64] }),
+        "dtb" => .Some(ExternalTool { command: "dtc", extension: "dtb", args: ["-I", "dtb", "-O", "dts", "-o", "system.dtb", CARVED] }),
+        "qnx_ifs" => .Some(ExternalTool { command: "dumpifs", extension: "ifs", args: ["-x", CARVED] }),
+        "jffs2" => .Some(ExternalTool { command: "jefferson", extension: "img", args: ["-f", "-d", "jffs2-root", CARVED], exit_codes: [1u64, 2u64] }),
+        "linux_kernel" => .Some(ExternalTool { command: "vmlinux-to-elf", extension: "bin", args: [CARVED, "linux_kernel.elf"], do_not_recurse: true }),
+        "lz4" => .Some(ExternalTool { command: "lz4", extension: "lz4", args: ["-f", "-d", CARVED, "decompressed.bin"] }),
+        "lzfse" => .Some(ExternalTool { command: "lzfse", extension: "bin", args: ["-decode", "-i", CARVED, "-o", "decompressed.bin"] }),
+        "lzop" => .Some(ExternalTool { command: "lzop", extension: "lzo", args: ["-p", "-N", "-d", CARVED] }),
+        "rar" => .Some(ExternalTool { command: "unrar", extension: "rar", args: ["x", "-y", CARVED] }),
+        "srecord" | "srecord_generic" => .Some(ExternalTool { command: "srec2bin", extension: "hex", args: [CARVED, "s-record.bin"] }),
+        "ubi" => .Some(ExternalTool { command: "ubireader_extract_images", extension: "img", args: [CARVED] }),
+        "ubifs" => .Some(ExternalTool { command: "ubireader_extract_files", extension: "ubifs", args: [CARVED] }),
+        "pchrom" | "uefi_pi_volume" | "uefi_capsule" =>
+            .Some(ExternalTool { command: "uefi-firmware-parser", extension: "img", args: ["-o.", "-q", "-e", CARVED], do_not_recurse: true }),
+        "yaffs" => .Some(ExternalTool { command: "unyaffs", extension: "img", args: [CARVED, "yaffs-root"] }),
+        "zstd" => .Some(ExternalTool { command: "zstd", extension: "zst", args: ["-k", "-f", "-d", CARVED] }),
+        _ => .None,
+    }
+}
+
+/// Upstream's `preferred_extractor`: a hit may need a different tool than its
+/// signature's default. Only big-endian SquashFS v4 does.
+priv fn external_command(tool: ExternalTool, name: str, data: [u8], off: u64) -> str {
+    if name == "squashfs" && get_u16be(data, off + 28u64) == .Some(4u64) { return "sasquatch-v4be" }
+    tool.command.clone()
+}
+
+/// Carve `data[off .. off + size]` into `outdir`, run the tool on it there, and
+/// delete the carved file. `file_path` is the file `data` was read from; when
+/// the hit spans all of it, a symlink stands in for the carved copy.
+pub fn run_external(tool: ExternalTool, name: str, data: [u8], file_path: str, off: u64, size: u64, outdir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let carved_name: str = "${name}_${std.text.fmt_hex_u64_upper(off, 0u64)}.${tool.extension}"
+    let carved: str = "${outdir}/${carved_name}"
+    let placed: bool = if off == 0u64 && size == data.len() {
+        try {
+            std.sys.Fs.symlink(file_path, carved.clone())?
+            true
+        } catch { std.sys.IoError { .. } => false }
+    } else {
+        carve_slice(outdir, carved_name, data, off, size)
+    }
+    if !placed { return false }
+
+    let argv: Vec<str> = Vec.new<str>()
+    argv.push(external_command(tool, name, data, off))
+    for a in tool.args.view_of() { argv.push(if a == CARVED { carved.clone() } else { a.clone() }) }
+    let r: ToolResult = run_tool_discard(argv, outdir, Vec.new<u8>())
+    // Some tools consume their input, so failing to remove it is fine.
+    let _ = try { std.sys.Fs.remove(carved)? } catch { std.sys.IoError { .. } => {} }
+    if !r.ran { return false }
+    if r.code == 0u64 { return true }
+    for c in tool.exit_codes.view_of() { if c == r.code { return true } }
+    false
+}

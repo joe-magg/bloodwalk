@@ -1,0 +1,110 @@
+/// Autel obfuscated firmware extractor: port of binwalk extractors/autel.rs
+/// (`autel_deobfuscate` + `decode_autel_block`).
+///
+/// Tier: internal. Note that Rust's autel extractor ONLY deobfuscates the
+/// 256-byte blocks with its fixed add/xor lookup table and writes them to
+/// `outdir/autel.decoded`; it does NOT zlib-decompress (any zlib data inside
+/// the deobfuscated output is handled by later recursion/scanning).
+///
+/// Mirrors Rust exactly:
+///   - Header parsed by the same logic as `sig_autel_parse`
+///     (header_size == 0x20, copyright "Copyright Autel").
+///   - Data range is `[off + 32, off + 32 + data_size)` and must be fully
+///     present in the input (unlike the signature parser, which does not
+///     bounds-check the total size).
+///   - dry=true validates and reports `size = data_size` (Rust sets
+///     `result.size = Some(autel_header.data_size)`, header excluded) without
+///     writing.
+///   - dry=false decodes every chunk of up to 256 bytes, resetting the lookup
+///     table index at each chunk, and writes the bytes to `autel.decoded`.
+///     Zero data_size succeeds without creating a file (Rust's chunk iterator
+///     yields no blocks and never appends). A write failure returns
+///     success=false, size=0.
+namespace bloodwalk
+
+/// Decode the autel payload `data[start .. start + data_size]`.
+priv fn extautel_decode(data: [u8], start: u64, data_size: u64) -> Vec<u8> {
+    let adds: [u8; 256] = [
+        54u8, 96u8, 59u8, 191u8, 45u8, 96u8, 27u8, 152u8, 44u8, 118u8, 115u8, 210u8, 13u8, 27u8, 20u8, 139u8,
+        28u8, 17u8, 19u8, 224u8, 20u8, 145u8, 14u8, 12u8, 18u8, 17u8, 29u8, 246u8, 115u8, 28u8, 155u8, 12u8,
+        31u8, 20u8, 27u8, 142u8, 96u8, 18u8, 145u8, 23u8, 13u8, 13u8, 23u8, 19u8, 27u8, 83u8, 146u8, 145u8,
+        18u8, 96u8, 13u8, 159u8, 96u8, 20u8, 20u8, 27u8, 9u8, 96u8, 13u8, 159u8, 96u8, 142u8, 31u8, 155u8,
+        7u8, 224u8, 20u8, 27u8, 28u8, 17u8, 19u8, 96u8, 76u8, 208u8, 80u8, 78u8, 96u8, 27u8, 24u8, 140u8,
+        96u8, 17u8, 12u8, 224u8, 14u8, 17u8, 151u8, 14u8, 16u8, 96u8, 13u8, 155u8, 20u8, 29u8, 23u8, 24u8,
+        27u8, 10u8, 96u8, 140u8, 14u8, 17u8, 16u8, 144u8, 11u8, 13u8, 96u8, 17u8, 12u8, 96u8, 28u8, 27u8,
+        27u8, 18u8, 96u8, 31u8, 96u8, 13u8, 23u8, 224u8, 27u8, 142u8, 27u8, 24u8, 12u8, 96u8, 84u8, 14u8,
+        27u8, 10u8, 155u8, 9u8, 17u8, 56u8, 96u8, 82u8, 13u8, 27u8, 20u8, 139u8, 28u8, 145u8, 19u8, 118u8,
+        115u8, 20u8, 145u8, 14u8, 12u8, 146u8, 17u8, 29u8, 96u8, 28u8, 27u8, 140u8, 31u8, 148u8, 27u8, 14u8,
+        83u8, 18u8, 17u8, 23u8, 13u8, 13u8, 151u8, 147u8, 27u8, 96u8, 19u8, 159u8, 14u8, 25u8, 17u8, 142u8,
+        16u8, 27u8, 14u8, 224u8, 17u8, 12u8, 224u8, 28u8, 27u8, 13u8, 11u8, 96u8, 27u8, 30u8, 224u8, 146u8,
+        31u8, 29u8, 96u8, 140u8, 31u8, 24u8, 140u8, 96u8, 27u8, 29u8, 31u8, 154u8, 14u8, 27u8, 140u8, 18u8,
+        23u8, 96u8, 21u8, 14u8, 17u8, 9u8, 12u8, 155u8, 18u8, 96u8, 27u8, 148u8, 29u8, 23u8, 24u8, 155u8,
+        10u8, 96u8, 28u8, 14u8, 31u8, 28u8, 18u8, 31u8, 12u8, 13u8, 96u8, 31u8, 96u8, 13u8, 27u8, 18u8,
+        23u8, 26u8, 27u8, 156u8, 96u8, 79u8, 211u8, 76u8, 77u8, 75u8, 206u8, 182u8, 96u8, 59u8, 191u8, 173u8,
+    ]
+    let xors: [u8; 256] = [
+        147u8, 129u8, 193u8, 0u8, 130u8, 144u8, 129u8, 0u8, 180u8, 141u8, 129u8, 0u8, 164u8, 133u8, 192u8, 0u8,
+        166u8, 133u8, 193u8, 0u8, 161u8, 0u8, 193u8, 132u8, 161u8, 140u8, 192u8, 0u8, 178u8, 132u8, 0u8, 132u8,
+        165u8, 136u8, 193u8, 0u8, 164u8, 133u8, 0u8, 132u8, 165u8, 148u8, 193u8, 132u8, 178u8, 137u8, 0u8, 0u8,
+        166u8, 148u8, 193u8, 0u8, 166u8, 129u8, 193u8, 132u8, 160u8, 148u8, 192u8, 0u8, 180u8, 0u8, 193u8, 0u8,
+        166u8, 0u8, 192u8, 132u8, 160u8, 149u8, 193u8, 132u8, 164u8, 0u8, 192u8, 132u8, 160u8, 144u8, 193u8, 0u8,
+        178u8, 141u8, 193u8, 0u8, 161u8, 141u8, 0u8, 132u8, 165u8, 137u8, 193u8, 0u8, 161u8, 141u8, 192u8, 132u8,
+        178u8, 133u8, 192u8, 0u8, 180u8, 133u8, 192u8, 0u8, 163u8, 141u8, 192u8, 132u8, 178u8, 141u8, 192u8, 132u8,
+        130u8, 141u8, 193u8, 132u8, 181u8, 140u8, 193u8, 0u8, 166u8, 0u8, 192u8, 132u8, 183u8, 133u8, 192u8, 132u8,
+        178u8, 140u8, 0u8, 132u8, 160u8, 133u8, 192u8, 132u8, 160u8, 137u8, 193u8, 0u8, 161u8, 0u8, 192u8, 132u8,
+        165u8, 132u8, 0u8, 132u8, 167u8, 0u8, 193u8, 132u8, 176u8, 144u8, 193u8, 0u8, 180u8, 0u8, 192u8, 132u8,
+        160u8, 137u8, 193u8, 132u8, 165u8, 145u8, 0u8, 0u8, 178u8, 137u8, 193u8, 0u8, 160u8, 148u8, 193u8, 0u8,
+        180u8, 136u8, 193u8, 0u8, 178u8, 144u8, 0u8, 132u8, 160u8, 141u8, 193u8, 132u8, 165u8, 140u8, 0u8, 0u8,
+        165u8, 129u8, 192u8, 0u8, 161u8, 145u8, 0u8, 132u8, 165u8, 140u8, 192u8, 0u8, 161u8, 145u8, 0u8, 132u8,
+        167u8, 140u8, 129u8, 132u8, 165u8, 137u8, 193u8, 0u8, 161u8, 141u8, 192u8, 0u8, 178u8, 133u8, 192u8, 0u8,
+        180u8, 133u8, 192u8, 132u8, 130u8, 129u8, 193u8, 132u8, 180u8, 144u8, 193u8, 132u8, 160u8, 141u8, 193u8, 132u8,
+        181u8, 140u8, 193u8, 0u8, 166u8, 141u8, 0u8, 132u8, 160u8, 133u8, 0u8, 0u8, 129u8, 133u8, 0u8, 0u8,
+    ]
+
+    let out: Vec<u8> = Vec.with_capacity<u8>(data_size)
+    let rel: u64 = 0u64
+    while rel < data_size {
+        let block_len: u64 = if data_size - rel < 256u64 { data_size - rel } else { 256u64 }
+        let j: u64 = 0u64
+        while j < block_len {
+            let b: u64 = data[start + rel + j].to_u64()
+            let add: u64 = adds[j].to_u64()
+            let x: u64 = xors[j].to_u64()
+            out.push((((b + add) ^ x) % 256u64).to_u8())
+            j = j + 1u64
+        }
+        rel = rel + block_len
+    }
+    out
+}
+
+pub fn ext_autel(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+    let _ = size
+    let fail: ExtrResult = ExtrResult { success: false, size: 0u64, out_dir: outdir.clone(), do_not_recurse: false }
+
+    let hit_opt: Option<Hit> = sig_autel_parse(data, off)
+    let .Some(hit) = hit_opt else { return fail }
+
+    // hit.size = 32-byte header + data_size.
+    if hit.size < 32u64 { return fail }
+    let data_size: u64 = hit.size - 32u64
+    if !has_bytes(data, off, hit.size) { return fail }
+    let data_start: u64 = off + 32u64
+
+    if dry {
+        return ExtrResult { success: true, size: data_size, out_dir: outdir.clone(), do_not_recurse: false }
+    }
+
+    if data_size == 0u64 {
+        return ExtrResult { success: true, size: 0u64, out_dir: outdir.clone(), do_not_recurse: false }
+    }
+
+    let decoded: Vec<u8> = extautel_decode(data, data_start, data_size)
+    if decoded.len() != data_size { return fail }
+    let wrote: bool = write_file_under(outdir, "autel.decoded", decoded.view_of())
+    if wrote {
+        ExtrResult { success: true, size: data_size, out_dir: outdir.clone(), do_not_recurse: false }
+    } else {
+        fail
+    }
+}

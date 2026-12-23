@@ -1,0 +1,177 @@
+namespace bloodwalk
+
+priv fn deb_t_buf(n: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0
+    while i < n {
+        v.push(0u8)
+        i = i + 1u64
+    }
+    v
+}
+
+priv fn deb_t_put_bytes(mut v: Vec<u8>, off: u64, s: str) {
+    let bs: Vec<u8> = std.bytes.of_str(s)
+    let i: u64 = 0
+    while i < bs.len() {
+        v[off + i] = bs[i]
+        i = i + 1u64
+    }
+}
+
+/// Hand-built deb at `base`: control file size 20 (field at +120),
+/// data file size 64 (field at +130+2+20+48 = +200).
+/// Total reported size = 130+2+20+48+10 + 2 + 64 = 276.
+priv fn deb_t_valid(base: u64) -> Vec<u8> {
+    let total_rel: u64 = 276u64
+    let v: Vec<u8> = deb_t_buf(base + total_rel)
+    let i: u64 = 0
+    while i < base {
+        v[i] = 0x5au8
+        i = i + 1u64
+    }
+    deb_t_put_bytes(mut v, base, "!<arch>\ndebian-binary   ")
+    deb_t_put_bytes(mut v, base + 120u64, "        20")
+    deb_t_put_bytes(mut v, base + 200u64, "        64")
+    v
+}
+
+test "deb magic registration is non-short 24-byte ar header" {
+    let ms = sig_deb_magics()
+    assert ms.len() == 1u64
+    assert ms[0].name == "deb"
+    assert ms[0].short == false
+    assert ms[0].magic_offset == 0u64
+    assert ms[0].pat.len() == 24u64
+    assert ms[0].pat[0] == 0x21u8
+    assert ms[0].pat[7] == 0x0au8
+    assert ms[0].pat[8] == 0x64u8
+    assert ms[0].pat[23] == 0x20u8
+}
+
+test "deb minimal valid package at nonzero offset" {
+    let base: u64 = 13u64
+    let v: Vec<u8> = deb_t_valid(base)
+    match sig_deb_parse(v.view_of(), base) {
+        .Some(h) => {
+            assert h.name == "deb"
+            assert h.offset == base
+            assert h.size == 276u64
+            assert h.description == "Debian package file, total size: 276 bytes"
+            assert h.confidence == CONF_HIGH
+        }
+        .None => { assert false }
+    }
+}
+
+test "deb rejects bad, overflowing and truncated headers" {
+    let base: u64 = 7u64
+
+    // Non-numeric control size.
+    let v1: Vec<u8> = deb_t_valid(base)
+    deb_t_put_bytes(mut v1, base + 120u64, "        ab")
+    assert sig_deb_parse(v1.view_of(), base) is .None
+
+    // Negative control size (Rust usize::parse rejects '-').
+    let v2: Vec<u8> = deb_t_valid(base)
+    deb_t_put_bytes(mut v2, base + 120u64, "        -1")
+    assert sig_deb_parse(v2.view_of(), base) is .None
+
+    // Blank control size.
+    let v3: Vec<u8> = deb_t_valid(base)
+    deb_t_put_bytes(mut v3, base + 120u64, "          ")
+    assert sig_deb_parse(v3.view_of(), base) is .None
+
+    // Control size points past available data.
+    let v4: Vec<u8> = deb_t_valid(base)
+    deb_t_put_bytes(mut v4, base + 120u64, "9999999999")
+    assert sig_deb_parse(v4.view_of(), base) is .None
+
+    // Non-numeric data size.
+    let v5: Vec<u8> = deb_t_valid(base)
+    deb_t_put_bytes(mut v5, base + 200u64, "        xx")
+    assert sig_deb_parse(v5.view_of(), base) is .None
+
+    // Invalid UTF-8 in control size field.
+    let v6: Vec<u8> = deb_t_valid(base)
+    v6[base + 120u64] = 0xffu8
+    assert sig_deb_parse(v6.view_of(), base) is .None
+
+    // Reported size larger than available data (truncated by one byte).
+    let v7: Vec<u8> = deb_t_valid(base)
+    let full: u64 = v7.len()
+    assert sig_deb_parse(v7.view_of()[0u64..full - 1u64], base) is .None
+
+    // Offset past end of buffer.
+    assert sig_deb_parse(v7.view_of(), full + 5u64) is .None
+}
+
+test "deb every truncated prefix returns None without trapping" {
+    let base: u64 = 11u64
+    let v: Vec<u8> = deb_t_valid(base)
+    let full: u64 = v.len()
+    let k: u64 = 0
+    while k < full {
+        let sub = v.view_of()[0u64..k]
+        match sig_deb_parse(sub, base) {
+            .Some(_) => { assert false }
+            .None => {}
+        }
+        k = k + 1u64
+    }
+    match sig_deb_parse(v.view_of(), base) {
+        .Some(h) => { assert h.size == 276u64 }
+        .None => { assert false }
+    }
+}
+
+test "deb trims Unicode whitespace like Rust str::trim" {
+    let base: u64 = 5u64;
+    // Three NBSPs (U+00A0), "20", two spaces.
+    let v1: Vec<u8> = deb_t_valid(base)
+    v1[base + 120u64] = 0xc2u8; v1[base + 121u64] = 0xa0u8
+    v1[base + 122u64] = 0xc2u8; v1[base + 123u64] = 0xa0u8
+    v1[base + 124u64] = 0xc2u8; v1[base + 125u64] = 0xa0u8
+    v1[base + 126u64] = 0x32u8; v1[base + 127u64] = 0x30u8
+    v1[base + 128u64] = 0x20u8; v1[base + 129u64] = 0x20u8
+    match sig_deb_parse(v1.view_of(), base) {
+        .Some(h) => assert h.size == 276u64
+        .None => assert false
+    }
+
+    // Vertical tab (0x0B) and U+3000 IDEOGRAPHIC SPACE.
+    let v2: Vec<u8> = deb_t_valid(base)
+    v2[base + 120u64] = 0x0bu8
+    v2[base + 121u64] = 0x32u8; v2[base + 122u64] = 0x30u8
+    let z: u64 = 123u64
+    while z < 130u64 { v2[base + z] = 0x20u8; z = z + 1u64 }
+    assert sig_deb_parse(v2.view_of(), base) is .Some(_)
+    let v3: Vec<u8> = deb_t_valid(base)
+    v3[base + 120u64] = 0xe3u8; v3[base + 121u64] = 0x80u8; v3[base + 122u64] = 0x80u8
+    v3[base + 123u64] = 0xe3u8; v3[base + 124u64] = 0x80u8; v3[base + 125u64] = 0x80u8
+    v3[base + 126u64] = 0x32u8; v3[base + 127u64] = 0x30u8
+    v3[base + 128u64] = 0x20u8; v3[base + 129u64] = 0x20u8
+    assert sig_deb_parse(v3.view_of(), base) is .Some(_)
+
+    // U+200B ZERO WIDTH SPACE is not Unicode White_Space.
+    let v4: Vec<u8> = deb_t_valid(base)
+    v4[base + 120u64] = 0xe2u8; v4[base + 121u64] = 0x80u8; v4[base + 122u64] = 0x8bu8
+    v4[base + 123u64] = 0xe2u8; v4[base + 124u64] = 0x80u8; v4[base + 125u64] = 0x8bu8
+    v4[base + 126u64] = 0x32u8; v4[base + 127u64] = 0x30u8
+    v4[base + 128u64] = 0x20u8; v4[base + 129u64] = 0x20u8
+    assert sig_deb_parse(v4.view_of(), base) is .None
+}
+
+test "deb garbage bytes at every offset never trap" {
+    let g: Vec<u8> = deb_t_buf(320u64)
+    let i: u64 = 0
+    while i < 320u64 {
+        g[i] = 0xffu8
+        i = i + 1u64
+    }
+    let off: u64 = 0
+    while off <= 340u64 {
+        assert sig_deb_parse(g.view_of(), off) is .None
+        off = off + 1u64
+    }
+}

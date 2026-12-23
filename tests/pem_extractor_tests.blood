@@ -1,0 +1,95 @@
+/// Tests for the internal PEM carve extractor (extractors/pem.blood).
+namespace bloodwalk
+
+priv fn xtpem_str(mut v: Vec<u8>, s: str) {
+    let bs: Vec<u8> = std.bytes.of_str(s)
+    let i: u64 = 0u64
+    while i < bs.len() { v.push(bs[i]); i = i + 1u64 }
+}
+
+/// 3-byte prefix + certificate (64-byte block including trailing CRLF) + 0xEE.
+priv fn xtpem_cert() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    v.push(0x00u8); v.push(0xAAu8); v.push(0x55u8)
+    xtpem_str(mut v, "-----BEGIN CERTIFICATE-----\n")
+    xtpem_str(mut v, "aGVsbG8=\n")
+    xtpem_str(mut v, "-----END CERTIFICATE-----\r\n")
+    v.push(0xEEu8)
+    v
+}
+
+/// 2-byte prefix + public key block (57 bytes).
+priv fn xtpem_pub() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    v.push(0x01u8); v.push(0x02u8)
+    xtpem_str(mut v, "-----BEGIN PUBLIC KEY-----\n")
+    xtpem_str(mut v, "AQID\n")
+    xtpem_str(mut v, "-----END PUBLIC KEY-----\n")
+    v
+}
+
+test "ext_pem dry-run validates certificate and writes nothing" {
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = xtpem_cert()
+        let r: ExtrResult = ext_pem(buf.view_of(), 3u64, 0u64, "/out_pem", true)
+        assert r.success
+        assert r.size == 64u64
+        assert r.out_dir == "/out_pem"
+        assert r.do_not_recurse
+        let exists: bool = std.sys.Fs.exists("/out_pem/pem.crt")?
+        assert !exists
+    }
+}
+
+test "ext_pem dry=false writes pem.crt for certificates and pem.key for keys" {
+    provide { std.sys.MemFs } {
+        let cert: Vec<u8> = xtpem_cert()
+        let r: ExtrResult = ext_pem(cert.view_of(), 3u64, 0u64, "/out_pemw", false)
+        assert r.success
+        assert r.size == 64u64
+        let data: Vec<u8> = std.sys.Fs.read("/out_pemw/pem.crt")?
+        assert data.len() == 64u64
+        let i: u64 = 0u64
+        while i < 64u64 {
+            assert data[i] == cert[3u64 + i]
+            i = i + 1u64
+        }
+
+        let key: Vec<u8> = xtpem_pub()
+        let r2: ExtrResult = ext_pem(key.view_of(), 2u64, 0u64, "/out_pemw2", false)
+        assert r2.success
+        assert r2.size == 57u64
+        let kd: Vec<u8> = std.sys.Fs.read("/out_pemw2/pem.key")?
+        assert kd.len() == 57u64
+        let j: u64 = 0u64
+        while j < 57u64 {
+            assert kd[j] == key[2u64 + j]
+            j = j + 1u64
+        }
+    }
+}
+
+test "ext_pem rejects missing END marker, unknown prefix and garbage" {
+    provide { std.sys.MemFs } {
+        // BEGIN without END.
+        let no_end: Vec<u8> = Vec.new<u8>()
+        xtpem_str(mut no_end, "-----BEGIN CERTIFICATE-----\n")
+        xtpem_str(mut no_end, "aGVsbG8=\n")
+        let r1: ExtrResult = ext_pem(no_end.view_of(), 0u64, 0u64, "/out_pemf", false)
+        assert !r1.success
+
+        // Unknown prefix even with an END marker present.
+        let unknown: Vec<u8> = Vec.new<u8>()
+        xtpem_str(mut unknown, "not a pem file\n")
+        xtpem_str(mut unknown, "-----END CERTIFICATE-----\n")
+        let r2: ExtrResult = ext_pem(unknown.view_of(), 0u64, 0u64, "/out_pemf", true)
+        assert !r2.success
+
+        let junk: Vec<u8> = std.bytes.of_str("garbage bytes here")
+        let r3: ExtrResult = ext_pem(junk.view_of(), 0u64, 0u64, "/out_pemf", true)
+        assert !r3.success
+        let exists_c: bool = std.sys.Fs.exists("/out_pemf/pem.crt")?
+        let exists_k: bool = std.sys.Fs.exists("/out_pemf/pem.key")?
+        assert !exists_c && !exists_k
+    }
+}

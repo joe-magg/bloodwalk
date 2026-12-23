@@ -1,0 +1,197 @@
+/// Tests for signatures/rsa.blood
+namespace bloodwalk
+
+priv fn rsa_t_push_bytes(mut out: Vec<u8>, bs: [u8]) {
+    for b in bs { out.push(b) }
+}
+
+/// 4-byte prefix + 1024-bit definition (143 bytes from magic start).
+/// Key ID bytes 01..08, usage byte 1 (sign+encrypt), valid bytes 04 00,
+/// terminator D2 at relative 142. Appends one trailing byte outside the key.
+priv fn rsa_t_valid_1024() -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    rsa_t_push_bytes(mut out, [0xdeu8, 0xadu8, 0xbeu8, 0xefu8])
+    let start: u64 = out.len()
+    let total: u64 = 143u64
+    let i: u64 = 0u64
+    while i < total {
+        out.push(0u8)
+        i = i + 1u64
+    }
+    out[start + 0u64] = 0x84u8
+    out[start + 1u64] = 0x8cu8
+    out[start + 2u64] = 0x03u8
+    // key ID big-endian 0102030405060708 at keyid_offset 3
+    out[start + 3u64] = 0x01u8
+    out[start + 4u64] = 0x02u8
+    out[start + 5u64] = 0x03u8
+    out[start + 6u64] = 0x04u8
+    out[start + 7u64] = 0x05u8
+    out[start + 8u64] = 0x06u8
+    out[start + 9u64] = 0x07u8
+    out[start + 10u64] = 0x08u8
+    out[start + 11u64] = 0x01u8 // usage: sign and encrypt
+    out[start + 12u64] = 0x04u8
+    out[start + 13u64] = 0x00u8
+    out[start + 142u64] = 0xd2u8
+    out.push(0x77u8)
+    out
+}
+
+/// 2-byte prefix + 2048-bit definition (272 bytes from magic start).
+priv fn rsa_t_build_2048(usage: u8, b0: u8, b1: u8, term: u8, keyid_last: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    rsa_t_push_bytes(mut out, [0x11u8, 0x22u8])
+    let start: u64 = out.len()
+    let total: u64 = 272u64
+    let i: u64 = 0u64
+    while i < total {
+        out.push(0u8)
+        i = i + 1u64
+    }
+    out[start + 0u64] = 0x85u8
+    out[start + 1u64] = 0x01u8
+    out[start + 2u64] = 0x0cu8
+    out[start + 3u64] = 0x03u8
+    out[start + 4u64] = 0x00u8
+    out[start + 5u64] = 0x00u8
+    out[start + 6u64] = 0x00u8
+    out[start + 7u64] = 0x00u8
+    out[start + 8u64] = 0x00u8
+    out[start + 9u64] = 0x00u8
+    out[start + 10u64] = 0x00u8
+    out[start + 11u64] = keyid_last
+    out[start + 12u64] = usage
+    out[start + 13u64] = b0
+    out[start + 14u64] = b1
+    out[start + 271u64] = term
+    out
+}
+
+test "rsa magics registry has five patterns under rsa" {
+    let ms: Vec<Magic> = sig_rsa_magics()
+    assert ms.len() == 5u64
+    for m in ms.view_of() {
+        assert m.name == "rsa"
+        assert m.short == false
+        assert m.magic_offset == 0u64
+    }
+    let m0: Magic = ms[0u64].clone()
+    assert m0.pat.len() == 3u64
+    assert m0.pat[0u64] == 0x84u8
+    assert m0.pat[1u64] == 0x8cu8
+    assert m0.pat[2u64] == 0x03u8
+    let m1: Magic = ms[1u64].clone()
+    assert m1.pat.len() == 4u64
+    assert m1.pat[2u64] == 0x0cu8
+    let m2: Magic = ms[2u64].clone()
+    assert m2.pat[2u64] == 0x8cu8
+    let m4: Magic = ms[4u64].clone()
+    assert m4.pat[1u64] == 0x04u8
+}
+
+test "1024-bit RSA key parses at nonzero offset with sign+encrypt description" {
+    let buf: Vec<u8> = rsa_t_valid_1024()
+    let r: Option<Hit> = sig_rsa_parse(buf.view_of(), 4u64)
+    let .Some(hit) = r else {
+        assert false
+        return
+    }
+    assert hit.name == "rsa"
+    assert hit.offset == 4u64
+    assert hit.size == 143u64
+    assert hit.confidence == CONF_MED
+    assert hit.description == "RSA encrypted session key, 1024 bits, can sign: true, can encrypt: true, key ID: 0x0102030405060708"
+}
+
+test "2048-bit RSA key with encrypt-only usage and alternate valid bytes" {
+    let buf: Vec<u8> = rsa_t_build_2048(2u8, 0x07u8, 0xfau8, 0xd2u8, 0xabu8)
+    let r: Option<Hit> = sig_rsa_parse(buf.view_of(), 2u64)
+    let .Some(hit) = r else {
+        assert false
+        return
+    }
+    assert hit.name == "rsa"
+    assert hit.offset == 2u64
+    assert hit.size == 272u64
+    assert hit.confidence == CONF_MED
+    assert hit.description == "RSA encrypted session key, 2048 bits, can sign: false, can encrypt: true, key ID: 0x00000000000000AB"
+
+    // Valid bytes 08 00 also accepted.
+    let buf2: Vec<u8> = rsa_t_build_2048(1u8, 0x08u8, 0x00u8, 0xd2u8, 0x01u8)
+    let r2: Option<Hit> = sig_rsa_parse(buf2.view_of(), 2u64)
+    let .Some(hit2) = r2 else {
+        assert false
+        return
+    }
+    assert hit2.description == "RSA encrypted session key, 2048 bits, can sign: true, can encrypt: true, key ID: 0x0000000000000001"
+}
+
+test "rsa bad terminator, usage, valid bytes, truncation and garbage rejected" {
+    // Wrong terminator.
+    let bad_term: Vec<u8> = rsa_t_build_2048(1u8, 0x08u8, 0x00u8, 0xd3u8, 0x01u8)
+    assert sig_rsa_parse(bad_term.view_of(), 2u64).is_none()
+
+    // Invalid usage byte (0 and 3).
+    let bad_usage0: Vec<u8> = rsa_t_build_2048(0u8, 0x08u8, 0x00u8, 0xd2u8, 0x01u8)
+    assert sig_rsa_parse(bad_usage0.view_of(), 2u64).is_none()
+    let bad_usage3: Vec<u8> = rsa_t_build_2048(3u8, 0x08u8, 0x00u8, 0xd2u8, 0x01u8)
+    assert sig_rsa_parse(bad_usage3.view_of(), 2u64).is_none()
+
+    // Invalid valid_checks byte pair: 08 01, 07 f8, 09 00.
+    let bad_v1: Vec<u8> = rsa_t_build_2048(1u8, 0x08u8, 0x01u8, 0xd2u8, 0x01u8)
+    assert sig_rsa_parse(bad_v1.view_of(), 2u64).is_none()
+    let bad_v2: Vec<u8> = rsa_t_build_2048(1u8, 0x07u8, 0xf8u8, 0xd2u8, 0x01u8)
+    assert sig_rsa_parse(bad_v2.view_of(), 2u64).is_none()
+    let bad_v3: Vec<u8> = rsa_t_build_2048(1u8, 0x09u8, 0x00u8, 0xd2u8, 0x01u8)
+    assert sig_rsa_parse(bad_v3.view_of(), 2u64).is_none()
+
+    // Truncated 1024 fixture: every length less than 4 + 143 rejects.
+    let full: Vec<u8> = rsa_t_valid_1024()
+    let i: u64 = 0u64
+    while i < 4u64 + 143u64 {
+        let p: Vec<u8> = Vec.new<u8>()
+        let j: u64 = 0u64
+        while j < i {
+            p.push(full[j])
+            j = j + 1u64
+        }
+        assert sig_rsa_parse(p.view_of(), 4u64).is_none()
+        i = i + 1u64
+    }
+
+    // Garbage without any RSA magic.
+    let junk: Vec<u8> = Vec.new<u8>()
+    rsa_t_push_bytes(mut junk, [0x00u8, 0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8, 0x66u8, 0x77u8])
+    assert sig_rsa_parse(junk.view_of(), 0u64).is_none()
+    assert sig_rsa_parse(junk.view_of(), 4u64).is_none()
+}
+
+test "every prefix truncation of the valid 1024-bit RSA fixture never traps" {
+    let full: Vec<u8> = rsa_t_valid_1024()
+    // Complete key ends at absolute offset 4 + 143 = 147; last byte outside.
+    let complete_len: u64 = 147u64
+    let n: u64 = 0u64
+    while n < full.len() {
+        let p: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < n {
+            p.push(full[i])
+            i = i + 1u64
+        }
+        let r: Option<Hit> = sig_rsa_parse(p.view_of(), 4u64)
+        if n < complete_len {
+            assert r.is_none()
+        } else {
+            match r {
+                .Some(hit) => {
+                    assert hit.name == "rsa"
+                    assert hit.size == 143u64
+                }
+                .None => assert false,
+            }
+        }
+        n = n + 1u64
+    }
+    assert n == full.len()
+}

@@ -1,0 +1,71 @@
+/// DLOB firmware header: port of binwalk signatures/dlob.rs
+/// (+ structures/dlob.rs).
+///
+/// Two consecutive big-endian structures of 12 and 28 bytes, separated by
+/// metadata_size bytes after the first:
+///   part 1 (12 bytes): magic u32, metadata_size u32, data_size u32
+///   part 2 (28 bytes): magic u32, metadata_size u32, data_size u32,
+///                      unknown u64, unknown u64
+///
+/// Validation mirrors parse_dlob_header + dlob_parser:
+///   - part 1 data_size must be 0; both parts' magic values must match;
+///   - total header size = 12 + p1.metadata_size + 28 + p2.metadata_size
+///     must be strictly less than p2.data_size;
+///   - available data from offset must cover header_size + p2.data_size.
+///
+/// No CRC is checked. Size reported is header_size; confidence MEDIUM.
+namespace bloodwalk
+
+priv fn dlob_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+pub fn sig_dlob_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("dlob", dlob_bytes([0x5eu8, 0xa3u8, 0xa4u8, 0x17u8])))
+    t
+}
+
+pub fn sig_dlob_parse(data: [u8], off: u64) -> Option<Hit> {
+    let PART1_SIZE: u64 = 12u64
+    let PART2_SIZE: u64 = 28u64
+
+    if !has_bytes(data, off, PART1_SIZE) { return .None }
+    if !starts_with(data, off, dlob_bytes([0x5eu8, 0xa3u8, 0xa4u8, 0x17u8])) {
+        return .None
+    }
+
+    let .Some(magic_p1) = get_u32be(data, off) else { return .None }
+    let .Some(metadata_size_p1) = get_u32be(data, off + 4u64) else {
+        return .None
+    }
+    let .Some(data_size_p1) = get_u32be(data, off + 8u64) else {
+        return .None
+    }
+
+    if data_size_p1 != 0u64 { return .None }
+
+    let p2_rel: u64 = PART1_SIZE + metadata_size_p1
+    let p2_abs: u64 = off + p2_rel
+    if !has_bytes(data, p2_abs, PART2_SIZE) { return .None }
+
+    let .Some(magic_p2) = get_u32be(data, p2_abs) else { return .None }
+    if magic_p1 != magic_p2 { return .None }
+    let .Some(metadata_size_p2) = get_u32be(data, p2_abs + 4u64) else {
+        return .None
+    }
+    let .Some(data_size_p2) = get_u32be(data, p2_abs + 8u64) else {
+        return .None
+    }
+
+    let header_size: u64 = p2_rel + PART2_SIZE + metadata_size_p2
+    if header_size >= data_size_p2 { return .None }
+    if !has_bytes(data, off, header_size + data_size_p2) { return .None }
+
+    let desc: str = "DLOB firmware header, header size: ${header_size} bytes, data size: ${data_size_p2}"
+    .Some(Hit {
+        name: "dlob",
+        offset: off,
+        size: header_size,
+        description: desc,
+        confidence: CONF_MED,
+    })
+}

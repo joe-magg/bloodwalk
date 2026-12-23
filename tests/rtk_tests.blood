@@ -1,0 +1,89 @@
+/// Tests for the RTK firmware header signature parser.
+namespace bloodwalk
+
+priv fn t_rtk_push_u32le(mut b: Vec<u8>, v: u64) {
+    b.push((v & 255u64).to_u8())
+    b.push(((v >> 8u64) & 255u64).to_u8())
+    b.push(((v >> 16u64) & 255u64).to_u8())
+    b.push(((v >> 24u64) & 255u64).to_u8())
+}
+
+priv fn t_rtk_prepend(v: [u8], n: u64, fill: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < n { out.push(fill); i = i + 1u64 }
+    for x in v { out.push(x) }
+    out
+}
+
+/// "RTK0" + image_size, checksum, unknown1, header_size_field=28,
+/// unknown2, unknown3, identifier (8 u32s = 32 bytes) + 8 payload bytes.
+/// image_size must equal the total record length for acceptance.
+priv fn t_rtk_valid(image_size: u64, total_pad: u64) -> Vec<u8> {
+    let raw: Vec<u8> = Vec.new<u8>()
+    for x in std.bytes.of_str("RTK0").view_of() { raw.push(x) }
+    t_rtk_push_u32le(mut raw, image_size)
+    t_rtk_push_u32le(mut raw, 0u64) // checksum
+    t_rtk_push_u32le(mut raw, 0u64) // unknown1
+    t_rtk_push_u32le(mut raw, 28u64) // header_size_field -> reported 32
+    t_rtk_push_u32le(mut raw, 0u64) // unknown2
+    t_rtk_push_u32le(mut raw, 0u64) // unknown3
+    t_rtk_push_u32le(mut raw, 0u64) // identifier
+    let i: u64 = 0
+    while i < total_pad { raw.push(0xaau8); i = i + 1u64 }
+    raw
+}
+
+test "rtk registration is a short magic at offset 0" {
+    let ms: Vec<Magic> = sig_rtk_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "rtk" && m.short && m.magic_offset == 0u64
+    assert m.pat.len() == 4u64 && m.pat[0] == 0x52u8 && m.pat[3] == 0x30u8
+}
+
+test "rtk valid header at nonzero offset parses" {
+    let raw: Vec<u8> = t_rtk_valid(40u64, 8u64)
+    assert raw.len() == 40u64
+    let buf: Vec<u8> = t_rtk_prepend(raw.view_of(), 6u64, 0xeeu8)
+    match sig_rtk_parse(buf.view_of(), 6u64) {
+        .Some(h) => {
+            assert h.name == "rtk"
+            assert h.offset == 6u64
+            assert h.size == 32u64
+            assert h.confidence == CONF_MED
+            assert h.description == "RTK firmware header, header size: 32 bytes, image size: 40"
+        }
+        .None => assert false
+    }
+}
+
+test "rtk rejects image_size not covering the remaining data" {
+    let raw: Vec<u8> = t_rtk_valid(39u64, 8u64)
+    assert sig_rtk_parse(raw.view_of(), 0u64) is .None
+    let raw2: Vec<u8> = t_rtk_valid(41u64, 8u64)
+    assert sig_rtk_parse(raw2.view_of(), 0u64) is .None
+}
+
+test "rtk truncated prefixes are rejected and never trap" {
+    let raw: Vec<u8> = t_rtk_valid(40u64, 8u64)
+    let buf: Vec<u8> = t_rtk_prepend(raw.view_of(), 6u64, 0xaau8)
+    let all: [u8] = buf.view_of()
+    let n: u64 = 0
+    while n <= all.len() {
+        let r: Option<Hit> = sig_rtk_parse(all[0u64..n], 6u64)
+        if n < all.len() { assert r is .None } else { assert r is .Some(_) }
+        n = n + 1u64
+    }
+    assert n == all.len() + 1u64
+}
+
+test "rtk garbage returns none" {
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 64u64 {
+        g.push(((i * 29u64 + 5u64) & 255u64).to_u8())
+        i = i + 1u64
+    }
+    assert sig_rtk_parse(g.view_of(), 0u64) is .None
+}

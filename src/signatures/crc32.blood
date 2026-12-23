@@ -1,0 +1,48 @@
+/// crc32: port of binwalk signatures/hashes.rs (crc32_magic/crc32_parser).
+///
+/// Two 16-byte magic patterns (the IEEE CRC32 polynomial table's first four
+/// constants): big-endian and little-endian. The Rust parser does no
+/// structural validation beyond reading 16 bytes; it reports size 16,
+/// confidence LOW (SignatureResult default), and an endianness suffix chosen
+/// by comparing the 16 bytes to the big-endian pattern.
+namespace bloodwalk
+
+priv fn crc32_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+pub fn sig_crc32_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("crc32", crc32_bytes([
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x77u8, 0x07u8, 0x30u8, 0x96u8,
+        0xEEu8, 0x0Eu8, 0x61u8, 0x2Cu8, 0x99u8, 0x09u8, 0x51u8, 0xBAu8,
+    ])))
+    t.push(mk_magic("crc32", crc32_bytes([
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x96u8, 0x30u8, 0x07u8, 0x77u8,
+        0x2Cu8, 0x61u8, 0x0Eu8, 0xEEu8, 0xBAu8, 0x51u8, 0x09u8, 0x99u8,
+    ])))
+    t
+}
+
+pub fn sig_crc32_parse(data: [u8], off: u64) -> Option<Hit> {
+    if !has_bytes(data, off, 16u64) { return .None }
+    let big: Vec<u8> = crc32_bytes([
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x77u8, 0x07u8, 0x30u8, 0x96u8,
+        0xEEu8, 0x0Eu8, 0x61u8, 0x2Cu8, 0x99u8, 0x09u8, 0x51u8, 0xBAu8,
+    ])
+    let little: Vec<u8> = crc32_bytes([
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x96u8, 0x30u8, 0x07u8, 0x77u8,
+        0x2Cu8, 0x61u8, 0x0Eu8, 0xEEu8, 0xBAu8, 0x51u8, 0x09u8, 0x99u8,
+    ])
+    let endian: str = "little"
+    if starts_with(data, off, big.view_of()) {
+        endian = "big"
+    } else if !starts_with(data, off, little.view_of()) {
+        return .None
+    }
+    .Some(Hit {
+        name: "crc32",
+        offset: off,
+        size: 16u64,
+        description: "CRC32 polynomial table, ${endian} endian",
+        confidence: CONF_LOW,
+    })
+}

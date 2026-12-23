@@ -1,0 +1,182 @@
+/// Tests for signatures/cab.blood
+namespace bloodwalk
+
+priv fn t_cab_push_u16le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+}
+
+priv fn t_cab_push_u32le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+}
+
+priv fn t_cab_fill_prefix(mut v: Vec<u8>, n: u64, b: u8) {
+    let i: u64 = 0u64
+    while i < n {
+        v.push(b)
+        i = i + 1u64
+    }
+}
+
+/// Fixed 40-byte CAB header at `off` with no extra header: total size 40,
+/// folder_count 1, file_count 2, version 1.3, all reserved fields 0.
+priv fn t_cab_valid(off: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    t_cab_fill_prefix(mut v, off, 0xa5u8)
+    v.push(0x4du8) // 'M'
+    v.push(0x53u8) // 'S'
+    v.push(0x43u8) // 'C'
+    v.push(0x46u8) // 'F'
+    t_cab_push_u32le(mut v, 0u64)  // reserved1 (included in magic)
+    t_cab_push_u32le(mut v, 40u64) // size
+    t_cab_push_u32le(mut v, 0u64)  // reserved2
+    t_cab_push_u32le(mut v, 40u64) // first_file_offset
+    t_cab_push_u32le(mut v, 0u64)  // reserved3
+    v.push(3u8)                    // minor_version
+    v.push(1u8)                    // major_version
+    t_cab_push_u16le(mut v, 1u64)  // folder_count
+    t_cab_push_u16le(mut v, 2u64)  // file_count
+    t_cab_push_u16le(mut v, 0u64)  // flags
+    t_cab_push_u16le(mut v, 7u64)  // id
+    t_cab_push_u16le(mut v, 0u64)  // set_number
+    t_cab_push_u16le(mut v, 0u64)  // extra_header_size
+    v.push(0u8)                    // cbCFFolder
+    v.push(0u8)                    // cbCFData
+    assert v.len() == off + 40u64
+    v
+}
+
+/// CAB header with flags=4, extra_header_size=20 and a 20-byte extra header
+/// whose data_offset == size (40) and data_size == 10; total hit size is 50.
+priv fn t_cab_valid_extra(off: u64) -> Vec<u8> {
+    let v: Vec<u8> = t_cab_valid(off)
+    // Patch flags (off+30) and extra_header_size (off+36).
+    let flags_pos: u64 = off + 30u64
+    v[flags_pos] = 4u8
+    v[flags_pos + 1u64] = 0u8
+    let ehs_pos: u64 = off + 36u64
+    v[ehs_pos] = 20u8
+    v[ehs_pos + 1u64] = 0u8
+    // Append the 20-byte extra header at relative offset 40.
+    t_cab_push_u32le(mut v, 0u64)  // unknown1
+    t_cab_push_u32le(mut v, 40u64) // data_offset == size
+    t_cab_push_u32le(mut v, 10u64) // data_size
+    t_cab_push_u32le(mut v, 0u64)  // unknown2
+    t_cab_push_u32le(mut v, 0u64)  // unknown3
+    // 10 bytes of extra payload so total_size (50) <= available_data (70).
+    t_cab_fill_prefix(mut v, 10u64, 0x5au8)
+    assert v.len() == off + 70u64
+    v
+}
+
+test "cab magics register MSCF with four reserved zero bytes under cab" {
+    let ms: Vec<Magic> = sig_cab_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "cab"
+    assert !m.short
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 8u64
+    let want: Vec<u8> = std.bytes.of_str("MSCF")
+    assert m.pat[0u64] == want[0u64]
+    assert m.pat[1u64] == want[1u64]
+    assert m.pat[2u64] == want[2u64]
+    assert m.pat[3u64] == want[3u64]
+    assert m.pat[4u64] == 0u8
+    assert m.pat[5u64] == 0u8
+    assert m.pat[6u64] == 0u8
+    assert m.pat[7u64] == 0u8
+}
+
+test "cab parses minimal header at nonzero offset" {
+    let buf: Vec<u8> = t_cab_valid(7u64)
+    match sig_cab_parse(buf.view_of(), 7u64) {
+        .Some(h) => {
+            assert h.name == "cab"
+            assert h.offset == 7u64
+            assert h.size == 40u64
+            assert h.confidence == CONF_MED
+            assert h.description == "Microsoft Cabinet archive, file count: 2, folder count: 1, header size: 40, total size: 40 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "cab extra header adds data_size when data_offset equals size" {
+    let buf: Vec<u8> = t_cab_valid_extra(3u64)
+    match sig_cab_parse(buf.view_of(), 3u64) {
+        .Some(h) => {
+            assert h.offset == 3u64
+            assert h.size == 50u64
+            assert h.confidence == CONF_MED
+            assert h.description == "Microsoft Cabinet archive, file count: 2, folder count: 1, header size: 40, total size: 50 bytes"
+        }
+        .None => assert false
+    }
+
+    // Extra header present but data_offset != size: Rust leaves everything_ok false.
+    let bad: Vec<u8> = t_cab_valid_extra(3u64)
+    bad[3u64 + 44u64] = 41u8 // data_offset 41 instead of 40
+    assert sig_cab_parse(bad.view_of(), 3u64) is .None
+}
+
+test "cab rejects corrupt headers, truncation and garbage" {
+    // The Rust structure parser ignores the magic field (the registry checks
+    // it); a corrupted magic byte still parses with reserved fields zero.
+    let bad_magic: Vec<u8> = t_cab_valid(7u64)
+    bad_magic[7u64] = 0x4eu8
+    assert sig_cab_parse(bad_magic.view_of(), 7u64) is .Some(_)
+
+    // Nonzero reserved2 / reserved3.
+    let bad_r2: Vec<u8> = t_cab_valid(7u64)
+    bad_r2[7u64 + 12u64] = 1u8
+    assert sig_cab_parse(bad_r2.view_of(), 7u64) is .None
+    let bad_r3: Vec<u8> = t_cab_valid(7u64)
+    bad_r3[7u64 + 20u64] = 1u8
+    assert sig_cab_parse(bad_r3.view_of(), 7u64) is .None
+
+    // Wrong major / minor version.
+    let bad_major: Vec<u8> = t_cab_valid(7u64)
+    bad_major[7u64 + 25u64] = 2u8
+    assert sig_cab_parse(bad_major.view_of(), 7u64) is .None
+    let bad_minor: Vec<u8> = t_cab_valid(7u64)
+    bad_minor[7u64 + 24u64] = 4u8
+    assert sig_cab_parse(bad_minor.view_of(), 7u64) is .None
+
+    // Reported total_size exceeds available data.
+    let too_big: Vec<u8> = t_cab_valid(7u64)
+    too_big[7u64 + 8u64] = 100u8
+    assert sig_cab_parse(too_big.view_of(), 7u64) is .None
+
+    // Truncated 40-byte header (39 bytes available from offset).
+    let full: Vec<u8> = t_cab_valid(7u64)
+    assert sig_cab_parse(full.view_of()[0u64..46u64], 7u64) is .None
+
+    // Empty / garbage / huge offset.
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_cab_parse(empty.view_of(), 0u64) is .None
+    let junk: Vec<u8> = Vec.new<u8>()
+    t_cab_fill_prefix(mut junk, 64u64, 0x33u8)
+    assert sig_cab_parse(junk.view_of(), 0u64) is .None
+    assert sig_cab_parse(full.view_of(), 18446744073709551615u64) is .None
+}
+
+test "cab prefix truncations never trap" {
+    let full: Vec<u8> = t_cab_valid(7u64)
+    let n: u64 = 0u64
+    while n <= full.len() {
+        match sig_cab_parse(full.view_of()[0u64..n], 7u64) {
+            .Some(h) => {
+                assert h.name == "cab"
+                assert h.offset == 7u64
+                assert h.size == 40u64
+                assert n >= 47u64
+            }
+            .None => assert n < 47u64
+        }
+        n = n + 1u64
+    }
+}

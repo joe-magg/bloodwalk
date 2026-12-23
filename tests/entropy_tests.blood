@@ -1,0 +1,49 @@
+/// Entropy block splitting and Shannon entropy proof.
+namespace bloodwalk
+
+test "empty input yields no blocks" {
+    let d: Vec<u8> = Vec.new<u8>()
+    let bs: Vec<BlockEntropy> = entropy_blocks(d.view_of())
+    assert bs.len() == 0u64
+}
+
+test "small input is one block and constant bytes have zero entropy" {
+    let d: Vec<u8> = Vec.new<u8>()
+    for i in 0..100u64 { d.push(7u8) }
+    let bs: Vec<BlockEntropy> = entropy_blocks(d.view_of())
+    assert bs.len() == 1u64
+    let b: BlockEntropy = bs[0u64].clone()
+    assert b.start == 0u64
+    assert b.end == 100u64
+    assert b.entropy == 0.0f32
+}
+
+test "all 256 byte values equally often gives 8 bits entropy" {
+    let d: Vec<u8> = Vec.new<u8>()
+    for i in 0..256u64 { d.push(i.to_u8()) }
+    let bs: Vec<BlockEntropy> = entropy_blocks(d.view_of())
+    assert bs.len() == 1u64
+    let b: BlockEntropy = bs[0u64].clone()
+    assert b.start == 0u64
+    assert b.end == 256u64
+    assert std.f32.abs(b.entropy - 8.0f32) < 0.00001f32
+}
+
+test "two equally frequent values give one bit of entropy" {
+    let d: Vec<u8> = Vec.new<u8>()
+    for i in 0..50u64 { d.push(1u8) }
+    for i in 0..50u64 { d.push(2u8) }
+    let bs: Vec<BlockEntropy> = entropy_blocks(d.view_of())
+    assert bs.len() == 1u64
+    assert std.f32.abs(bs[0u64].entropy - 1.0f32) < 0.00001f32
+}
+
+test "blocks are at least 1 KiB and at most 40960 in number" {
+    let d: Vec<u8> = Vec.new<u8>()
+    for i in 0..2500u64 { d.push(0u8) }
+    let bs: Vec<BlockEntropy> = entropy_blocks(d.view_of())
+    assert bs.len() == 3u64
+    assert bs[0u64].end == 1024u64
+    assert bs[2u64].start == 2048u64
+    assert bs[2u64].end == 2500u64
+}

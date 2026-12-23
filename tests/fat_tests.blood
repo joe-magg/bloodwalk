@@ -1,0 +1,201 @@
+namespace bloodwalk
+
+priv fn fat_t_buf(n: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0
+    while i < n {
+        v.push(0u8)
+        i = i + 1u64
+    }
+    v
+}
+
+priv fn fat_t_put_u16le(mut v: Vec<u8>, off: u64, val: u64) {
+    v[off] = (val % 256u64).to_u8()
+    v[off + 1u64] = ((val / 256u64) % 256u64).to_u8()
+}
+
+priv fn fat_t_put_u32le(mut v: Vec<u8>, off: u64, val: u64) {
+    v[off] = (val % 256u64).to_u8()
+    v[off + 1u64] = ((val / 256u64) % 256u64).to_u8()
+    v[off + 2u64] = ((val / 65536u64) % 256u64).to_u8()
+    v[off + 3u64] = ((val / 16777216u64) % 256u64).to_u8()
+}
+
+/// Hand-built FAT boot sector at `base`, 0x55AA at base+510.
+/// FAT32 variant: 2048 total sectors * 512 = 1048576 bytes.
+/// FAT12/16 variant: 100 total_sectors_16 * 1024 = 102400 bytes.
+priv fn fat_t_valid(base: u64, fat32: bool) -> Vec<u8> {
+    let v: Vec<u8> = fat_t_buf(base + 512u64)
+    let i: u64 = 0
+    while i < base {
+        v[i] = 0x77u8
+        i = i + 1u64
+    }
+    if fat32 {
+        v[base] = 0xebu8
+        v[base + 1u64] = 0x58u8
+        v[base + 2u64] = 0x90u8
+        fat_t_put_u16le(mut v, base + 11u64, 512u64)
+        v[base + 13u64] = 4u8
+        fat_t_put_u16le(mut v, base + 14u64, 1u64)
+        v[base + 16u64] = 2u8
+        fat_t_put_u16le(mut v, base + 19u64, 0u64)
+        v[base + 21u64] = 0xf8u8
+        fat_t_put_u16le(mut v, base + 22u64, 0u64)
+        fat_t_put_u16le(mut v, base + 24u64, 63u64)
+        fat_t_put_u16le(mut v, base + 26u64, 255u64)
+        fat_t_put_u32le(mut v, base + 28u64, 0u64)
+        fat_t_put_u32le(mut v, base + 32u64, 2048u64)
+    } else {
+        v[base] = 0xe9u8
+        v[base + 1u64] = 0x58u8
+        v[base + 2u64] = 0x90u8
+        fat_t_put_u16le(mut v, base + 11u64, 1024u64)
+        v[base + 13u64] = 1u8
+        fat_t_put_u16le(mut v, base + 14u64, 1u64)
+        v[base + 16u64] = 2u8
+        fat_t_put_u16le(mut v, base + 19u64, 100u64)
+        v[base + 21u64] = 0xf0u8
+        fat_t_put_u16le(mut v, base + 22u64, 2u64)
+        fat_t_put_u16le(mut v, base + 24u64, 63u64)
+        fat_t_put_u16le(mut v, base + 26u64, 255u64)
+        fat_t_put_u32le(mut v, base + 28u64, 0u64)
+        fat_t_put_u32le(mut v, base + 32u64, 0u64)
+    }
+    v[base + 510u64] = 0x55u8
+    v[base + 511u64] = 0xaau8
+    v
+}
+
+test "fat magic registration is short at 0x1FE" {
+    let ms = sig_fat_magics()
+    assert ms.len() == 1u64
+    assert ms[0].name == "fat"
+    assert ms[0].short == true
+    assert ms[0].magic_offset == 0x01feu64
+    assert ms[0].pat.len() == 2u64
+    assert ms[0].pat[0] == 0x55u8
+    assert ms[0].pat[1] == 0xaau8
+}
+
+test "fat valid FAT32 boot sector at nonzero offset" {
+    let base: u64 = 8u64
+    let v: Vec<u8> = fat_t_valid(base, true)
+    let magic_off: u64 = base + 510u64
+    match sig_fat_parse(v.view_of(), magic_off) {
+        .Some(h) => {
+            assert h.name == "fat"
+            assert h.offset == base
+            assert h.size == 1048576u64
+            assert h.description == "FAT file system, type: FAT32, total size: 1048576 bytes"
+            assert h.confidence == CONF_MED
+        }
+        .None => { assert false }
+    }
+}
+
+test "fat valid FAT12/16 boot sector uses total_sectors_16" {
+    let base: u64 = 5u64
+    let v: Vec<u8> = fat_t_valid(base, false)
+    let magic_off: u64 = base + 510u64
+    match sig_fat_parse(v.view_of(), magic_off) {
+        .Some(h) => {
+            assert h.offset == base
+            assert h.size == 102400u64
+            assert h.description == "FAT file system, type: FAT12/16, total size: 102400 bytes"
+            assert h.confidence == CONF_MED
+        }
+        .None => { assert false }
+    }
+}
+
+test "fat rejects bad offsets and invalid boot sector fields" {
+    let base: u64 = 8u64
+    let magic_off: u64 = base + 510u64
+
+    // Magic offset below 0x1FE.
+    let v0: Vec<u8> = fat_t_valid(base, true)
+    assert sig_fat_parse(v0.view_of(), 509u64) is .None
+
+    // Bad jump opcode.
+    let v1: Vec<u8> = fat_t_valid(base, true)
+    v1[base] = 0x90u8
+    assert sig_fat_parse(v1.view_of(), magic_off) is .None
+
+    // Bad bytes per sector.
+    let v2: Vec<u8> = fat_t_valid(base, true)
+    fat_t_put_u16le(mut v2, base + 11u64, 513u64)
+    assert sig_fat_parse(v2.view_of(), magic_off) is .None
+
+    // Bad sectors per cluster.
+    let v3: Vec<u8> = fat_t_valid(base, true)
+    v3[base + 13u64] = 3u8
+    assert sig_fat_parse(v3.view_of(), magic_off) is .None
+
+    // Reserved sectors must be > 0.
+    let v4: Vec<u8> = fat_t_valid(base, true)
+    fat_t_put_u16le(mut v4, base + 14u64, 0u64)
+    assert sig_fat_parse(v4.view_of(), magic_off) is .None
+
+    // FAT count must be 2.
+    let v5: Vec<u8> = fat_t_valid(base, true)
+    v5[base + 16u64] = 1u8
+    assert sig_fat_parse(v5.view_of(), magic_off) is .None
+
+    // Bad media type.
+    let v6: Vec<u8> = fat_t_valid(base, true)
+    v6[base + 21u64] = 0xf1u8
+    assert sig_fat_parse(v6.view_of(), magic_off) is .None
+
+    // Both total sector counts zero -> total_size 0.
+    let v7: Vec<u8> = fat_t_valid(base, true)
+    fat_t_put_u32le(mut v7, base + 32u64, 0u64)
+    assert sig_fat_parse(v7.view_of(), magic_off) is .None
+
+    // Truncated boot sector.
+    let v8: Vec<u8> = fat_t_valid(base, true)
+    assert sig_fat_parse(v8.view_of()[0u64..base + 35u64], magic_off) is .None
+}
+
+test "fat every truncated prefix never traps" {
+    let base: u64 = 8u64
+    let v: Vec<u8> = fat_t_valid(base, true)
+    let magic_off: u64 = base + 510u64
+    let full: u64 = v.len()
+    let k: u64 = 0
+    while k < full {
+        let sub = v.view_of()[0u64..k]
+        match sig_fat_parse(sub, magic_off) {
+            .Some(h) => {
+                // Parser only needs the 36-byte boot sector prefix; it does
+                // not require the magic bytes or full sector to be present.
+                assert h.offset == base
+                assert h.size == 1048576u64
+            }
+            .None => {}
+        }
+        k = k + 1u64
+    }
+    match sig_fat_parse(v.view_of(), magic_off) {
+        .Some(h) => {
+            assert h.offset == base
+            assert h.size == 1048576u64
+        }
+        .None => { assert false }
+    }
+}
+
+test "fat garbage bytes at every offset never trap" {
+    let g: Vec<u8> = fat_t_buf(600u64)
+    let i: u64 = 0
+    while i < 600u64 {
+        g[i] = 0xffu8
+        i = i + 1u64
+    }
+    let off: u64 = 0
+    while off <= 620u64 {
+        assert sig_fat_parse(g.view_of(), off) is .None
+        off = off + 1u64
+    }
+}

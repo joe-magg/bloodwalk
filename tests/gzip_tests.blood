@@ -1,0 +1,162 @@
+/// Tests for the gzip signature module (port of binwalk gzip.rs / structures/gzip.rs).
+namespace bloodwalk
+
+/// Prefix (3 bytes) + a hand-built minimal gzip member starting at offset 3:
+///   header: 1f 8b 08 08, mtime 0, xfl 0, os 3 (Unix), name "ab\0"  (13 bytes)
+///   deflate: stored block "hi" (01 02 00 fd ff 68 69)             (7 bytes)
+///   trailer: crc32("hi") + isize 2                                (8 bytes)
+/// Total gzip size = 28, overall buffer length = 31.
+priv fn valid_with_name() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let bytes: [u8; 31] = [
+        0x00, 0xff, 0xaa,
+        0x1f, 0x8b, 0x08, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03,
+        0x61, 0x62, 0x00,
+        0x01, 0x02, 0x00, 0xfd, 0xff, 0x68, 0x69,
+        0xac, 0x2a, 0x93, 0xd8, 0x02, 0x00, 0x00, 0x00,
+    ]
+    for b in bytes { v.push(b) }
+    v
+}
+
+/// Prefix (2 bytes) + gzip member with all optional header fields:
+/// flags 0x1e = EXTRA|NAME|COMMENT|CRC, extra (id 0x1234, len 2, data aabb),
+/// name "ab\0", comment "c\0", header CRC bytes 00 00.
+/// Header = 23 bytes, deflate = 7, trailer = 8 -> gzip size 38.
+priv fn valid_all_fields() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let bytes: [u8; 40] = [
+        0x11, 0x22,
+        0x1f, 0x8b, 0x08, 0x1e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03,
+        0x34, 0x12, 0x02, 0x00, 0xaa, 0xbb,
+        0x61, 0x62, 0x00,
+        0x63, 0x00,
+        0x00, 0x00,
+        0x01, 0x02, 0x00, 0xfd, 0xff, 0x68, 0x69,
+        0xac, 0x2a, 0x93, 0xd8, 0x02, 0x00, 0x00, 0x00,
+    ]
+    for b in bytes { v.push(b) }
+    v
+}
+
+test "gzip magic registry entry is 1f 8b 08 and not short" {
+    let ms: Vec<Magic> = sig_gzip_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "gzip"
+    assert m.short == false
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 3u64
+    assert m.pat[0u64] == 0x1fu8
+    assert m.pat[1u64] == 0x8bu8
+    assert m.pat[2u64] == 0x08u8
+}
+
+test "minimal hand-built gzip with name parses at nonzero offset" {
+    let buf: Vec<u8> = valid_with_name()
+    let r: Option<Hit> = sig_gzip_parse(buf.view_of(), 3u64)
+    let .Some(hit) = r else {
+        assert false
+        return
+    }
+    assert hit.name == "gzip"
+    assert hit.offset == 3u64
+    assert hit.size == 28u64
+    assert hit.confidence == CONF_HIGH
+    assert hit.description == "gzip compressed data, original file name: \"ab\", operating system: Unix, timestamp: 1970-01-01 00:00:00, total size: 28 bytes"
+}
+
+test "all optional gzip header fields advance size correctly" {
+    let buf: Vec<u8> = valid_all_fields()
+    let r: Option<Hit> = sig_gzip_parse(buf.view_of(), 2u64)
+    let .Some(hit) = r else {
+        assert false
+        return
+    }
+    assert hit.name == "gzip"
+    assert hit.offset == 2u64
+    assert hit.size == 38u64
+    assert hit.confidence == CONF_HIGH
+    assert hit.description == "gzip compressed data, original file name: \"ab\", operating system: Unix, timestamp: 1970-01-01 00:00:00, total size: 38 bytes"
+}
+
+test "bad compression method, reserved flags and unknown OS are rejected" {
+    let base: Vec<u8> = valid_with_name()
+
+    let bad_method: Vec<u8> = base.clone()
+    bad_method[5u64] = 9u8
+    assert sig_gzip_parse(bad_method.view_of(), 3u64).is_none()
+
+    let bad_flags: Vec<u8> = base.clone()
+    bad_flags[6u64] = bad_flags[6u64] | 0x40u8
+    assert sig_gzip_parse(bad_flags.view_of(), 3u64).is_none()
+
+    let bad_os: Vec<u8> = base.clone()
+    bad_os[12u64] = 128u8
+    assert sig_gzip_parse(bad_os.view_of(), 3u64).is_none()
+}
+
+test "truncated header or deflate stream and garbage are rejected" {
+    let full: Vec<u8> = valid_with_name()
+
+    // Header cut short inside its 10 fixed bytes.
+    let short_hdr: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 12u64 { short_hdr.push(full[i]); i = i + 1u64 }
+    assert sig_gzip_parse(short_hdr.view_of(), 3u64).is_none()
+
+    // Header complete (ends at absolute 16) but no deflate data.
+    let no_deflate: Vec<u8> = Vec.new<u8>()
+    let j: u64 = 0
+    while j < 16u64 { no_deflate.push(full[j]); j = j + 1u64 }
+    assert sig_gzip_parse(no_deflate.view_of(), 3u64).is_none()
+
+    // Deflate stored block cut short (missing last payload byte).
+    let short_deflate: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0
+    while k < 22u64 { short_deflate.push(full[k]); k = k + 1u64 }
+    assert sig_gzip_parse(short_deflate.view_of(), 3u64).is_none()
+
+    // Random/garbage bytes without a gzip header.
+    let junk: Vec<u8> = Vec.new<u8>()
+    let junk_bytes: [u8; 12] = [0x00, 0x11, 0x22, 0x33, 0x44, 0x1f, 0x00, 0x8b, 0x00, 0x08, 0x00, 0x03]
+    for b in junk_bytes { junk.push(b) }
+    assert sig_gzip_parse(junk.view_of(), 0u64).is_none()
+}
+
+test "every prefix truncation of the valid fixture never traps" {
+    let full: Vec<u8> = valid_with_name()
+    let n: u64 = 0
+    while n < full.len() {
+        let p: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0
+        while i < n { p.push(full[i]); i = i + 1u64 }
+        let r: Option<Hit> = sig_gzip_parse(p.view_of(), 3u64)
+        // Up through the last byte of the deflate block (n < 23) must reject.
+        let ok = if n < 23u64 {
+            r.is_none()
+        } else {
+            match r {
+                .Some(hit) => hit.name == "gzip" && hit.size == 28u64,
+                .None => true,
+            }
+        }
+        assert ok
+        n = n + 1u64
+    }
+    assert n == full.len()
+}
+
+/// Regression: miniz_oxide's wrapping 32 KiB window accepts single-byte
+/// corruptions at offsets 55 and 56 of the upstream gzip fixture; the oracle
+/// reports a 109-byte gzip hit for both. A strict inflater would reject them.
+test "gzip accepts miniz wrapping-window corruptions from the oracle fixture" {
+    for off in [55u64, 56u64] {
+        let buf: Vec<u8> = std.text.from_hex("1f8b080844f4246700036c73622d72656c656173650073f10c0e09f2748af774b10d4d2acd2b29e572818a04b9fab83a06bbda1a19e91998c0459dfd5d5cfd1c7d5d6db31273732be1c22eaec1ce419e01219efe7eb64a108314c01af54c157c428295b800ea364ea068000000") ?? Vec.new<u8>()
+        buf[off] = 12u8
+        let r: Option<Hit> = sig_gzip_parse(buf.view_of(), 0u64)
+        let .Some(hit) = r else { assert false; return }
+        assert hit.name == "gzip"
+        assert hit.size == 109u64
+    }
+}

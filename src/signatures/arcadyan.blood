@@ -1,0 +1,42 @@
+/// Arcadyan obfuscated LZMA: port of binwalk 3.1.0 signatures/arcadyan.rs
+/// (+ extractors/arcadyan.rs deobfuscation and lzma dry-run gate).
+///
+/// The magic 00 D5 08 00 sits at offset 0x68 inside the container; the hit
+/// offset is magic_offset - 0x68. Upstream requires available bytes from the
+/// container start to be > 0x100 and <= 0x1B0000, deobfuscates the whole
+/// container, then fully decodes the stream at deobfuscated offset 4 with the
+/// LZMA auto decoder (LZMA-Alone or XZ) requiring StreamEnd with non-empty
+/// output. Size is always 0.
+namespace bloodwalk
+
+pub fn sig_arcadyan_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("arcadyan", [0x00u8, 0xd5u8, 0x08u8, 0x00u8]))
+    t
+}
+
+pub fn sig_arcadyan_parse(data: [u8], off: u64) -> Option<Hit> {
+    let MAGIC_OFFSET: u64 = 0x68u64
+    let MIN_DATA_SIZE: u64 = 0x100u64
+    let MAX_DATA_SIZE: u64 = 0x1B0000u64
+    if off < MAGIC_OFFSET { return .None }
+    let start: u64 = off - MAGIC_OFFSET
+    if start > data.len() { return .None }
+    let available: u64 = data.len() - start
+    if available <= MIN_DATA_SIZE || available > MAX_DATA_SIZE { return .None }
+
+    let deobf: Vec<u8> = extarcadyan_deobfuscate(data, start, available)
+    if deobf.len() <= 4u64 { return .None }
+    let (ok, consumed, out_len) =
+        lzma_auto_decompress_count(deobf.view_of(), 4u64, LZDEC_UNKNOWN)
+    let _ = consumed
+    if !ok || out_len == 0u64 { return .None }
+
+    .Some(Hit {
+        name: "arcadyan",
+        offset: start,
+        size: 0u64,
+        description: "Arcadyan obfuscated LZMA",
+        confidence: CONF_HIGH,
+    })
+}

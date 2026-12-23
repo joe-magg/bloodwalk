@@ -1,0 +1,214 @@
+/// Tests for the vxworks_symtab signature parser: 6 type+group magic
+/// patterns at symtab entry+8, endianness probe at byte 9, and the dry-run
+/// symbol table walk requiring >= 250 valid 16-byte entries.
+namespace bloodwalk
+
+priv fn tvx_put_u32(mut buf: Vec<u8>, at: u64, v: u64, big: bool) {
+    if big {
+        buf[at] = ((v / 16777216u64) % 256u64).to_u8()
+        buf[at + 1u64] = ((v / 65536u64) % 256u64).to_u8()
+        buf[at + 2u64] = ((v / 256u64) % 256u64).to_u8()
+        buf[at + 3u64] = (v % 256u64).to_u8()
+    } else {
+        buf[at] = (v % 256u64).to_u8()
+        buf[at + 1u64] = ((v / 256u64) % 256u64).to_u8()
+        buf[at + 2u64] = ((v / 65536u64) % 256u64).to_u8()
+        buf[at + 3u64] = ((v / 16777216u64) % 256u64).to_u8()
+    }
+}
+
+/// Build `count` 16-byte symbol table entries at `start` (prefix 0xAA),
+/// all valid with the given type/group. name_ptr = i+1, value_ptr = i+0x100.
+priv fn tvx_build(start: u64, big: bool, count: u64, stype: u64, group: u64) -> Vec<u8> {
+    let buf: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < start {
+        buf.push(0xAAu8)
+        i = i + 1u64
+    }
+    let need: u64 = start + count * 16u64
+    while buf.len() < need {
+        buf.push(0u8)
+    }
+    let k: u64 = 0
+    while k < count {
+        let e: u64 = start + k * 16u64
+        tvx_put_u32(mut buf, e, k + 1u64, big)
+        tvx_put_u32(mut buf, e + 4u64, k + 0x100u64, big)
+        tvx_put_u32(mut buf, e + 8u64, stype, big)
+        tvx_put_u32(mut buf, e + 12u64, group, big)
+        k = k + 1u64
+    }
+    buf
+}
+
+priv fn tvx_prefix(buf: [u8], n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < n {
+        out.push(buf[i])
+        i = i + 1u64
+    }
+    out
+}
+
+test "vxworks_symtab registers six type+group magics" {
+    let ms: Vec<Magic> = sig_vxworks_symtab_magics()
+    assert ms.len() == 6u64
+    let i: u64 = 0
+    while i < 6u64 {
+        assert ms[i].name == "vxworks_symtab"
+        assert ms[i].pat.len() == 8u64
+        i = i + 1u64
+    }
+    // Big-endian 0x500: 00 00 05 00 00 00 00 00.
+    assert ms[0u64].pat[0u64] == 0u8 && ms[0u64].pat[1u64] == 0u8
+    assert ms[0u64].pat[2u64] == 0x05u8 && ms[0u64].pat[3u64] == 0u8
+    // Little-endian 0x500: 00 05 00 00 00 00 00 00.
+    assert ms[3u64].pat[0u64] == 0u8 && ms[3u64].pat[1u64] == 0x05u8
+    assert ms[3u64].pat[2u64] == 0u8 && ms[3u64].pat[3u64] == 0u8
+    // Types 07 and 09 present in both orders.
+    assert ms[1u64].pat[2u64] == 0x07u8 && ms[4u64].pat[1u64] == 0x07u8
+    assert ms[2u64].pat[2u64] == 0x09u8 && ms[5u64].pat[1u64] == 0x09u8
+}
+
+test "valid little-endian vxworks_symtab at nonzero offset" {
+    let start: u64 = 5u64
+    let off: u64 = start + 8u64
+    let buf: Vec<u8> = tvx_build(start, false, 250u64, 0x500u64, 0u64)
+    match sig_vxworks_symtab_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "vxworks_symtab"
+            assert h.offset == start
+            assert h.size == 4000u64
+            assert h.confidence == CONF_HIGH
+            assert h.description == "VxWorks symbol table, total size: 4000 bytes"
+        }
+        .None => { assert false }
+    }
+}
+
+test "valid big-endian vxworks_symtab uses byte-9 probe and type 0x700" {
+    let start: u64 = 4u64
+    let off: u64 = start + 8u64
+    let buf: Vec<u8> = tvx_build(start, true, 250u64, 0x700u64, 0u64)
+    match sig_vxworks_symtab_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.offset == start
+            assert h.size == 4000u64
+            assert h.confidence == CONF_HIGH
+            assert h.description == "VxWorks symbol table, total size: 4000 bytes"
+        }
+        .None => { assert false }
+    }
+}
+
+test "vxworks_symtab walks past 250 entries and stops at invalid entry" {
+    let start: u64 = 4u64
+    let off: u64 = start + 8u64
+
+    // 260 valid entries => size 4160 bytes.
+    let a: Vec<u8> = tvx_build(start, false, 260u64, 0x900u64, 0u64)
+    match sig_vxworks_symtab_parse(a.view_of(), off) {
+        .Some(h) => {
+            assert h.size == 4160u64
+            assert h.description == "VxWorks symbol table, total size: 4160 bytes"
+        }
+        .None => { assert false }
+    }
+
+    // 250 valid entries followed by an invalid type => size stays 4000.
+    let b: Vec<u8> = tvx_build(start, false, 251u64, 0x500u64, 0u64)
+    tvx_put_u32(mut b, start + 250u64 * 16u64 + 8u64, 0x600u64, false)
+    match sig_vxworks_symtab_parse(b.view_of(), off) {
+        .Some(h) => { assert h.size == 4000u64 }
+        .None => { assert false }
+    }
+
+    // Group field is not validated on later entries (only magic of entry 0).
+    let c: Vec<u8> = tvx_build(start, false, 250u64, 0x500u64, 0x1234u64)
+    tvx_put_u32(mut c, start + 12u64, 0u64, false)
+    match sig_vxworks_symtab_parse(c.view_of(), off) {
+        .Some(h) => { assert h.size == 4000u64 }
+        .None => { assert false }
+    }
+}
+
+test "vxworks_symtab rejects fewer than 250 entries, invalid entries and bad magic" {
+    let start: u64 = 5u64
+    let off: u64 = start + 8u64
+
+    // 249 valid entries.
+    let a: Vec<u8> = tvx_build(start, false, 249u64, 0x500u64, 0u64)
+    assert sig_vxworks_symtab_parse(a.view_of(), off) is .None
+
+    // 250 entries but entry 100 has name_ptr == 0.
+    let b: Vec<u8> = tvx_build(start, false, 250u64, 0x500u64, 0u64)
+    tvx_put_u32(mut b, start + 100u64 * 16u64, 0u64, false)
+    assert sig_vxworks_symtab_parse(b.view_of(), off) is .None
+
+    // Entry 100 has value_ptr == 0.
+    let c: Vec<u8> = tvx_build(start, false, 250u64, 0x500u64, 0u64)
+    tvx_put_u32(mut c, start + 100u64 * 16u64 + 4u64, 0u64, false)
+    assert sig_vxworks_symtab_parse(c.view_of(), off) is .None
+
+    // Entry 200 has disallowed type 0x600.
+    let d: Vec<u8> = tvx_build(start, false, 250u64, 0x500u64, 0u64)
+    tvx_put_u32(mut d, start + 200u64 * 16u64 + 8u64, 0x600u64, false)
+    assert sig_vxworks_symtab_parse(d.view_of(), off) is .None
+
+    // First entry group nonzero => magic at off no longer matches.
+    let e: Vec<u8> = tvx_build(start, false, 250u64, 0x500u64, 0x1234u64)
+    assert sig_vxworks_symtab_parse(e.view_of(), off) is .None
+
+    // Offset below MAGIC_OFFSET (8).
+    let f: Vec<u8> = tvx_build(start, false, 250u64, 0x500u64, 0u64)
+    assert sig_vxworks_symtab_parse(f.view_of(), 7u64) is .None
+    assert sig_vxworks_symtab_parse(f.view_of(), 0u64) is .None
+}
+
+test "vxworks_symtab prefix loop, varying offsets and garbage never trap" {
+    let start: u64 = 5u64
+    let off: u64 = start + 8u64
+    let buf: Vec<u8> = tvx_build(start, false, 250u64, 0x500u64, 0u64)
+    let n: u64 = buf.len()
+    let i: u64 = 0
+    while i <= n {
+        let sub: Vec<u8> = tvx_prefix(buf.view_of(), i)
+        match sig_vxworks_symtab_parse(sub.view_of(), off) {
+            .Some(h) => {
+                assert i == n
+                assert h.offset == start
+                assert h.size == 4000u64
+                assert h.confidence == CONF_HIGH
+            }
+            .None => { assert i < n }
+        }
+        match sig_vxworks_symtab_parse(sub.view_of(), 0u64) { .Some(h) => { assert false }, .None => {} }
+        match sig_vxworks_symtab_parse(sub.view_of(), n + 100u64) { .Some(h) => { assert false }, .None => {} }
+        i = i + 1u64
+    }
+
+    let p: u64 = 1u64
+    while p <= 24u64 {
+        let b: Vec<u8> = tvx_build(p, false, 250u64, 0x500u64, 0u64)
+        match sig_vxworks_symtab_parse(b.view_of(), p + 8u64) {
+            .Some(h) => {
+                assert h.offset == p
+                assert h.size == 4000u64
+            }
+            .None => { assert false }
+        }
+        p = p + 1u64
+    }
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0
+    while k < 512u64 {
+        g.push(((k * 37u64 + 11u64) % 256u64).to_u8())
+        k = k + 1u64
+    }
+    match sig_vxworks_symtab_parse(g.view_of(), 8u64) { .Some(h) => { assert false }, .None => {} }
+    let empty: Vec<u8> = Vec.new<u8>()
+    match sig_vxworks_symtab_parse(empty.view_of(), 8u64) { .Some(h) => { assert false }, .None => {} }
+}

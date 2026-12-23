@@ -1,0 +1,273 @@
+/// Tests for the 7z signature parser.
+namespace bloodwalk
+
+priv fn push_u32le(mut v: Vec<u8>, x: u64) {
+    v.push((x & 255u64).to_u8())
+    v.push(((x / 256u64) & 255u64).to_u8())
+    v.push(((x / 65536u64) & 255u64).to_u8())
+    v.push(((x / 16777216u64) & 255u64).to_u8())
+}
+
+priv fn push_u64le(mut v: Vec<u8>, x: u64) {
+    let i: u64 = 0
+    while i < 8u64 {
+        v.push(((x / pow256_t(i)) & 255u64).to_u8())
+        i = i + 1u64
+    }
+}
+
+priv fn pow256_t(i: u64) -> u64 {
+    let v: u64 = 1
+    let n: u64 = i
+    while n > 0u64 {
+        v = v * 256u64
+        n = n - 1u64
+    }
+    v
+}
+
+/// Build just the 32-byte start header with explicit offset/size/CRC fields.
+priv fn make_7z_header(major: u64, minor: u64, off_field: u64,
+        size_field: u64, next_crc: u64) -> Vec<u8> {
+    let crc_region: Vec<u8> = Vec.new<u8>()
+    push_u64le(mut crc_region, off_field)
+    push_u64le(mut crc_region, size_field)
+    push_u32le(mut crc_region, next_crc)
+    let start_crc: u64 = crc32(crc_region.view_of(), 0, 20u64)
+
+    let out: Vec<u8> = Vec.new<u8>()
+    out.push(0x37u8)
+    out.push(0x7au8)
+    out.push(0xbcu8)
+    out.push(0xafu8)
+    out.push(0x27u8)
+    out.push(0x1cu8)
+    out.push(major.to_u8())
+    out.push(minor.to_u8())
+    push_u32le(mut out, start_crc)
+    push_u64le(mut out, off_field)
+    push_u64le(mut out, size_field)
+    push_u32le(mut out, next_crc)
+    out
+}
+
+/// Build a minimal valid 7z archive: 32-byte start header + next_off filler
+/// bytes + next_data (whose CRC goes in NextHeaderCRC).
+priv fn make_7z(major: u64, minor: u64, next_off: u64, next_data: Vec<u8>) -> Vec<u8> {
+    let next_crc: u64 = crc32(next_data.view_of(), 0, next_data.len())
+    let out: Vec<u8> = make_7z_header(major, minor, next_off, next_data.len(), next_crc)
+    let i: u64 = 0
+    while i < next_off {
+        out.push(0xaau8)
+        i = i + 1u64
+    }
+    for b in next_data.view_of() { out.push(b) }
+    out
+}
+
+priv fn prepend(v: [u8], n: u64, fill: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < n { out.push(fill); i = i + 1u64 }
+    for b in v { out.push(b) }
+    out
+}
+
+test "magics register the 7zip pattern under name 7zip" {
+    let ms: Vec<Magic> = sig_7z_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0].clone()
+    assert m.name == "7zip"
+    assert m.short == false
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 6u64
+    assert m.pat[0] == 0x37u8 && m.pat[1] == 0x7au8 && m.pat[2] == 0xbcu8
+    assert m.pat[3] == 0xafu8 && m.pat[4] == 0x27u8 && m.pat[5] == 0x1cu8
+}
+
+test "minimal hand-built archive at nonzero offset parses" {
+    let next: Vec<u8> = Vec.new<u8>()
+    next.push(0x11u8)
+    next.push(0x22u8)
+    next.push(0x33u8)
+    next.push(0x44u8)
+    let raw: Vec<u8> = make_7z(0u64, 4u64, 0u64, next)
+    assert raw.len() == 36u64
+    let buf: Vec<u8> = prepend(raw.view_of(), 7u64, 0xeeu8)
+    let r: Option<Hit> = sig_7z_parse(buf.view_of(), 7u64)
+    match r {
+        .Some(h) => {
+            assert h.name == "7zip"
+            assert h.offset == 7u64
+            assert h.size == 36u64
+            assert h.confidence == CONF_HIGH
+            assert h.description == "7-zip archive data, version 0.4, total size: 36 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "archive with nonzero NextHeaderOffset computes total size" {
+    let next: Vec<u8> = Vec.new<u8>()
+    next.push(0xdeu8)
+    next.push(0xadu8)
+    next.push(0xbeu8)
+    next.push(0xefu8)
+    next.push(0x01u8)
+    let raw: Vec<u8> = make_7z(1u64, 2u64, 10u64, next)
+    // 32 header + 10 filler + 5 next header
+    assert raw.len() == 47u64
+    let r: Option<Hit> = sig_7z_parse(raw.view_of(), 0u64)
+    match r {
+        .Some(h) => {
+            assert h.offset == 0u64
+            assert h.size == 47u64
+            assert h.description == "7-zip archive data, version 1.2, total size: 47 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "bad StartHeaderCRC is rejected" {
+    let next: Vec<u8> = Vec.new<u8>()
+    next.push(0x11u8)
+    next.push(0x22u8)
+    let buf: Vec<u8> = make_7z(0u64, 4u64, 0u64, next)
+    if buf[8] == 0u8 { buf[8] = 1u8 } else { buf[8] = 0u8 }
+    let r: Option<Hit> = sig_7z_parse(buf.view_of(), 0u64)
+    match r {
+        .Some(h) => assert false
+        .None => assert true
+    }
+}
+
+test "bad NextHeaderCRC is rejected" {
+    let next: Vec<u8> = Vec.new<u8>()
+    next.push(0x11u8)
+    next.push(0x22u8)
+    next.push(0x33u8)
+    let buf: Vec<u8> = make_7z(0u64, 4u64, 0u64, next)
+    // Corrupt last byte of the next header (at index 32 + 2).
+    if buf[34] == 0u8 { buf[34] = 1u8 } else { buf[34] = 0u8 }
+    let r: Option<Hit> = sig_7z_parse(buf.view_of(), 0u64)
+    match r {
+        .Some(h) => assert false
+        .None => assert true
+    }
+}
+
+test "truncated archive is rejected" {
+    let next: Vec<u8> = Vec.new<u8>()
+    next.push(0x11u8)
+    next.push(0x22u8)
+    let raw: Vec<u8> = make_7z(0u64, 4u64, 0u64, next)
+    let r: Option<Hit> = sig_7z_parse(raw.view_of(), 0u64)
+    match r {
+        .Some(h) => assert h.size == 34u64
+        .None => assert false
+    }
+    let n: u64 = 0
+    while n < raw.len() {
+        let sub: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0
+        while i < n { sub.push(raw[i]); i = i + 1u64 }
+        let rr: Option<Hit> = sig_7z_parse(sub.view_of(), 0u64)
+        match rr {
+            .Some(h) => assert false
+            .None => assert true
+        }
+        n = n + 1u64
+    }
+}
+
+test "out-of-bounds NextHeaderOffset and NextHeaderSize are rejected" {
+    // next_off beyond EOF (no u64 overflow trap): valid header CRC but no
+    // such next header exists.
+    let raw: Vec<u8> = make_7z_header(0u64, 4u64, 0xfffffffffffffff0u64, 1u64, 0u64)
+    let r: Option<Hit> = sig_7z_parse(raw.view_of(), 0u64)
+    match r {
+        .Some(h) => assert false
+        .None => assert true
+    }
+
+    // next_size extends past EOF: offset 0, size 0xfffffffffffffff0.
+    let raw2: Vec<u8> = make_7z_header(0u64, 4u64, 0u64, 0xfffffffffffffff0u64, 0u64)
+    let r2: Option<Hit> = sig_7z_parse(raw2.view_of(), 0u64)
+    match r2 {
+        .Some(h) => assert false
+        .None => assert true
+    }
+
+    // Zero-length next header is valid (CRC32 of empty = 0).
+    let raw3: Vec<u8> = make_7z_header(0u64, 4u64, 0u64, 0u64, 0u64)
+    let r3: Option<Hit> = sig_7z_parse(raw3.view_of(), 0u64)
+    match r3 {
+        .Some(h) => assert h.size == 32u64 && h.description == "7-zip archive data, version 0.4, total size: 32 bytes"
+        .None => assert false
+    }
+}
+
+test "wrapping NextHeaderOffset matches Rust usize arithmetic" {
+    // off + 32 + 0xfffffffffffffff0 wraps to 16; the one-byte next header is
+    // byte 16 of the start header itself. Total size wraps to 17.
+    let one: Vec<u8> = Vec.new<u8>()
+    one.push(0xffu8)
+    let next_crc: u64 = crc32(one.view_of(), 0u64, 1u64)
+    let raw: Vec<u8> = make_7z_header(0u64, 4u64, 0xfffffffffffffff0u64, 1u64,
+                                      next_crc)
+    match sig_7z_parse(raw.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.size == 17u64
+            assert h.description == "7-zip archive data, version 0.4, total size: 17 bytes"
+            assert h.confidence == CONF_HIGH
+        }
+        .None => assert false
+    }
+}
+
+test "garbage and short inputs return None" {
+    let garbage: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 100u64 {
+        garbage.push(((i * 37u64 + 11u64) % 256u64).to_u8())
+        i = i + 1u64
+    }
+    match sig_7z_parse(garbage.view_of(), 0u64) {
+        .Some(h) => assert false
+        .None => assert true
+    }
+    let short: Vec<u8> = Vec.new<u8>()
+    short.push(0x37u8)
+    short.push(0x7au8)
+    short.push(0xbcu8)
+    short.push(0xafu8)
+    short.push(0x27u8)
+    short.push(0x1cu8)
+    match sig_7z_parse(short.view_of(), 0u64) {
+        .Some(h) => assert false
+        .None => assert true
+    }
+}
+
+test "prefix loop never traps on valid archive with nonzero offset" {
+    let next: Vec<u8> = Vec.new<u8>()
+    next.push(0x11u8)
+    next.push(0x22u8)
+    next.push(0x33u8)
+    let raw: Vec<u8> = make_7z(0u64, 4u64, 5u64, next)
+    let full: Vec<u8> = prepend(raw.view_of(), 3u64, 0x55u8)
+    let n: u64 = 0
+    while n <= full.len() {
+        let sub: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0
+        while i < n { sub.push(full[i]); i = i + 1u64 }
+        let r: Option<Hit> = sig_7z_parse(sub.view_of(), 3u64)
+        let ok = match r {
+            .Some(h) => h.offset == 3u64 && h.size == 32u64 + 5u64 + 3u64,
+            .None => true,
+        }
+        assert ok
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}

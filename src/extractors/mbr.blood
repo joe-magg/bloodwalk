@@ -1,0 +1,108 @@
+/// Internal MBR extractor: port of binwalk extractors/mbr.rs
+/// (+ structures/mbr.rs).
+///
+/// Validates the 64-byte partition table at off+446, parses up to four
+/// entries (status must be 0x00 or 0x80; entries with os_type==0 && lba_size==0
+/// are ignored; out-of-bounds partitions are ignored), keeps partitions whose
+/// start != 0 (those with start 0 still contribute to image_size), and
+/// computes image_size as the farthest in-bounds partition end
+/// (lba_start/lba_size * 512). Requires at least one kept partition and
+/// image_size > 1024.
+///
+/// Output: one file per partition named `<partition name>_partition.<index>`
+/// (index enumerates kept partitions from 0), e.g.
+/// `Linux_partition.0`, carved from `partition.start` in the full file data.
+/// Rust does not add `offset` to partition.start when carving; since the MBR
+/// signature only matches at file offset 0, this is unobservable in scans.
+///
+/// `do_not_recurse` is false. dry=true validates and reports image_size
+/// without writing.
+namespace bloodwalk
+
+priv struct ExtMbrPartition {
+    start: u64
+    size: u64
+    name: str
+}
+
+priv fn ext_mbr_partition_name(os_type: u8) -> str {
+    if os_type == 0x07u8 { return "NTFS_IFS_HPFS_exFAT" }
+    if os_type == 0x0bu8 || os_type == 0x0cu8 { return "FAT32" }
+    if os_type == 0x43u8 || os_type == 0x83u8 { return "Linux" }
+    if os_type == 0x4du8 { return "QNX Primary Volume" }
+    if os_type == 0x4eu8 { return "QNX Secondary Volume" }
+    if os_type == 0x81u8 { return "Minix" }
+    if os_type == 0x8eu8 { return "Linux LVM" }
+    if os_type == 0x96u8 { return "ISO-9660" }
+    if os_type == 0xb1u8 || os_type == 0xb2u8 || os_type == 0xb3u8 {
+        return "QNXv6 File System"
+    }
+    if os_type == 0xeeu8 { return "EFI GPT Protective" }
+    if os_type == 0xefu8 { return "EFI System Partition" }
+    "Unknown"
+}
+
+pub fn ext_mbr(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+    let _ = size
+    let fail: ExtrResult = ExtrResult { success: false, size: 0u64, out_dir: outdir.clone(), do_not_recurse: false }
+    if off > data.len() { return fail }
+    let remaining: u64 = data.len() - off
+    let block_size: u64 = 512u64
+    let partition_table_offset: u64 = 446u64
+    let partition_entry_size: u64 = 16u64
+    let partition_count: u64 = 4u64
+    let min_image_size: u64 = block_size * 2u64
+
+    if !has_bytes(data, off + partition_table_offset, partition_entry_size * partition_count) {
+        return fail
+    }
+
+    let parts: Vec<ExtMbrPartition> = Vec.new<ExtMbrPartition>()
+    let image_size: u64 = 0u64
+    let i: u64 = 0u64
+    while i < partition_count {
+        let entry: u64 = off + partition_table_offset + i * partition_entry_size
+        let .Some(status) = get_u8(data, entry) else { return fail }
+        let .Some(os_type) = get_u8(data, entry + 4u64) else { return fail }
+        let .Some(lba_start) = get_u32le(data, entry + 8u64) else { return fail }
+        let .Some(lba_size) = get_u32le(data, entry + 12u64) else { return fail }
+
+        if os_type != 0u8 || lba_size != 0u64 {
+            if status == 0u8 || status == 0x80u8 {
+                let start: u64 = lba_start * block_size
+                let part_size: u64 = lba_size * block_size
+                let end: u64 = start + part_size
+                if end <= remaining {
+                    if start != 0u64 {
+                        parts.push(ExtMbrPartition {
+                            start: start,
+                            size: part_size,
+                            name: ext_mbr_partition_name(os_type),
+                        })
+                    }
+                    if end > image_size { image_size = end }
+                }
+            }
+        }
+        i = i + 1u64
+    }
+
+    if parts.len() == 0u64 { return fail }
+    if image_size <= min_image_size { return fail }
+    if remaining < image_size { return fail }
+
+    if dry {
+        return ExtrResult { success: true, size: image_size, out_dir: outdir.clone(), do_not_recurse: false }
+    }
+
+    let ok: bool = true
+    let count: u64 = 0u64
+    for p in parts.view_of() {
+        let pname: str = "${p.name}_partition.${count}"
+        let wrote: bool = carve_slice(outdir, pname, data, p.start, p.size)
+        ok = wrote
+        if !ok { break }
+        count = count + 1u64
+    }
+    ExtrResult { success: ok, size: image_size, out_dir: outdir.clone(), do_not_recurse: false }
+}

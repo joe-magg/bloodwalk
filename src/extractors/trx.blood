@@ -1,0 +1,90 @@
+/// Internal TRX extractor: port of binwalk extractors/trx.rs.
+///
+/// Validates the header and trx_crc32 (crc32 ^ 0xFFFFFFFF over bytes 12..total)
+/// via sig_trx_parse, then (dry=false) carves each non-zero partition into
+/// `partition_<i>.bin`, where `<i>` is the index in the compacted partition
+/// list (p1, p2, p3, and p4 for v2), matching Rust's loop.
+/// `size` is the TRX total_size. Partitions are carved from offset + offset;
+/// the last partition runs to total_size. An out-of-order or out-of-bounds
+/// partition makes extraction fail instead of underflowing.
+namespace bloodwalk
+
+pub fn ext_trx(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+    let _ = size
+    let fail: ExtrResult = ExtrResult {
+        success: false,
+        size: 0u64,
+        out_dir: outdir.clone(),
+        do_not_recurse: false,
+    }
+
+    let hit_opt: Option<Hit> = sig_trx_parse(data, off)
+    let .Some(hit) = hit_opt else { return fail }
+    let total_size: u64 = hit.size
+
+    let .Some(version) = get_u16le(data, off + 14u64) else { return fail }
+    let .Some(p1) = get_u32le(data, off + 16u64) else { return fail }
+    let .Some(p2) = get_u32le(data, off + 20u64) else { return fail }
+    let .Some(p3) = get_u32le(data, off + 24u64) else { return fail }
+    let .Some(p4) = get_u32le(data, off + 28u64) else { return fail }
+
+    let parts: Vec<u64> = Vec.new<u64>()
+    if p1 != 0u64 { parts.push(p1) }
+    if p2 != 0u64 { parts.push(p2) }
+    if p3 != 0u64 { parts.push(p3) }
+    if version == 2u64 && p4 != 0u64 { parts.push(p4) }
+
+    if dry {
+        return ExtrResult {
+            success: true,
+            size: total_size,
+            out_dir: outdir.clone(),
+            do_not_recurse: false,
+        }
+    }
+
+    let ok: bool = true
+    let i: u64 = 0u64
+    while i < parts.len() {
+        let this_rel: u64 = parts[i]
+        // A TRXv2 partition4 offset is not bounded by the parser; upstream's
+        // size subtraction wraps and carve_file rejects the range.
+        if this_rel > total_size {
+            ok = false
+            break
+        }
+        let this_size: u64 = total_size - this_rel
+        if i + 1u64 < parts.len() {
+            let next_rel: u64 = parts[i + 1u64]
+            if next_rel < this_rel {
+                ok = false
+                break
+            }
+            this_size = next_rel - this_rel
+        }
+
+        if off > data.len() || this_rel > data.len() - off {
+            ok = false
+            break
+        }
+        let abs_off: u64 = off + this_rel
+        if this_size > data.len() - abs_off {
+            ok = false
+            break
+        }
+
+        let file_name: str = "partition_${i}.bin"
+        if !carve_slice(outdir, file_name, data, abs_off, this_size) {
+            ok = false
+            break
+        }
+        i = i + 1u64
+    }
+
+    ExtrResult {
+        success: ok,
+        size: total_size,
+        out_dir: outdir.clone(),
+        do_not_recurse: false,
+    }
+}

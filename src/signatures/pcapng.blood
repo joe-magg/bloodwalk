@@ -1,0 +1,122 @@
+/// pcapng: port of binwalk 3.1.0 signatures/pcap.rs (+ structures/pcap.rs and
+/// the extractor dry-run in extractors/pcap.rs).
+///
+/// Magic is the 4-byte Section Header Block type 0A 0D 0D 0A. The dry-run
+/// mirrors pcapng_carver:
+///   - Parse a section header block: 20-byte little-endian structure probe
+///     (block_type, block_size, endian_magic, major, minor, section_length).
+///     endian_magic 0x1A2B3C4D selects little-endian, 0x4D3C2B1A big-endian.
+///   - Validate it as a block in that endianness: block type must have bit
+///     0x80000000 clear, block_size >= 4, footer u32 at block_size - 4 must
+///     equal block_size (and the whole block must fit), and the block type
+///     must be 0x0A0D0D0A. Upstream underflows block_size - 4 for
+///     block_size < 4; rejecting those explicitly avoids a trap.
+///   - Starting at offset + section_size, walk following blocks while
+///     is_offset_safe(available_data, next_offset, previous_offset) holds:
+///     previous < next, next < data.len() - offset (the upstream absolute-vs-
+///     remaining comparison is preserved), each next block must parse and its
+///     block_size must be nonzero-progress-guarded by previous<next.
+///   - At least 2 valid blocks required; size = next_offset - offset where
+///     next_offset is the start of the first invalid block (or end after last
+///     valid block). Confidence HIGH; description
+///     "Pcap-NG capture file, total size: N bytes".
+namespace bloodwalk
+
+priv fn pcapng_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+pub fn sig_pcapng_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("pcapng", pcapng_bytes([
+        0x0Au8, 0x0Du8, 0x0Du8, 0x0Au8,
+    ])))
+    t
+}
+
+priv fn pcapng_u32(data: [u8], off: u64, big: bool) -> Option<u64> {
+    if big { get_u32be(data, off) } else { get_u32le(data, off) }
+}
+
+/// Parse one block at absolute `base` in the given endianness.
+/// Returns (block_type, block_size).
+priv fn pcapng_parse_block(data: [u8], base: u64, big: bool) -> Option<(u64, u64)> {
+    if !has_bytes(data, base, 8u64) { return .None }
+    let .Some(block_type) = pcapng_u32(data, base, big) else { return .None }
+    let .Some(block_size) = pcapng_u32(data, base + 4u64, big) else { return .None }
+    if (block_type & 0x80000000u64) != 0u64 { return .None }
+    if block_size < 4u64 { return .None }
+    if !has_bytes(data, base, block_size) { return .None }
+    let footer_pos: u64 = base + block_size - 4u64
+    let .Some(footer_size) = pcapng_u32(data, footer_pos, big) else { return .None }
+    if footer_size != block_size { return .None }
+    .Some((block_type, block_size))
+}
+
+/// Parse and validate a section header block. Returns (block_size, big_endian).
+priv fn pcapng_parse_section(data: [u8], base: u64) -> Option<(u64, bool)> {
+    if !has_bytes(data, base, 20u64) { return .None }
+    let .Some(endian_magic) = get_u32le(data, base + 8u64) else { return .None }
+    let big: bool = false
+    if endian_magic == 0x1A2B3C4Du64 {
+        big = false
+    } else if endian_magic == 0x4D3C2B1Au64 {
+        big = true
+    } else {
+        return .None
+    }
+    let .Some((block_type, block_size)) = pcapng_parse_block(data, base, big) else {
+        return .None
+    }
+    if block_type != 0x0A0D0D0Au64 { return .None }
+    .Some((block_size, big))
+}
+
+priv fn pcapng_is_offset_safe(available: u64, next: u64,
+        have_prev: bool, prev: u64) -> bool {
+    if have_prev && prev >= next { return false }
+    if next >= available { return false }
+    true
+}
+
+/// Dry-run of pcapng_carver. Returns the carved size.
+priv fn pcapng_carve_size(data: [u8], off: u64) -> Option<u64> {
+    if off > data.len() { return .None }
+    let .Some(sec) = pcapng_parse_section(data, off) else { return .None }
+    let section_size: u64 = sec.0
+    let big: bool = sec.1
+
+    let block_count: u64 = 1
+    let available_data: u64 = data.len() - off
+    let next_offset: u64 = off + section_size
+    let previous_offset: u64 = 0
+    let have_prev: bool = false
+
+    while pcapng_is_offset_safe(available_data, next_offset, have_prev, previous_offset) {
+        let .Some(blk) = pcapng_parse_block(data, next_offset, big) else { break }
+        let block_size: u64 = blk.1
+        block_count = block_count + 1u64
+        previous_offset = next_offset
+        have_prev = true
+        next_offset = next_offset + block_size
+    }
+
+    if block_count >= 2u64 {
+        if next_offset < off { return .None }
+        return .Some(next_offset - off)
+    }
+    .None
+}
+
+pub fn sig_pcapng_parse(data: [u8], off: u64) -> Option<Hit> {
+    let magic: Vec<u8> = pcapng_bytes([0x0Au8, 0x0Du8, 0x0Du8, 0x0Au8])
+    if !has_bytes(data, off, 4u64) { return .None }
+    if !starts_with(data, off, magic.view_of()) { return .None }
+    let .Some(pcap_size) = pcapng_carve_size(data, off) else { return .None }
+    .Some(Hit {
+        name: "pcapng",
+        offset: off,
+        size: pcap_size,
+        description: "Pcap-NG capture file, total size: ${pcap_size} bytes",
+        confidence: CONF_HIGH,
+        declined: off == 0u64 && pcap_size == data.len(),
+    })
+}

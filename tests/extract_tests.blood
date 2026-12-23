@@ -1,0 +1,140 @@
+/// Tests for the internal gzip and tarball extractors and the extract registry.
+namespace bloodwalk
+
+/// Prefix (3 bytes) + a minimal gzip member (same fixture as tests/gzip_tests.blood):
+///   header: 1f 8b 08 08, mtime 0, xfl 0, os 3, name "ab\0"  (13 bytes)
+///   deflate: stored block "hi"                             (7 bytes)
+///   trailer: crc32("hi") + isize 2                         (8 bytes)
+/// Total gzip size = 28; buffer length = 31.
+priv fn extg_fixture() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let bytes: [u8; 31] = [
+        0x00, 0xff, 0xaa,
+        0x1f, 0x8b, 0x08, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03,
+        0x61, 0x62, 0x00,
+        0x01, 0x02, 0x00, 0xfd, 0xff, 0x68, 0x69,
+        0xac, 0x2a, 0x93, 0xd8, 0x02, 0x00, 0x00, 0x00,
+    ]
+    for b in bytes { v.push(b) }
+    v
+}
+
+test "ext_gzip dry-run validates and reports consumed deflate size without writing" {
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = extg_fixture()
+        let r: ExtrResult = ext_gzip(buf.view_of(), 3u64, 28u64, "/out", true)
+        assert r.success
+        // Rust's gzip extractor returns inflate_decompressor's result size:
+        // the consumed DEFLATE bytes (7), not the full gzip member (28).
+        assert r.size == 7u64
+        assert r.out_dir == "/out"
+        assert !r.do_not_recurse
+        let exists: bool = std.sys.Fs.exists("/out/decompressed.bin")?
+        assert !exists
+    }
+}
+
+test "ext_gzip rejects invalid and truncated input" {
+    provide { std.sys.MemFs } {
+        let junk: Vec<u8> = [0x00u8, 0x11u8, 0x22u8, 0x33u8]
+        let r: ExtrResult = ext_gzip(junk.view_of(), 0u64, 4u64, "/out", true)
+        assert !r.success
+        assert r.size == 0u64
+
+        let full: Vec<u8> = extg_fixture()
+        let cut: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < 18u64 {
+            cut.push(full[i])
+            i = i + 1u64
+        }
+        let bad: ExtrResult = ext_gzip(cut.view_of(), 3u64, 15u64, "/out", true)
+        assert !bad.success
+    }
+}
+
+test "ext_gzip dry=false writes decompressed.bin under outdir" {
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = extg_fixture()
+        let r: ExtrResult = ext_gzip(buf.view_of(), 3u64, 28u64, "/out", false)
+        assert r.success
+        assert r.size == 7u64
+        let data: Vec<u8> = std.sys.Fs.read("/out/decompressed.bin")?
+        assert data.len() == 2u64
+        assert data[0u64] == 0x68u8
+        assert data[1u64] == 0x69u8
+    }
+}
+
+test "extract_sig fails for names without an internal extractor" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let gz: Vec<u8> = extg_fixture()
+        assert extract_sig("gzip", gz.view_of(), 3u64, 28u64, "/o", true).success
+        assert !extract_sig("tarball", gz.view_of(), 3u64, 28u64, "/o", true).success
+        assert !extract_sig("nope", gz.view_of(), 3u64, 28u64, "/o", true).success
+    }
+}
+
+test "every listed signature has at most one kind of extractor" {
+    for e in signature_list_entries().view_of() {
+        assert !(has_internal_extractor(e.name) && external_tool(e.name) is .Some(_))
+    }
+}
+
+priv fn extg_tool(script: str, codes: Vec<u64>) -> ExternalTool {
+    ExternalTool { command: "sh", extension: "bin", args: ["-c", script.clone(), "sh", "%e"], exit_codes: codes.clone() }
+}
+
+test "run_external carves the hit, honors exit codes and removes the carved file" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bw-ext")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir: str = std.r#test.TempDir.path(td)
+        let data: Vec<u8> = std.bytes.of_str("xxHELLOyy")
+        let none: Vec<u64> = Vec.new<u64>()
+
+        assert run_external(extg_tool("cat \"$1\" > copy", none.clone()), "zip", data.view_of(), "/nope", 2u64, 5u64, dir.clone())
+        assert std.sys.Fs.read_text("${dir}/copy")? == "HELLO"
+        assert !(std.sys.Fs.exists("${dir}/zip_2.bin")?)
+
+        assert !run_external(extg_tool("exit 2", none.clone()), "zip", data.view_of(), "/nope", 2u64, 5u64, dir.clone())
+        assert run_external(extg_tool("exit 2", [2u64]), "zip", data.view_of(), "/nope", 2u64, 5u64, dir.clone())
+        let missing: ExternalTool = ExternalTool { command: "bw-no-such-tool", extension: "bin", args: ["%e"] }
+        assert !run_external(missing, "zip", data.view_of(), "/nope", 2u64, 5u64, dir.clone())
+        // The carve must fit inside the data.
+        assert !run_external(extg_tool("exit 0", none), "zip", data.view_of(), "/nope", 2u64, 50u64, dir)
+    }
+}
+
+/// Build gzip header + one 40000-byte non-final stored block + optional
+/// corrupt final block. 40000 bytes crosses miniz_oxide's 32 KiB dict window.
+priv fn extg_delayed_corrupt(with_corrupt: bool) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(40020u64)
+    for b in [0x1fu8, 0x8bu8, 0x08u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8] { v.push(b) }
+    // Non-final stored block: header byte 0 (BFINAL=0, BTYPE=00), LEN=40000, NLEN=~40000.
+    for b in [0x00u8, 0x40u8, 0x9cu8, 0xbfu8, 0x63u8] { v.push(b) }
+    let i: u64 = 0u64
+    while i < 40000u64 { v.push(0x41u8); i = i + 1u64 }
+    if with_corrupt { v.push(0x07u8) } // BFINAL=1, BTYPE=11 (reserved)
+    v
+}
+
+test "ext_gzip streaming leaves miniz-compatible partial output on failure" {
+    provide { std.sys.MemFs } {
+        // Data error after 40000 bytes: only the flushed 32 KiB dict window remains.
+        let bad: Vec<u8> = extg_delayed_corrupt(true)
+        let r: ExtrResult = ext_gzip(bad.view_of(), 0u64, 0u64, "/partbad", false)
+        assert !r.success
+        assert std.sys.Fs.exists("/partbad/decompressed.bin")?
+        let d1: Vec<u8> = std.sys.Fs.read("/partbad/decompressed.bin")?
+        assert d1.len() == 32768u64
+
+        // Input exhaustion (truncation): all output produced so far was flushed.
+        let tr: Vec<u8> = extg_delayed_corrupt(false)
+        let r2: ExtrResult = ext_gzip(tr.view_of(), 0u64, 0u64, "/parttrunc", false)
+        assert !r2.success
+        assert std.sys.Fs.exists("/parttrunc/decompressed.bin")?
+        let d2: Vec<u8> = std.sys.Fs.read("/parttrunc/decompressed.bin")?
+        assert d2.len() == 40000u64
+    }
+}

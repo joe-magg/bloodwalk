@@ -1,0 +1,232 @@
+namespace bloodwalk
+
+priv fn t_pe_push_u16le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+}
+
+priv fn t_pe_push_u32le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+}
+
+/// Minimal PE at a 16-byte nonzero prefix:
+/// MZ + zero-filled 64-byte DOS header (e_lfanew = 64) + 24-byte PE header
+/// (PE\0\0, machine, zeros).
+priv fn t_pe_build(machine: u64, lfanew: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0u64
+    while k < 16u64 {
+        v.push(0xaau8)
+        k = k + 1u64
+    }
+    let dos_start: u64 = v.len()
+    t_pe_push_u16le(mut v, 0x5A4Du64) // e_magic "MZ"
+    let i: u64 = 2u64
+    while i < 60u64 {
+        v.push(0u8)
+        i = i + 1u64
+    }
+    t_pe_push_u32le(mut v, lfanew) // e_lfanew at +60
+    while v.len() < dos_start + 64u64 {
+        v.push(0u8)
+    }
+    let pe_start: u64 = dos_start + lfanew
+    while v.len() < pe_start {
+        v.push(0u8)
+    }
+    t_pe_push_u32le(mut v, 0x00004550u64) // "PE\0\0"
+    t_pe_push_u16le(mut v, machine)
+    // Remaining 18 bytes of the 24-byte PE header.
+    let j: u64 = 0u64
+    while j < 18u64 {
+        v.push(0u8)
+        j = j + 1u64
+    }
+    v
+}
+
+test "pe magics expose both 16-byte DOS header patterns" {
+    let ms: Vec<Magic> = sig_pe_magics()
+    assert ms.len() == 2u64
+    let m0: Magic = ms[0u64].clone()
+    assert m0.name == "pe"
+    assert !m0.short
+    assert m0.magic_offset == 0u64
+    assert m0.pat.len() == 16u64
+    assert m0.pat[0u64] == 0x4du8
+    assert m0.pat[1u64] == 0x5au8
+    assert m0.pat[2u64] == 0x90u8
+    assert m0.pat[12u64] == 0xffu8
+    let m1: Magic = ms[1u64].clone()
+    assert m1.name == "pe"
+    assert !m1.short
+    assert m1.pat.len() == 16u64
+    assert m1.pat[0u64] == 0x4du8
+    assert m1.pat[1u64] == 0x5au8
+    assert m1.pat[2u64] == 0x00u8
+    assert m1.pat[15u64] == 0x00u8
+}
+
+test "pe parses minimal x86-64 binary at nonzero offset" {
+    let buf: Vec<u8> = t_pe_build(0x8664u64, 64u64)
+    let r = sig_pe_parse(buf.view_of(), 16u64)
+    let .Some(hit) = r else { assert false; return }
+    assert hit.name == "pe"
+    assert hit.offset == 16u64
+    assert hit.size == 0u64
+    assert hit.description == "Windows PE binary, machine type: Intel x86-64"
+    assert hit.confidence == CONF_MED
+}
+
+test "pe maps machine types including Unknown" {
+    let x86: Vec<u8> = t_pe_build(0x14Cu64, 64u64)
+    let .Some(hx86) = sig_pe_parse(x86.view_of(), 16u64) else { assert false; return }
+    assert hx86.description == "Windows PE binary, machine type: Intel x86"
+
+    let arm64: Vec<u8> = t_pe_build(0xAA64u64, 64u64)
+    let .Some(harm) = sig_pe_parse(arm64.view_of(), 16u64) else { assert false; return }
+    assert harm.description == "Windows PE binary, machine type: ARM-64"
+
+    let unk: Vec<u8> = t_pe_build(0u64, 64u64)
+    let .Some(hunk) = sig_pe_parse(unk.view_of(), 16u64) else { assert false; return }
+    assert hunk.description == "Windows PE binary, machine type: Unknown"
+
+    let mips: Vec<u8> = t_pe_build(0x169u64, 64u64)
+    let .Some(hmips) = sig_pe_parse(mips.view_of(), 16u64) else { assert false; return }
+    assert hmips.description == "Windows PE binary, machine type: MIPS WCEv2"
+
+    // Machine not in the Rust table => rejected.
+    let bad: Vec<u8> = t_pe_build(0x1234u64, 64u64)
+    assert sig_pe_parse(bad.view_of(), 16u64) is .None
+}
+
+test "pe rejects bad e_lfanew past EOF" {
+    let good: Vec<u8> = t_pe_build(0x8664u64, 64u64)
+    // Point e_lfanew past EOF by patching bytes 60..63 of the DOS header.
+    let past: Vec<u8> = Vec.new<u8>()
+    let pa: u64 = 0u64
+    while pa < good.len() {
+        if pa == 16u64 + 60u64 { past.push(0x00u8) }
+        else if pa == 16u64 + 61u64 { past.push(0x01u8) }
+        else if pa == 16u64 + 62u64 { past.push(0x00u8) }
+        else if pa == 16u64 + 63u64 { past.push(0x00u8) }
+        else { past.push(good[pa]) }
+        pa = pa + 1u64
+    }
+    assert sig_pe_parse(past.view_of(), 16u64) is .None
+    // Huge e_lfanew (0xffffffff) must not overflow or allocate; rejected.
+    let huge: Vec<u8> = Vec.new<u8>()
+    let hu: u64 = 0u64
+    while hu < good.len() {
+        if hu >= 16u64 + 60u64 && hu < 16u64 + 64u64 { huge.push(0xffu8) }
+        else { huge.push(good[hu]) }
+        hu = hu + 1u64
+    }
+    assert sig_pe_parse(huge.view_of(), 16u64) is .None
+    // e_lfanew pointing to a PE header that is cut short by one byte.
+    let short_pe: Vec<u8> = good.clone()
+    let trimmed: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < short_pe.len() - 1u64 {
+        trimmed.push(short_pe[i])
+        i = i + 1u64
+    }
+    assert sig_pe_parse(trimmed.view_of(), 16u64) is .None
+}
+
+test "pe rejects missing PE signature and bad DOS fields" {
+    // Replace "PE\0\0" at DOS+64 with "PX\0\0".
+    let good: Vec<u8> = t_pe_build(0x8664u64, 64u64)
+    let bad_sig: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < good.len() {
+        if i == 16u64 + 64u64 + 1u64 { bad_sig.push(0x58u8) } else { bad_sig.push(good[i]) }
+        i = i + 1u64
+    }
+    assert sig_pe_parse(bad_sig.view_of(), 16u64) is .None
+
+    // Reserved field e_res_1 (DOS +28) nonzero => rejected.
+    let bad_res: Vec<u8> = Vec.new<u8>()
+    let j: u64 = 0u64
+    while j < good.len() {
+        if j == 16u64 + 28u64 { bad_res.push(0x01u8) } else { bad_res.push(good[j]) }
+        j = j + 1u64
+    }
+    assert sig_pe_parse(bad_res.view_of(), 16u64) is .None
+
+    // Reserved field e_res_14 (DOS +58) nonzero => rejected.
+    let bad_res14: Vec<u8> = Vec.new<u8>()
+    let q: u64 = 0u64
+    while q < good.len() {
+        if q == 16u64 + 58u64 { bad_res14.push(0x02u8) } else { bad_res14.push(good[q]) }
+        q = q + 1u64
+    }
+    assert sig_pe_parse(bad_res14.view_of(), 16u64) is .None
+
+    // e_oemid (DOS +36) is NOT checked by Rust and may be nonzero.
+    let oem: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0u64
+    while k < good.len() {
+        if k == 16u64 + 36u64 { oem.push(0x34u8) } else { oem.push(good[k]) }
+        k = k + 1u64
+    }
+    assert sig_pe_parse(oem.view_of(), 16u64) is .Some { .. }
+
+    // Not "MZ".
+    let no_mz: Vec<u8> = Vec.new<u8>()
+    let z: u64 = 0u64
+    while z < good.len() {
+        if z == 16u64 { no_mz.push(0x00u8) } else { no_mz.push(good[z]) }
+        z = z + 1u64
+    }
+    assert sig_pe_parse(no_mz.view_of(), 16u64) is .None
+}
+
+test "pe rejects truncated, garbage, and hostile offsets without trapping" {
+    let buf: Vec<u8> = t_pe_build(0x8664u64, 64u64)
+    let n: u64 = buf.len()
+    let cut: u64 = 0u64
+    while cut < n {
+        let p: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < cut {
+            p.push(buf[i])
+            i = i + 1u64
+        }
+        // Every proper prefix is too short for DOS + PE header.
+        assert sig_pe_parse(p.view_of(), 16u64) is .None
+        cut = cut + 1u64
+    }
+    let r = sig_pe_parse(buf.view_of(), 16u64)
+    assert r is .Some { .. }
+
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_pe_parse(empty.view_of(), 0u64) is .None
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0u64
+    while k < 128u64 {
+        g.push(0xffu8)
+        k = k + 1u64
+    }
+    assert sig_pe_parse(g.view_of(), 0u64) is .None
+    assert sig_pe_parse(buf.view_of(), 18446744073709551615u64) is .None
+    assert sig_pe_parse(buf.view_of(), 18446744073709551552u64) is .None
+
+    // Truncation loop when parsing at offset 0 (no valid PE there).
+    let m: u64 = 0u64
+    while m < n {
+        let t: Vec<u8> = Vec.new<u8>()
+        let j: u64 = 0u64
+        while j < m {
+            t.push(buf[j])
+            j = j + 1u64
+        }
+        let rr = sig_pe_parse(t.view_of(), 0u64)
+        assert rr is .None
+        m = m + 1u64
+    }
+}

@@ -1,0 +1,139 @@
+/// Tests for the TP-Link firmware header parser (signatures/tplink.blood).
+namespace bloodwalk
+
+priv fn tl_t_put_u32le(mut b: Vec<u8>, at: u64, v: u64) {
+    b[at] = (v & 255u64).to_u8()
+    b[at + 1u64] = ((v >> 8u64) & 255u64).to_u8()
+    b[at + 2u64] = ((v >> 16u64) & 255u64).to_u8()
+    b[at + 3u64] = ((v >> 24u64) & 255u64).to_u8()
+}
+
+priv fn tl_t_prefix(v: [u8], n: u64, fill: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < n { out.push(fill); i = i + 1u64 }
+    for b in v { out.push(b) }
+    out
+}
+
+/// 512-byte TP-Link header: 36-byte magic pattern then zero reserved fields,
+/// kernel_load_address 0x8000abcd at 0x74, entry point 0xdeadbeef at 0x78.
+priv fn tl_t_raw() -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    for x in [
+        0x01u8, 0x00u8, 0x00u8, 0x00u8,
+        0x54u8, 0x50u8, 0x2du8, 0x4cu8, 0x49u8, 0x4eu8, 0x4bu8, 0x20u8,
+        0x54u8, 0x65u8, 0x63u8, 0x68u8, 0x6eu8, 0x6fu8, 0x6cu8, 0x6fu8,
+        0x67u8, 0x69u8, 0x65u8, 0x73u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x76u8, 0x65u8, 0x72u8, 0x2eu8, 0x20u8, 0x31u8, 0x2eu8, 0x30u8
+    ] { b.push(x) }
+    while b.len() < 512u64 { b.push(0u8) }
+    // Unconstrained fields may be non-zero.
+    tl_t_put_u32le(mut b, 0x40u64, 0x11223344u64) // product_id
+    tl_t_put_u32le(mut b, 0x60u64, 0x00012345u64) // image_length
+    tl_t_put_u32le(mut b, 0x74u64, 0x8000abcdu64) // kernel_load_address
+    tl_t_put_u32le(mut b, 0x78u64, 0xdeadbeefu64) // kernel_entry_point
+    b
+}
+
+test "tplink registers 36-byte magic pattern" {
+    let ms: Vec<Magic> = sig_tplink_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "tplink"
+    assert m.short == false
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 36u64
+    assert m.pat[0u64] == 0x01u8 && m.pat[1u64] == 0x00u8
+    assert m.pat[4u64] == 0x54u8 && m.pat[5u64] == 0x50u8 // "TP"
+    assert m.pat[24u64] == 0x00u8 && m.pat[28u64] == 0x76u8 // "ver."
+    assert m.pat[35u64] == 0x30u8 // '0'
+}
+
+test "tplink valid header at nonzero offset parses with uppercase hex" {
+    let raw: Vec<u8> = tl_t_raw()
+    assert raw.len() == 512u64
+    let off: u64 = 17u64
+    let buf: Vec<u8> = tl_t_prefix(raw.view_of(), off, 0xaau8)
+    match sig_tplink_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "tplink"
+            assert h.offset == off
+            assert h.size == 512u64
+            assert h.confidence == CONF_MED
+            assert h.description == "TP-Link firmware header, kernel load address: 0x8000ABCD, kernel entry point: 0xDEADBEEF, header size: 512 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "tplink formats zero and small hex addresses as Rust {:#X}" {
+    let raw: Vec<u8> = tl_t_raw()
+    tl_t_put_u32le(mut raw, 0x74u64, 0u64)
+    tl_t_put_u32le(mut raw, 0x78u64, 0x9u64)
+    match sig_tplink_parse(raw.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.description == "TP-Link firmware header, kernel load address: 0x0, kernel entry point: 0x9, header size: 512 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "tplink rejects each non-zero reserved field" {
+    // reserved1 @ 0x48, reserved2 @ 0x5c, reserved3 @ 0x70, reserved4 @ 0x9e
+    let r1: Vec<u8> = tl_t_raw()
+    tl_t_put_u32le(mut r1, 0x48u64, 1u64)
+    assert sig_tplink_parse(r1.view_of(), 0u64) is .None
+
+    let r2: Vec<u8> = tl_t_raw()
+    tl_t_put_u32le(mut r2, 0x5cu64, 1u64)
+    assert sig_tplink_parse(r2.view_of(), 0u64) is .None
+
+    let r3: Vec<u8> = tl_t_raw()
+    tl_t_put_u32le(mut r3, 0x70u64, 1u64)
+    assert sig_tplink_parse(r3.view_of(), 0u64) is .None
+
+    let r4: Vec<u8> = tl_t_raw()
+    tl_t_put_u32le(mut r4, 0x9eu64, 1u64)
+    assert sig_tplink_parse(r4.view_of(), 0u64) is .None
+}
+
+test "tplink rejects truncation, bad magic, garbage and empty" {
+    let raw: Vec<u8> = tl_t_raw()
+    assert sig_tplink_parse(raw.view_of()[0u64..511u64], 0u64) is .None
+
+    let bad: Vec<u8> = tl_t_raw()
+    bad[0u64] = 0x02u8
+    assert sig_tplink_parse(bad.view_of(), 0u64) is .None
+
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_tplink_parse(empty.view_of(), 0u64) is .None
+    assert sig_tplink_parse(empty.view_of(), 40u64) is .None
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 600u64 { g.push((0x41u64 + (i % 3u64)).to_u8()); i = i + 1u64 }
+    assert sig_tplink_parse(g.view_of(), 0u64) is .None
+    assert sig_tplink_parse(g.view_of(), 7u64) is .None
+}
+
+test "tplink prefix truncation loop never traps" {
+    let raw: Vec<u8> = tl_t_raw()
+    let off: u64 = 17u64
+    let buf: Vec<u8> = tl_t_prefix(raw.view_of(), off, 0xaau8)
+    let all: [u8] = buf.view_of()
+    let n: u64 = 0
+    while n <= all.len() {
+        let r: Option<Hit> = sig_tplink_parse(all[0u64..n], off)
+        if n == all.len() {
+            assert r is .Some(_)
+        } else {
+            assert r is .None
+        }
+        assert sig_tplink_parse(all[0u64..n], 0u64) is .None
+        assert sig_tplink_parse(all[0u64..n], all.len() + 33u64) is .None
+        n = n + 1u64
+    }
+    assert n == all.len() + 1u64
+}

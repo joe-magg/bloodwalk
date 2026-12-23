@@ -1,0 +1,212 @@
+/// Tests for the ZSTD signature parser (port of binwalk zstd).
+namespace bloodwalk
+
+priv fn z_push_u24le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+}
+
+priv fn zstd_push_bytes(mut v: Vec<u8>, bytes: Vec<u8>) {
+    for b in bytes.view_of() {
+        v.push(b)
+    }
+}
+
+priv fn z_push_block(mut v: Vec<u8>, last: bool, block_type: u64, size_field: u64, payload: Vec<u8>) {
+    let bits: u64 = size_field * 8u64 + block_type * 2u64 + (if last { 1u64 } else { 0u64 })
+    z_push_u24le(mut v, bits)
+    zstd_push_bytes(mut v, payload)
+}
+
+/// Single-segment frame, no checksum, FCS flag 0 (1-byte FCS), two raw
+/// blocks: 5-byte non-last + 3-byte last. Total = 5 + 1 + (3+5) + (3+3) = 20.
+priv fn zstd_body() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    zstd_push_bytes(mut v, [0x28u8, 0xB5u8, 0x2Fu8, 0xFDu8])
+    v.push(0x20u8) // descriptor: single_segment, no checksum, no dict, FCS flag 0
+    v.push(0x03u8) // 1-byte frame content size
+    z_push_block(mut v, false, 0u64, 5u64, [0x41u8, 0x42u8, 0x43u8, 0x44u8, 0x45u8])
+    z_push_block(mut v, true, 0u64, 3u64, [0x51u8, 0x52u8, 0x53u8])
+    v
+}
+
+priv fn zstd_prefixed(prefix_len: u64, body: [u8]) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < prefix_len {
+        v.push(0x55u8)
+        i = i + 1u64
+    }
+    let j: u64 = 0
+    while j < body.len() {
+        v.push(body[j])
+        j = j + 1u64
+    }
+    v
+}
+
+test "zstd: zstd magics register expected pattern" {
+    let m: Vec<Magic> = sig_zstd_magics()
+    assert m.len() == 1u64
+    assert m[0u64].name == "zstd"
+    assert m[0u64].short == false
+    assert m[0u64].magic_offset == 0u64
+    assert m[0u64].pat.len() == 4u64
+    let want: Vec<u8> = [0x28u8, 0xB5u8, 0x2Fu8, 0xFDu8]
+    let i: u64 = 0
+    while i < 4u64 {
+        assert m[0u64].pat[i] == want[i]
+        i = i + 1u64
+    }
+}
+
+test "zstd: valid minimal ZSTD at nonzero offset parses with exact size" {
+    let body: Vec<u8> = zstd_body()
+    assert body.len() == 20u64
+    let buf: Vec<u8> = zstd_prefixed(7u64, body.view_of())
+    let hit = sig_zstd_parse(buf.view_of(), 7u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.name == "zstd"
+    assert h.offset == 7u64
+    assert h.size == 20u64
+    assert h.description == "ZSTD compressed data, total size: 20 bytes"
+    assert h.confidence == CONF_HIGH
+}
+
+test "zstd: content checksum adds four bytes and non-single-segment adds window descriptor" {
+    // Single segment + checksum: descriptor 0x24.
+    let v: Vec<u8> = Vec.new<u8>()
+    zstd_push_bytes(mut v, [0x28u8, 0xB5u8, 0x2Fu8, 0xFDu8])
+    v.push(0x24u8)
+    v.push(0x03u8)
+    z_push_block(mut v, false, 0u64, 5u64, [0x41u8, 0x42u8, 0x43u8, 0x44u8, 0x45u8])
+    z_push_block(mut v, true, 0u64, 3u64, [0x51u8, 0x52u8, 0x53u8])
+    let hit = sig_zstd_parse(v.view_of(), 0u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.size == 24u64
+    assert h.description == "ZSTD compressed data, total size: 24 bytes"
+
+    // Not single segment: descriptor 0x00 + window descriptor byte, no FCS.
+    let w: Vec<u8> = Vec.new<u8>()
+    zstd_push_bytes(mut w, [0x28u8, 0xB5u8, 0x2Fu8, 0xFDu8])
+    w.push(0x00u8)
+    w.push(0x00u8) // window descriptor
+    z_push_block(mut w, false, 0u64, 5u64, [0x41u8, 0x42u8, 0x43u8, 0x44u8, 0x45u8])
+    z_push_block(mut w, true, 0u64, 3u64, [0x51u8, 0x52u8, 0x53u8])
+    let hit2 = sig_zstd_parse(w.view_of(), 0u64)
+    let .Some(h2) = hit2 else { assert false; return }
+    assert h2.size == 20u64
+    assert h2.description == "ZSTD compressed data, total size: 20 bytes"
+}
+
+test "zstd: dictionary ID and frame content size fields advance the block start" {
+    // descriptor: frame_content_flag=1 (2-byte FCS), single_segment=0,
+    // dictionary_id_flag=2 (2-byte dict ID), checksum=0 => 0x42.
+    let v: Vec<u8> = Vec.new<u8>()
+    zstd_push_bytes(mut v, [0x28u8, 0xB5u8, 0x2Fu8, 0xFDu8])
+    v.push(0x42u8)
+    v.push(0x00u8) // window descriptor
+    v.push(0x01u8) // dict ID byte 1
+    v.push(0x02u8) // dict ID byte 2
+    v.push(0x03u8) // FCS byte 1
+    v.push(0x00u8) // FCS byte 2
+    // Header = 5 + 1 + 2 + 2 = 10. Blocks: 3+2 = 5, 3+1 = 4 => total 19.
+    z_push_block(mut v, false, 0u64, 2u64, [0x61u8, 0x62u8])
+    z_push_block(mut v, true, 0u64, 1u64, [0x63u8])
+    assert v.len() == 19u64
+    let hit = sig_zstd_parse(v.view_of(), 0u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.size == 19u64
+    assert h.description == "ZSTD compressed data, total size: 19 bytes"
+}
+
+test "zstd: RLE block size field is overridden to one raw byte" {
+    let v: Vec<u8> = Vec.new<u8>()
+    zstd_push_bytes(mut v, [0x28u8, 0xB5u8, 0x2Fu8, 0xFDu8])
+    v.push(0x20u8)
+    v.push(0x03u8)
+    // RLE type 1, size field deliberately 100 / 50; only one byte is stored.
+    z_push_block(mut v, false, 1u64, 100u64, [0x77u8])
+    z_push_block(mut v, true, 1u64, 50u64, [0x88u8])
+    // Header 6 + (3+1) + (3+1) = 14.
+    assert v.len() == 14u64
+    let hit = sig_zstd_parse(v.view_of(), 0u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.size == 14u64
+    assert h.description == "ZSTD compressed data, total size: 14 bytes"
+}
+
+test "zstd: corrupt header, reserved block type, single block and bad magic rejected" {
+    // Unused descriptor bits set.
+    let a: Vec<u8> = zstd_body()
+    a[4u64] = 0x28u8 // bit 3 set
+    assert sig_zstd_parse(a.view_of(), 0u64) is .None
+    let b: Vec<u8> = zstd_body()
+    b[4u64] = 0x30u8 // bit 4 set
+    assert sig_zstd_parse(b.view_of(), 0u64) is .None
+
+    // Reserved block type (3) on the first block.
+    let r: Vec<u8> = Vec.new<u8>()
+    zstd_push_bytes(mut r, [0x28u8, 0xB5u8, 0x2Fu8, 0xFDu8])
+    r.push(0x20u8)
+    r.push(0x03u8)
+    z_push_block(mut r, false, 3u64, 5u64, [0x41u8, 0x42u8, 0x43u8, 0x44u8, 0x45u8])
+    z_push_block(mut r, true, 0u64, 3u64, [0x51u8, 0x52u8, 0x53u8])
+    assert sig_zstd_parse(r.view_of(), 0u64) is .None
+
+    // Only one (last) block: Rust requires MIN_BLOCK_COUNT = 2.
+    let one: Vec<u8> = Vec.new<u8>()
+    zstd_push_bytes(mut one, [0x28u8, 0xB5u8, 0x2Fu8, 0xFDu8])
+    one.push(0x20u8)
+    one.push(0x03u8)
+    z_push_block(mut one, true, 0u64, 3u64, [0x51u8, 0x52u8, 0x53u8])
+    assert sig_zstd_parse(one.view_of(), 0u64) is .None
+
+    // Bad magic.
+    let m: Vec<u8> = zstd_body()
+    m[0u64] = 0x00u8
+    assert sig_zstd_parse(m.view_of(), 0u64) is .None
+}
+
+test "zstd: truncated prefixes rejected or valid and never trap" {
+    let body: Vec<u8> = zstd_body()
+    let buf: Vec<u8> = zstd_prefixed(7u64, body.view_of())
+    // The second block header ends at frame offset 17 => absolute 24.
+    // Rust only needs block headers (not block payloads) to compute size.
+    let n: u64 = 0
+    while n <= buf.len() {
+        let slice = buf.view_of()[0u64..n]
+        let hit = sig_zstd_parse(slice, 7u64)
+        if n < 24u64 {
+            assert hit is .None
+        } else {
+            match hit {
+                .Some(h) => {
+                    assert h.offset == 7u64
+                    assert h.size == 20u64
+                    assert h.description == "ZSTD compressed data, total size: 20 bytes"
+                }
+                .None => assert false,
+            }
+        }
+        n = n + 1u64
+    }
+    assert n == buf.len() + 1u64
+}
+
+test "zstd: garbage and out-of-bounds input return None safely" {
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 64u64 {
+        g.push(((i * 37u64 + 11u64) % 256u64).to_u8())
+        i = i + 1u64
+    }
+    assert sig_zstd_parse(g.view_of(), 0u64) is .None
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_zstd_parse(empty.view_of(), 0u64) is .None
+    let body: Vec<u8> = zstd_body()
+    assert sig_zstd_parse(body.view_of(), 20u64) is .None
+    assert sig_zstd_parse(body.view_of(), 1000000u64) is .None
+    assert sig_zstd_parse(body.view_of(), 0xffffffffffffffffu64) is .None
+}

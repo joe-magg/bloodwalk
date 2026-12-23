@@ -1,0 +1,172 @@
+/// Tests for the internal uImage extractor (extractors/uimage.blood).
+namespace bloodwalk
+
+priv fn uex_put_u32be(mut buf: Vec<u8>, at: u64, v: u64) {
+    buf[at] = ((v / 16777216u64) % 256u64).to_u8()
+    buf[at + 1u64] = ((v / 65536u64) % 256u64).to_u8()
+    buf[at + 2u64] = ((v / 256u64) % 256u64).to_u8()
+    buf[at + 3u64] = (v % 256u64).to_u8()
+}
+
+priv fn uex_put_str(mut buf: Vec<u8>, at: u64, s: str) {
+    let i: u64 = 0u64
+    while i < s.len() {
+        buf[at + i] = s.byte(i)
+        i = i + 1u64
+    }
+}
+
+/// uImage at `off` with data [DE AD BE EF] and header name `name`.
+/// If `bad_data_crc`, the stored data CRC no longer matches the payload.
+priv fn uex_fixture(off: u64, name: str, bad_data_crc: bool) -> Vec<u8> {
+    let h: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 64u64 {
+        h.push(0u8)
+        i = i + 1u64
+    }
+    uex_put_u32be(mut h, 0u64, 0x27051956u64)
+    uex_put_u32be(mut h, 8u64, 1700000000u64)
+    uex_put_u32be(mut h, 12u64, 4u64)
+    uex_put_u32be(mut h, 16u64, 0xDEADBEEFu64)
+    uex_put_u32be(mut h, 20u64, 0x1A2B3C4Du64)
+
+    let d: Vec<u8> = Vec.new<u8>()
+    d.push(0xDEu8)
+    d.push(0xADu8)
+    d.push(0xBEu8)
+    d.push(0xEFu8)
+    let data_crc: u64 = crc32(d.view_of(), 0u64, 4u64)
+    uex_put_u32be(mut h, 24u64, data_crc)
+    h[28u64] = 5u8
+    h[29u64] = 2u8
+    h[30u64] = 2u8
+    h[31u64] = 1u8
+    uex_put_str(mut h, 32u64, name)
+    let hc: u64 = crc32(h.view_of(), 0u64, 64u64)
+    uex_put_u32be(mut h, 4u64, hc)
+
+    if bad_data_crc {
+        d[0u64] = d[0u64] ^ 1u8
+    }
+
+    let buf: Vec<u8> = Vec.new<u8>()
+    let p: u64 = 0u64
+    while p < off {
+        buf.push(0xAAu8)
+        p = p + 1u64
+    }
+    for b in h.view_of() { buf.push(b) }
+    for b in d.view_of() { buf.push(b) }
+    buf
+}
+
+test "ext_uimage dry-run validates and reports header+data size without writing" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 16u64
+        let buf: Vec<u8> = uex_fixture(off, "test img", false)
+        let r: ExtrResult = ext_uimage(buf.view_of(), off, 68u64, "/out", true)
+        assert r.success
+        assert r.size == 68u64
+        assert r.out_dir == "/out"
+        assert !r.do_not_recurse
+        let exists: bool = std.sys.Fs.exists("/out/test_img.bin")?
+        assert !exists
+    }
+}
+
+test "ext_uimage dry=false writes header-named file with spaces replaced" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 12u64
+        let buf: Vec<u8> = uex_fixture(off, "test img", false)
+        let r: ExtrResult = ext_uimage(buf.view_of(), off, 68u64, "/out", false)
+        assert r.success
+        assert r.size == 68u64
+        let data: Vec<u8> = std.sys.Fs.read("/out/test_img.bin")?
+        assert data.len() == 4u64
+        assert data[0u64] == 0xDEu8
+        assert data[1u64] == 0xADu8
+        assert data[2u64] == 0xBEu8
+        assert data[3u64] == 0xEFu8
+    }
+}
+
+test "ext_uimage bad data CRC is rejected and writes nothing" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 8u64
+        let buf: Vec<u8> = uex_fixture(off, "testimg", true)
+        let dry: ExtrResult = ext_uimage(buf.view_of(), off, 68u64, "/out", true)
+        assert !dry.success
+        assert dry.size == 0u64
+
+        let wet: ExtrResult = ext_uimage(buf.view_of(), off, 68u64, "/out", false)
+        assert !wet.success
+        assert wet.size == 0u64
+        let exists: bool = std.sys.Fs.exists("/out/testimg.bin")?
+        assert !exists
+    }
+}
+
+test "ext_uimage rejects bad header CRC" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 8u64
+        let buf: Vec<u8> = uex_fixture(off, "testimg", false)
+        buf[off + 4u64] = buf[off + 4u64] ^ 1u8
+        let dry: ExtrResult = ext_uimage(buf.view_of(), off, 68u64, "/out", true)
+        assert !dry.success
+        assert dry.size == 0u64
+        let wet: ExtrResult = ext_uimage(buf.view_of(), off, 68u64, "/out", false)
+        assert !wet.success
+        assert !(std.sys.Fs.exists("/out/testimg.bin")?)
+    }
+}
+
+test "ext_uimage slash and traversal names are confined under outdir" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 4u64
+        // A slash name with no parent directory fails to write.
+        let buf: Vec<u8> = uex_fixture(off, "a/b", false)
+        let r: ExtrResult = ext_uimage(buf.view_of(), off, 68u64, "/out", false)
+        assert !r.success
+        assert r.size == 68u64
+        assert !(std.sys.Fs.exists("/out/a")?)
+
+        // Traversal components are normalized away and cannot escape.
+        let t: Vec<u8> = uex_fixture(off, "../evil", false)
+        let tr: ExtrResult = ext_uimage(t.view_of(), off, 68u64, "/out", false)
+        assert tr.success
+        assert std.sys.Fs.exists("/out/evil.bin")?
+        assert !(std.sys.Fs.exists("/evil.bin")?)
+    }
+}
+
+test "ext_uimage empty header name uses uimage_data.bin" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 4u64
+        let buf: Vec<u8> = uex_fixture(off, "", false)
+        let r: ExtrResult = ext_uimage(buf.view_of(), off, 68u64, "/out", false)
+        assert r.success
+        let data: Vec<u8> = std.sys.Fs.read("/out/uimage_data.bin")?
+        assert data.len() == 4u64
+    }
+}
+
+test "ext_uimage rejects truncated headers and out-of-bounds data sizes" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 8u64
+        let full: Vec<u8> = uex_fixture(off, "x", false)
+        let short: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < off + 32u64 {
+            short.push(full[i])
+            i = i + 1u64
+        }
+        let r: ExtrResult = ext_uimage(short.view_of(), off, 0u64, "/out", true)
+        assert !r.success
+        assert r.size == 0u64
+
+        let junk: Vec<u8> = [0x00u8, 0x11u8, 0x22u8, 0x33u8]
+        let jr: ExtrResult = ext_uimage(junk.view_of(), 0u64, 0u64, "/out", true)
+        assert !jr.success
+    }
+}

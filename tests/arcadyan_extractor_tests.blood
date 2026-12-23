@@ -1,0 +1,122 @@
+/// Tests for the internal Arcadyan deobfuscator/extractor
+/// (extractors/arcadyan.blood).
+namespace bloodwalk
+
+priv fn arx_nibble(b: u8) -> u8 {
+    let x: u64 = b.to_u64()
+    (((x & 15u64) << 4u64) | ((x >> 4u64) & 15u64)).to_u8()
+}
+
+priv fn arx_zeros(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < n { out.push(0u8); i = i + 1u64 }
+    out
+}
+
+priv fn arx_prepend(v: [u8], n: u64, fill: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < n { out.push(fill); i = i + 1u64 }
+    for b in v { out.push(b) }
+    out
+}
+
+priv fn arx_stream() -> Vec<u8> {
+    std.text.from_hex("5d00008000ffffffffffffffff00341949ee8de9148a6aa5d5de70299ffffd994000") ?? Vec.new<u8>()
+}
+
+/// Inverse of the Arcadyan block shuffle + nibble/pair transform, building a
+/// container whose deobfuscated stream starts at offset 4.
+priv fn arx_make(rel_len: u64, stream: [u8]) -> Vec<u8> {
+    let d: Vec<u8> = arx_zeros(rel_len)
+    d[0u64] = 0x30u8
+    d[1u64] = 0x05u8
+    d[2u64] = 0x11u8
+    d[3u64] = 0x20u8
+    let i: u64 = 0u64
+    while i < stream.len() && 4u64 + i < rel_len {
+        d[4u64 + i] = stream[i]
+        i = i + 1u64
+    }
+
+    let f: Vec<u8> = Vec.new<u8>()
+    i = 0u64
+    while i < 4u64 { f.push(d[i]); i = i + 1u64 }
+    i = 104u64
+    while i < 136u64 { f.push(d[i]); i = i + 1u64 }
+    i = 36u64
+    while i < 104u64 { f.push(d[i]); i = i + 1u64 }
+    let k: u64 = 0u64
+    while k < 16u64 {
+        f.push(arx_nibble(d[4u64 + k * 2u64 + 1u64]))
+        f.push(arx_nibble(d[4u64 + k * 2u64]))
+        k = k + 1u64
+    }
+    i = 136u64
+    while i < rel_len { f.push(d[i]); i = i + 1u64 }
+    f
+}
+
+test "ext_arcadyan dry-run validates and reports consumed stream size" {
+    provide { std.sys.MemFs } {
+        let stream: Vec<u8> = arx_stream()
+        let rel: Vec<u8> = arx_make(0x200u64, stream.view_of())
+        let base: u64 = 3u64
+        let buf: Vec<u8> = arx_prepend(rel.view_of(), base, 0xeeu8)
+        let r: ExtrResult = ext_arcadyan(buf.view_of(), base, 0u64, "/out", true)
+        assert r.success
+        assert r.size == 34u64
+        assert r.out_dir == "/out"
+        assert !r.do_not_recurse
+        assert !(std.sys.Fs.exists("/out/decompressed.bin")?)
+    }
+}
+
+test "ext_arcadyan rejects undersized containers and invalid streams" {
+    provide { std.sys.MemFs } {
+        let stream: Vec<u8> = arx_stream()
+        let base: u64 = 5u64
+        let too_small: Vec<u8> = arx_make(0x100u64, stream.view_of())
+        let b1: Vec<u8> = arx_prepend(too_small.view_of(), base, 0x11u8)
+        assert !ext_arcadyan(b1.view_of(), base, 0u64, "/out", true).success
+
+        let bad_stream: Vec<u8> = stream.clone()
+        bad_stream[20u64] = bad_stream[20u64] ^ 0xFFu8
+        let bad: Vec<u8> = arx_make(0x200u64, bad_stream.view_of())
+        let b2: Vec<u8> = arx_prepend(bad.view_of(), base, 0x11u8)
+        assert !ext_arcadyan(b2.view_of(), base, 0u64, "/out", true).success
+
+        let short_stream: Vec<u8> = stream.slice(0u64, 14u64)
+        let short: Vec<u8> = arx_make(0x200u64, short_stream.view_of())
+        let b3: Vec<u8> = arx_prepend(short.view_of(), base, 0x11u8)
+        assert !ext_arcadyan(b3.view_of(), base, 0u64, "/out", true).success
+    }
+}
+
+test "ext_arcadyan wet writes decompressed.bin" {
+    provide { std.sys.MemFs } {
+        let stream: Vec<u8> = arx_stream()
+        let rel: Vec<u8> = arx_make(0x200u64, stream.view_of())
+        let base: u64 = 2u64
+        let buf: Vec<u8> = arx_prepend(rel.view_of(), base, 0x33u8)
+        let r: ExtrResult = ext_arcadyan(buf.view_of(), base, 0u64, "/out", false)
+        assert r.success
+        assert r.size == 34u64
+        let data: Vec<u8> = std.sys.Fs.read("/out/decompressed.bin")?
+        let text: str = try { std.bytes.to_str(data.view_of())? } catch { std.Malformed { .. } => "" }
+        assert text == "hello lzma\n"
+    }
+}
+
+test "ext_arcadyan deobfuscator places header bytes at offset 4" {
+    let stream: Vec<u8> = arx_stream()
+    let rel: Vec<u8> = arx_make(0x200u64, stream.view_of())
+    let deobf: Vec<u8> = extarcadyan_deobfuscate(rel.view_of(), 0u64, rel.len())
+    assert deobf.len() == 0x200u64
+    assert deobf[4u64] == 0x5du8
+    assert deobf[5u64] == 0x00u8
+    assert deobf[6u64] == 0x00u8
+    assert deobf[7u64] == 0x80u8
+    assert deobf[8u64] == 0x00u8
+}

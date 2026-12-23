@@ -1,0 +1,475 @@
+/// Tests for the JBOOT ARM, STAG, and SCH2 signature parsers (jboot.blood).
+namespace bloodwalk
+
+priv fn jboot_t_put_u16le(mut v: Vec<u8>, off: u64, x: u64) {
+    v[off] = (x % 256u64).to_u8()
+    v[off + 1u64] = ((x / 256u64) % 256u64).to_u8()
+}
+
+priv fn jboot_t_put_u32le(mut v: Vec<u8>, off: u64, x: u64) {
+    v[off] = (x % 256u64).to_u8()
+    v[off + 1u64] = ((x / 256u64) % 256u64).to_u8()
+    v[off + 2u64] = ((x / 65536u64) % 256u64).to_u8()
+    v[off + 3u64] = ((x / 16777216u64) % 256u64).to_u8()
+}
+
+priv fn jboot_t_put_ascii(mut v: Vec<u8>, off: u64, s: str) {
+    let bs: Vec<u8> = std.bytes.of_str(s)
+    let i: u64 = 0
+    while i < bs.len() {
+        v[off + i] = bs[i]
+        i = i + 1u64
+    }
+}
+
+priv fn jboot_t_buf(n: u64, fill: u8) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0
+    while i < n {
+        v.push(fill)
+        i = i + 1u64
+    }
+    v
+}
+
+/// 80-byte JBOOT ARM header at `hs` (magic is at hs + 48).
+priv fn jboot_t_arm_valid(hs: u64) -> Vec<u8> {
+    let v: Vec<u8> = jboot_t_buf(hs + 80u64, 0xeeu8)
+    let i: u64 = 0
+    while i < 80u64 {
+        v[hs + i] = 0u8
+        i = i + 1u64
+    }
+    jboot_t_put_ascii(mut v, hs, "arm-rom-01")
+    // Structure starts at hs + 12.
+    let b: u64 = hs + 12u64
+    jboot_t_put_u16le(mut v, b, 0x1234u64)             // drange
+    jboot_t_put_u16le(mut v, b + 2u64, 0x5678u64)      // image_checksum
+    jboot_t_put_u32le(mut v, b + 4u64, 0u64)           // reserved1
+    // reserved2 (b+8) and reserved3 (b+12) stay zero.
+    v[b + 14u64] = 1u8                                 // lpvs
+    v[b + 15u64] = 0u8                                 // mbz
+    jboot_t_put_u32le(mut v, b + 16u64, 0x01020304u64) // timestamp
+    jboot_t_put_u32le(mut v, b + 20u64, 0x1a2bu64)     // erase_start
+    jboot_t_put_u32le(mut v, b + 24u64, 0xbcu64)       // erase_size
+    jboot_t_put_u32le(mut v, b + 28u64, 0xf0u64)       // data_start
+    jboot_t_put_u32le(mut v, b + 32u64, 0xdeadu64)     // data_size
+    // reserved4..7 (b+36..b+52) stay zero.
+    jboot_t_put_u16le(mut v, b + 52u64, 0x4842u64)     // header_id ("BH")
+    jboot_t_put_u16le(mut v, b + 54u64, 2u64)          // header_version
+    // reserved8 (b+56) and rest stay zero.
+    v
+}
+
+/// JBOOT STAG header (16 bytes) plus `image_size` bytes plus `tail` bytes at `base`.
+priv fn jboot_t_stag_valid(base: u64, cmark: u8, id: u8, image_size: u64, tail: u64) -> Vec<u8> {
+    let total: u64 = base + 16u64 + image_size + tail
+    let v: Vec<u8> = jboot_t_buf(total, 0x55u8)
+    v[base] = cmark
+    v[base + 1u64] = id
+    jboot_t_put_u16le(mut v, base + 2u64, 0x2b24u64)
+    jboot_t_put_u32le(mut v, base + 4u64, 0x12345678u64)
+    jboot_t_put_u32le(mut v, base + 8u64, image_size)
+    jboot_t_put_u16le(mut v, base + 12u64, 0x1111u64)
+    jboot_t_put_u16le(mut v, base + 14u64, 0x2222u64)
+    v
+}
+
+/// Fixed SCH2 header (compression gzip, kernel size 16) at `base`, followed
+/// by kernel bytes 0x10..0x1f and `tail` extra bytes. CRCs precomputed with
+/// zlib: kernel_crc = 0xf4a7fd67, header_crc = 0xc19851c3.
+priv fn jboot_t_sch2_valid(base: u64, tail: u64) -> Vec<u8> {
+    let v: Vec<u8> = jboot_t_buf(base + 40u64 + 16u64 + tail, 0xeeu8)
+    let header: [u8; 40] = [
+        0x24, 0x21, 0x02, 0x02, 0x3c, 0x2b, 0x1a, 0x00,
+        0x10, 0x00, 0x00, 0x00, 0x67, 0xfd, 0xa7, 0xf4,
+        0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+        0x01, 0x00, 0x00, 0x00, 0xaa, 0xbb, 0xcc, 0xdd,
+        0xc3, 0x51, 0x98, 0xc1, 0x28, 0x00, 0x04, 0x00,
+    ]
+    let i: u64 = 0
+    while i < 40u64 {
+        v[base + i] = header[i]
+        i = i + 1u64
+    }
+    let k: u64 = 0
+    while k < 16u64 {
+        v[base + 40u64 + k] = (0x10u64 + k).to_u8()
+        k = k + 1u64
+    }
+    v
+}
+
+/// SCH2 header builder with a caller-chosen compression type, computing CRCs
+/// with reader.crc32 (used to exercise all four compression strings).
+priv fn jboot_t_sch2_with_compression(base: u64, comp: u8) -> Vec<u8> {
+    let v: Vec<u8> = jboot_t_buf(base + 40u64 + 16u64, 0xeeu8)
+    v[base] = 0x24u8
+    v[base + 1u64] = 0x21u8
+    v[base + 2u64] = comp
+    v[base + 3u64] = 2u8
+    jboot_t_put_u32le(mut v, base + 4u64, 0x10u64)
+    jboot_t_put_u32le(mut v, base + 8u64, 16u64)
+    jboot_t_put_u16le(mut v, base + 36u64, 40u64)
+    let k: u64 = 0
+    while k < 16u64 {
+        v[base + 40u64 + k] = (0x10u64 + k).to_u8()
+        k = k + 1u64
+    }
+    let kcrc: u64 = crc32(v.view_of(), base + 40u64, 16u64)
+    jboot_t_put_u32le(mut v, base + 12u64, kcrc)
+    // Zero header_crc bytes at base+32..35 for the CRC input.
+    jboot_t_put_u32le(mut v, base + 32u64, 0u64)
+    let hcrc: u64 = crc32(v.view_of(), base, 40u64)
+    jboot_t_put_u32le(mut v, base + 32u64, hcrc)
+    v
+}
+
+test "jboot_arm magics register 16 NULs plus BH" {
+    let ms: Vec<Magic> = sig_jboot_arm_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0].clone()
+    assert m.name == "jboot_arm"
+    assert !m.short
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 18u64
+    let i: u64 = 0
+    while i < 16u64 {
+        assert m.pat[i] == 0u8
+        i = i + 1u64
+    }
+    assert m.pat[16u64] == 0x42u8 && m.pat[17u64] == 0x48u8
+}
+
+test "jboot_arm minimal header at nonzero offset parses" {
+    let hs: u64 = 5u64
+    let buf: Vec<u8> = jboot_t_arm_valid(hs)
+    match sig_jboot_arm_parse(buf.view_of(), hs + 48u64) {
+        .Some(h) => {
+            assert h.name == "jboot_arm"
+            assert h.offset == hs
+            assert h.size == 80u64
+            assert h.confidence == CONF_MED
+            assert h.description == "JBOOT firmware header, header size: 80 bytes, ROM ID: arm-rom-01, erase offset: 0x1A2B, erase size: 0xBC, data flash offset: 0xF0, data size: 0xDEAD"
+        }
+        .None => assert false
+    }
+}
+
+test "jboot_arm rejects bad magic, fields, version, truncation, and underflow offset" {
+    let hs: u64 = 5u64
+    let off: u64 = hs + 48u64
+    let buf: Vec<u8> = jboot_t_arm_valid(hs)
+
+    // Bad magic byte.
+    let bad_m: Vec<u8> = buf.clone()
+    bad_m[off + 17u64] = 0x49u8
+    assert sig_jboot_arm_parse(bad_m.view_of(), off) is .None
+
+    // header_version must be exactly 2.
+    let bad_ver: Vec<u8> = buf.clone()
+    jboot_t_put_u16le(mut bad_ver, hs + 12u64 + 54u64, 1u64)
+    assert sig_jboot_arm_parse(bad_ver.view_of(), off) is .None
+    let bad_ver3: Vec<u8> = buf.clone()
+    jboot_t_put_u16le(mut bad_ver3, hs + 12u64 + 54u64, 3u64)
+    assert sig_jboot_arm_parse(bad_ver3.view_of(), off) is .None
+    let bad_ver5: Vec<u8> = buf.clone()
+    jboot_t_put_u16le(mut bad_ver5, hs + 12u64 + 54u64, 5u64)
+    assert sig_jboot_arm_parse(bad_ver5.view_of(), off) is .None
+
+    // lpvs != 1, mbz != 0.
+    let bad_lpvs: Vec<u8> = buf.clone()
+    bad_lpvs[hs + 12u64 + 14u64] = 0u8
+    assert sig_jboot_arm_parse(bad_lpvs.view_of(), off) is .None
+    let bad_mbz: Vec<u8> = buf.clone()
+    bad_mbz[hs + 12u64 + 15u64] = 1u8
+    assert sig_jboot_arm_parse(bad_mbz.view_of(), off) is .None
+
+    // reserved1..3 and reserved8 must be zero.
+    let bad_r1: Vec<u8> = buf.clone()
+    jboot_t_put_u32le(mut bad_r1, hs + 12u64 + 4u64, 1u64)
+    assert sig_jboot_arm_parse(bad_r1.view_of(), off) is .None
+    let bad_r2: Vec<u8> = buf.clone()
+    jboot_t_put_u32le(mut bad_r2, hs + 12u64 + 8u64, 1u64)
+    assert sig_jboot_arm_parse(bad_r2.view_of(), off) is .None
+    let bad_r3: Vec<u8> = buf.clone()
+    jboot_t_put_u16le(mut bad_r3, hs + 12u64 + 12u64, 1u64)
+    assert sig_jboot_arm_parse(bad_r3.view_of(), off) is .None
+    let bad_r8: Vec<u8> = buf.clone()
+    jboot_t_put_u16le(mut bad_r8, hs + 12u64 + 56u64, 1u64)
+    assert sig_jboot_arm_parse(bad_r8.view_of(), off) is .None
+
+    // Truncated final header byte.
+    let trunc: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0
+    while k < buf.len() - 1u64 {
+        trunc.push(buf[k])
+        k = k + 1u64
+    }
+    assert sig_jboot_arm_parse(trunc.view_of(), off) is .None
+
+    // Magic positioned at offset 47 (< MAGIC_OFFSET) must not underflow/trap.
+    let low: Vec<u8> = jboot_t_buf(100u64, 0u8)
+    low[47u64 + 16u64] = 0x42u8
+    low[47u64 + 17u64] = 0x48u8
+    assert sig_jboot_arm_parse(low.view_of(), 47u64) is .None
+}
+
+test "jboot_arm garbage rejected" {
+    let g: Vec<u8> = jboot_t_buf(128u64, 0x33u8)
+    assert sig_jboot_arm_parse(g.view_of(), 0u64) is .None
+    assert sig_jboot_arm_parse(g.view_of(), 48u64) is .None
+    assert sig_jboot_arm_parse(g.view_of(), 1000u64) is .None
+}
+
+test "jboot_arm prefix loop never traps" {
+    let hs: u64 = 5u64
+    let off: u64 = hs + 48u64
+    let full: Vec<u8> = jboot_t_arm_valid(hs)
+    let n: u64 = 0
+    while n <= full.len() {
+        let sub: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0
+        while i < n {
+            sub.push(full[i])
+            i = i + 1u64
+        }
+        let ok = match sig_jboot_arm_parse(sub.view_of(), off) {
+            .Some(h) => h.offset == hs && h.size == 80u64,
+            .None => true,
+        }
+        assert ok
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}
+
+test "jboot_stag magics register factory and upgrade patterns" {
+    let ms: Vec<Magic> = sig_jboot_stag_magics()
+    assert ms.len() == 2u64
+    assert ms[0].name == "jboot_stag"
+    assert ms[1].name == "jboot_stag"
+    assert !ms[0].short && !ms[1].short
+    assert ms[0].pat.len() == 4u64 && ms[1].pat.len() == 4u64
+    assert ms[0].pat[0] == 0x04u8 && ms[0].pat[1] == 0x04u8
+    assert ms[0].pat[2] == 0x24u8 && ms[0].pat[3] == 0x2bu8
+    assert ms[1].pat[0] == 0xffu8 && ms[1].pat[1] == 0x04u8
+    assert ms[1].pat[2] == 0x24u8 && ms[1].pat[3] == 0x2bu8
+}
+
+test "jboot_stag factory header at nonzero offset parses" {
+    let base: u64 = 9u64
+    let buf: Vec<u8> = jboot_t_stag_valid(base, 0xffu8, 0x04u8, 32u64, 5u64)
+    match sig_jboot_stag_parse(buf.view_of(), base) {
+        .Some(h) => {
+            assert h.name == "jboot_stag"
+            assert h.offset == base
+            assert h.size == 16u64
+            assert h.confidence == CONF_LOW
+            assert h.description == "JBOOT STAG header, factory image, header size: 16 bytes, kernel data size: 32 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "jboot_stag system upgrade header parses with matching cmark/id" {
+    let base: u64 = 3u64
+    let buf: Vec<u8> = jboot_t_stag_valid(base, 0x04u8, 0x04u8, 20u64, 1u64)
+    match sig_jboot_stag_parse(buf.view_of(), base) {
+        .Some(h) => {
+            assert h.offset == base
+            assert h.size == 16u64
+            assert h.description == "JBOOT STAG header, system upgrade image, header size: 16 bytes, kernel data size: 20 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "jboot_stag rejects bad magic, sizes, boundary, truncation" {
+    let base: u64 = 9u64
+    let buf: Vec<u8> = jboot_t_stag_valid(base, 0xffu8, 0x04u8, 32u64, 5u64)
+
+    // Bad magic byte.
+    let bad_m: Vec<u8> = buf.clone()
+    bad_m[base + 3u64] = 0x2cu8
+    assert sig_jboot_stag_parse(bad_m.view_of(), base) is .None
+
+    // image_size must be > header_size (16).
+    let small: Vec<u8> = jboot_t_stag_valid(base, 0xffu8, 0x04u8, 16u64, 5u64)
+    assert sig_jboot_stag_parse(small.view_of(), base) is .None
+
+    // Rust requires offset + 16 + image_size strictly less than file len.
+    let exactly: Vec<u8> = jboot_t_stag_valid(base, 0xffu8, 0x04u8, 32u64, 0u64)
+    assert sig_jboot_stag_parse(exactly.view_of(), base) is .None
+
+    // Truncated header.
+    let trunc: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0
+    while k < base + 15u64 {
+        trunc.push(buf[k])
+        k = k + 1u64
+    }
+    assert sig_jboot_stag_parse(trunc.view_of(), base) is .None
+}
+
+test "jboot_stag garbage rejected" {
+    let g: Vec<u8> = jboot_t_buf(128u64, 0x72u8)
+    assert sig_jboot_stag_parse(g.view_of(), 0u64) is .None
+    assert sig_jboot_stag_parse(g.view_of(), 500u64) is .None
+}
+
+test "jboot_stag prefix loop never traps" {
+    let base: u64 = 9u64
+    let full: Vec<u8> = jboot_t_stag_valid(base, 0xffu8, 0x04u8, 32u64, 5u64)
+    let n: u64 = 0
+    while n <= full.len() {
+        let sub: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0
+        while i < n {
+            sub.push(full[i])
+            i = i + 1u64
+        }
+        let ok = match sig_jboot_stag_parse(sub.view_of(), base) {
+            .Some(h) => h.offset == base && h.size == 16u64,
+            .None => true,
+        }
+        assert ok
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}
+
+test "jboot_sch2 magics register all four compression patterns" {
+    let ms: Vec<Magic> = sig_jboot_sch2_magics()
+    assert ms.len() == 4u64
+    let i: u64 = 0
+    while i < 4u64 {
+        assert ms[i].name == "jboot_sch2"
+        assert !ms[i].short
+        assert ms[i].pat.len() == 4u64
+        assert ms[i].pat[0] == 0x24u8 && ms[i].pat[1] == 0x21u8
+        assert ms[i].pat[2] == i.to_u8()
+        assert ms[i].pat[3] == 0x02u8
+        i = i + 1u64
+    }
+}
+
+test "jboot_sch2 valid header and kernel at nonzero offset parses" {
+    let base: u64 = 7u64
+    let buf: Vec<u8> = jboot_t_sch2_valid(base, 4u64)
+    match sig_jboot_sch2_parse(buf.view_of(), base) {
+        .Some(h) => {
+            assert h.name == "jboot_sch2"
+            assert h.offset == base
+            assert h.size == 56u64
+            assert h.confidence == CONF_HIGH
+            assert h.description == "JBOOT SCH2 header, header size: 40 bytes, kernel size: 16 bytes, kernel compression: gzip, kernel entry point: 0x1A2B3C"
+        }
+        .None => assert false
+    }
+}
+
+test "jboot_sch2 reports all compression names" {
+    let base: u64 = 2u64
+    let names: Vec<str> = Vec.new<str>()
+    names.push("none")
+    names.push("jz")
+    names.push("gzip")
+    names.push("lzma")
+    let i: u64 = 0
+    while i < 4u64 {
+        let buf: Vec<u8> = jboot_t_sch2_with_compression(base, i.to_u8())
+        match sig_jboot_sch2_parse(buf.view_of(), base) {
+            .Some(h) => {
+                assert h.size == 56u64
+                assert h.description == "JBOOT SCH2 header, header size: 40 bytes, kernel size: 16 bytes, kernel compression: ${names[i]}, kernel entry point: 0x10"
+            }
+            .None => assert false
+        }
+        i = i + 1u64
+    }
+}
+
+test "jboot_sch2 rejects bad header/kernel CRC, fields, magic, truncation" {
+    let base: u64 = 7u64
+    let buf: Vec<u8> = jboot_t_sch2_valid(base, 4u64)
+
+    // Bad header CRC.
+    let bad_hc: Vec<u8> = buf.clone()
+    bad_hc[base + 32u64] = bad_hc[base + 32u64] ^ 0x01u8
+    assert sig_jboot_sch2_parse(bad_hc.view_of(), base) is .None
+
+    // Bad kernel CRC (flip header-calculated field or kernel data).
+    let bad_kc: Vec<u8> = buf.clone()
+    bad_kc[base + 12u64] = bad_kc[base + 12u64] ^ 0x01u8
+    // Also fix header CRC for the modified header so only kernel CRC fails.
+    let fixed: Vec<u8> = jboot_t_sch2_valid(base, 4u64)
+    fixed[base + 12u64] = bad_kc[base + 12u64]
+    fixed[base + 32u64] = 0u8
+    fixed[base + 33u64] = 0u8
+    fixed[base + 34u64] = 0u8
+    fixed[base + 35u64] = 0u8
+    let hcrc: u64 = crc32(fixed.view_of(), base, 40u64)
+    jboot_t_put_u32le(mut fixed, base + 32u64, hcrc)
+    assert sig_jboot_sch2_parse(fixed.view_of(), base) is .None
+
+    // Bad kernel data byte.
+    let bad_kd: Vec<u8> = buf.clone()
+    bad_kd[base + 40u64] = bad_kd[base + 40u64] ^ 0x01u8
+    assert sig_jboot_sch2_parse(bad_kd.view_of(), base) is .None
+
+    // Bad magic/version.
+    let bad_m: Vec<u8> = buf.clone()
+    bad_m[base] = 0x25u8
+    assert sig_jboot_sch2_parse(bad_m.view_of(), base) is .None
+
+    // Wrong header_size field.
+    let bad_hs: Vec<u8> = buf.clone()
+    jboot_t_put_u16le(mut bad_hs, base + 36u64, 41u64)
+    assert sig_jboot_sch2_parse(bad_hs.view_of(), base) is .None
+
+    // Truncated header (39 bytes).
+    let trunc_h: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0
+    while k < base + 39u64 {
+        trunc_h.push(buf[k])
+        k = k + 1u64
+    }
+    assert sig_jboot_sch2_parse(trunc_h.view_of(), base) is .None
+
+    // Header present but kernel truncated by one byte.
+    let trunc_k: Vec<u8> = Vec.new<u8>()
+    let j: u64 = 0
+    while j < base + 40u64 + 15u64 {
+        trunc_k.push(buf[j])
+        j = j + 1u64
+    }
+    assert sig_jboot_sch2_parse(trunc_k.view_of(), base) is .None
+}
+
+test "jboot_sch2 garbage rejected" {
+    let g: Vec<u8> = jboot_t_buf(128u64, 0x69u8)
+    assert sig_jboot_sch2_parse(g.view_of(), 0u64) is .None
+    assert sig_jboot_sch2_parse(g.view_of(), 500u64) is .None
+}
+
+test "jboot_sch2 prefix loop never traps" {
+    let base: u64 = 7u64
+    let full: Vec<u8> = jboot_t_sch2_valid(base, 4u64)
+    let n: u64 = 0
+    while n <= full.len() {
+        let sub: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0
+        while i < n {
+            sub.push(full[i])
+            i = i + 1u64
+        }
+        let ok = match sig_jboot_sch2_parse(sub.view_of(), base) {
+            .Some(h) => h.offset == base && h.size == 56u64,
+            .None => true,
+        }
+        assert ok
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}

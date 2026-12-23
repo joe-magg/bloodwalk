@@ -1,0 +1,136 @@
+/// Tests for the LUKS header signature parser.
+namespace bloodwalk
+
+priv fn t_luks_put_str(mut b: Vec<u8>, at: u64, s: str) {
+    let bytes: Vec<u8> = std.bytes.of_str(s)
+    let i: u64 = 0
+    while i < bytes.len() { b[at + i] = bytes[i]; i = i + 1u64 }
+}
+
+priv fn t_luks_build(off: u64, version: u64, header_size: u64, alg: str,
+        mode: str, hashfn: str, extra: u64) -> Vec<u8> {
+    let total: u64 = off + 104u64 + extra
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < total { b.push(0u8); i = i + 1u64 }
+    b[off] = 0x4cu8; b[off + 1u64] = 0x55u8; b[off + 2u64] = 0x4bu8
+    b[off + 3u64] = 0x53u8; b[off + 4u64] = 0xbau8; b[off + 5u64] = 0xbeu8
+    // version u16 big endian at 6
+    b[off + 6u64] = ((version >> 8u64) & 255u64).to_u8()
+    b[off + 7u64] = (version & 255u64).to_u8()
+    // header_size u64 big endian at 8
+    let k: u64 = 0
+    while k < 8u64 {
+        b[off + 8u64 + k] = ((header_size >> (8u64 * (7u64 - k))) & 255u64).to_u8()
+        k = k + 1u64
+    }
+    t_luks_put_str(mut b, off + 8u64, alg)
+    t_luks_put_str(mut b, off + 40u64, mode)
+    t_luks_put_str(mut b, off + 72u64, hashfn)
+    b
+}
+
+test "luks registers 6-byte magic" {
+    let ms: Vec<Magic> = sig_luks_magics()
+    assert ms.len() == 1u64
+    assert ms[0u64].name == "luks"
+    assert ms[0u64].pat.len() == 6u64
+    assert ms[0u64].pat[0u64] == 0x4cu8 && ms[0u64].pat[5u64] == 0xbeu8
+}
+
+test "luks v1 parses at nonzero offset with algorithm mode hash" {
+    let off: u64 = 12u64
+    let b: Vec<u8> = t_luks_build(off, 1u64, 0u64, "aes", "xts-plain64", "sha256", 0u64)
+    match sig_luks_parse(b.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "luks"
+            assert h.offset == off
+            assert h.size == 0u64
+            assert h.confidence == CONF_MED
+            assert h.description == "LUKS header, version: 1, cipher algorithm: aes, cipher mode: xts-plain64, hash fn: sha256"
+        }
+        .None => assert false
+    }
+}
+
+test "luks v2 header_size bounds validated" {
+    let off: u64 = 5u64
+    // header_size 4096 > 4032 and < slice_len (104 + 4096+?); extra makes slice len 4200.
+    let b: Vec<u8> = t_luks_build(off, 2u64, 4096u64, "", "", "sha256", 4096u64)
+    match sig_luks_parse(b.view_of(), off) {
+        .Some(h) => {
+            assert h.offset == off
+            assert h.size == 0u64
+            assert h.confidence == CONF_MED
+            assert h.description == "LUKS header, version: 2, header size: 4096 bytes, hash fn: sha256"
+        }
+        .None => assert false
+    }
+    // Exactly 4032 rejected (must be >).
+    let b2: Vec<u8> = t_luks_build(off, 2u64, 4032u64, "", "", "sha256", 4096u64)
+    assert sig_luks_parse(b2.view_of(), off) is .None
+    // header_size == slice_len rejected (strictly less required).
+    let b3: Vec<u8> = t_luks_build(off, 2u64, 4200u64, "", "", "sha256", 4096u64)
+    assert sig_luks_parse(b3.view_of(), off) is .None
+    // 4033 accepted when slice is big enough.
+    let b4: Vec<u8> = t_luks_build(off, 2u64, 4033u64, "", "", "sha256", 4096u64)
+    match sig_luks_parse(b4.view_of(), off) {
+        .Some(h) => { assert h.description.contains("header size: 4033 bytes") }
+        .None => assert false
+    }
+}
+
+test "luks invalid variants rejected" {
+    let off: u64 = 3u64
+    // v1 missing cipher algorithm.
+    let b1: Vec<u8> = t_luks_build(off, 1u64, 0u64, "", "xts", "sha256", 0u64)
+    assert sig_luks_parse(b1.view_of(), off) is .None
+    // v1 missing cipher mode.
+    let b2: Vec<u8> = t_luks_build(off, 1u64, 0u64, "aes", "", "sha256", 0u64)
+    assert sig_luks_parse(b2.view_of(), off) is .None
+    // missing hash fn (v1 and v2).
+    let b3: Vec<u8> = t_luks_build(off, 1u64, 0u64, "aes", "xts", "", 0u64)
+    assert sig_luks_parse(b3.view_of(), off) is .None
+    let b4: Vec<u8> = t_luks_build(off, 2u64, 4096u64, "", "", "", 4096u64)
+    assert sig_luks_parse(b4.view_of(), off) is .None
+    // Invalid UTF-8 in hash field decodes to empty -> rejected.
+    let b5: Vec<u8> = t_luks_build(off, 1u64, 0u64, "aes", "xts", "sha256", 0u64)
+    b5[off + 72u64] = 0xffu8
+    assert sig_luks_parse(b5.view_of(), off) is .None
+    // Version 0 and 3 rejected.
+    let b6: Vec<u8> = t_luks_build(off, 0u64, 0u64, "aes", "xts", "sha256", 0u64)
+    assert sig_luks_parse(b6.view_of(), off) is .None
+    let b7: Vec<u8> = t_luks_build(off, 3u64, 4096u64, "aes", "xts", "sha256", 4096u64)
+    assert sig_luks_parse(b7.view_of(), off) is .None
+    // Bad magic rejected.
+    let b8: Vec<u8> = t_luks_build(off, 1u64, 0u64, "aes", "xts", "sha256", 0u64)
+    b8[off + 5u64] = 0xbfu8
+    assert sig_luks_parse(b8.view_of(), off) is .None
+    // Garbage and empty.
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 140u64 { g.push(((i * 47u64 + 19u64) & 255u64).to_u8()); i = i + 1u64 }
+    assert sig_luks_parse(g.view_of(), 0u64) is .None
+    assert sig_luks_parse(g.view_of(), 10u64) is .None
+    let e: Vec<u8> = Vec.new<u8>()
+    assert sig_luks_parse(e.view_of(), 0u64) is .None
+}
+
+test "luks prefix loops never trap" {
+    let off: u64 = 4u64
+    let b: Vec<u8> = t_luks_build(off, 1u64, 0u64, "aes", "xts-plain64", "sha256", 0u64)
+    let all: [u8] = b.view_of()
+    let n: u64 = b.len()
+    let len: u64 = 0
+    while len <= n {
+        let r: Option<Hit> = sig_luks_parse(all[0u64..len], off)
+        if len == n {
+            match r { .Some(h) => { assert h.size == 0u64 }, .None => { assert false } }
+        } else {
+            assert r is .None
+        }
+        assert sig_luks_parse(all[0u64..len], 0u64) is .None
+        len = len + 1u64
+    }
+    assert sig_luks_parse(all, 10000u64) is .None
+}

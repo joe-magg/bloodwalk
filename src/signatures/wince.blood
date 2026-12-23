@@ -1,0 +1,114 @@
+/// Windows CE binary image: port of binwalk signatures/wince.rs
+/// (+ structures/wince.rs and the extractor/wince.rs dry-run that the
+/// signature parser invokes to determine validation and total size).
+///
+/// Header (15 bytes): magic_p1 u32, magic_p2 u24 ("B000FF\n"), image_start
+/// (base address) u32, image_size u32. Blocks follow immediately: each block
+/// header is 12 bytes (address u32, size u32, checksum u32). A block header
+/// with address 0 marks EOF and contributes 12 bytes to total size. Rust
+/// requires more than 5 processed data blocks before the EOF block, the first
+/// block's address to equal the header base address, and reports
+/// size = 15 + sum(block header sizes + data sizes), including the EOF block
+/// header. Checksums are not validated (matching Rust). No decompression is
+/// involved, so the dry-run size is exact.
+namespace bloodwalk
+
+priv fn wince_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+/// Rust format `{:#X}`: lowercase 0x prefix, uppercase digits, "0x0" for zero.
+priv fn wince_hex_upper(v: u64) -> str {
+    let out: str = "0x"
+    if v == 0u64 {
+        out.push("0")
+        return out
+    }
+    let digits: [u8] = std.bytes.of_str("0123456789ABCDEF")
+    let tmp: Vec<u8> = Vec.new<u8>()
+    let n: u64 = v
+    while n > 0u64 {
+        tmp.push(digits[n % 16u64])
+        n = n / 16u64
+    }
+    let i: u64 = tmp.len()
+    while i > 0u64 {
+        i = i - 1u64
+        out.push_byte(tmp[i])
+    }
+    out
+}
+
+pub fn sig_wince_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("wince", wince_bytes([
+        0x42u8, 0x30u8, 0x30u8, 0x30u8, 0x46u8, 0x46u8, 0x0au8
+    ])))
+    t
+}
+
+pub fn sig_wince_parse(data: [u8], off: u64) -> Option<Hit> {
+    let MAGIC: Vec<u8> = wince_bytes([
+        0x42u8, 0x30u8, 0x30u8, 0x30u8, 0x46u8, 0x46u8, 0x0au8
+    ])
+    if !starts_with(data, off, MAGIC.view_of()) { return .None }
+    if !has_bytes(data, off, 15u64) { return .None }
+
+    let .Some(magic_p1) = get_u32le(data, off) else { return .None }
+    let .Some(magic_p2) = get_u24le(data, off + 4u64) else { return .None }
+    let .Some(base_address) = get_u32le(data, off + 7u64) else { return .None }
+    let .Some(image_size) = get_u32le(data, off + 11u64) else { return .None }
+    let _m1: u64 = magic_p1
+    let _m2: u64 = magic_p2
+
+    // Extractor dry-run: process_wince_blocks over data immediately after header.
+    let blocks_base: u64 = off + 15u64
+    let available: u64 = data.len() - blocks_base
+    let max_u64: u64 = 18446744073709551615u64
+    let total_blocks_size: u64 = 0u64
+    let next_offset: u64 = 0u64
+    let previous_offset: u64 = 0u64
+    let has_previous: bool = false
+    let entry_count: u64 = 0u64
+    let first_address: u64 = 0u64
+    let has_first: bool = false
+    let success: bool = false
+
+    while next_offset < available {
+        if has_previous && previous_offset >= next_offset { break }
+        if available - next_offset < 12u64 { break }
+        let bh: u64 = blocks_base + next_offset
+        let .Some(address) = get_u32le(data, bh) else { break }
+        let .Some(data_size) = get_u32le(data, bh + 4u64) else { break }
+        let .Some(checksum) = get_u32le(data, bh + 8u64) else { break }
+        let _ignored_checksum: u64 = checksum
+        total_blocks_size = total_blocks_size + 12u64
+
+        if address == 0u64 {
+            if entry_count > 5u64 { success = true }
+            break
+        }
+        total_blocks_size = total_blocks_size + data_size
+        if !has_first {
+            first_address = address
+            has_first = true
+        }
+        entry_count = entry_count + 1u64
+        previous_offset = next_offset
+        has_previous = true
+        if data_size > max_u64 - next_offset - 12u64 { break }
+        next_offset = next_offset + 12u64 + data_size
+    }
+
+    if !success { return .None }
+    if entry_count == 0u64 { return .None }
+    if first_address != base_address { return .None }
+
+    let total_size: u64 = 15u64 + total_blocks_size
+    let description: str = "Windows CE binary image, base address: ${wince_hex_upper(base_address)}, image size: ${image_size} bytes, file size: ${total_size} bytes"
+    .Some(Hit {
+        name: "wince",
+        offset: off,
+        size: total_size,
+        description: description,
+        confidence: CONF_HIGH,
+    })
+}

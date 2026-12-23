@@ -1,0 +1,299 @@
+/// CLI/main integration tests: extraction, -M matryoshka, -L list formatting,
+/// JSON extraction fields, and pure helper behavior.
+namespace bloodwalk
+
+priv fn mt_push_u16le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+}
+
+priv fn mt_push_u32le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+}
+
+priv fn mt_append(mut dst: Vec<u8>, src: [u8]) {
+    let i: u64 = 0u64
+    while i < src.len() {
+        dst.push(src[i])
+        i = i + 1u64
+    }
+}
+
+/// Minimal single-entry stored ZIP archive (local header + data + EOCD).
+priv fn mt_zip_one(name: str, payload: Vec<u8>) -> Vec<u8> {
+    let nb: Vec<u8> = std.bytes.of_str(name)
+    let v: Vec<u8> = Vec.new<u8>()
+    mt_push_u32le(mut v, 0x04034b50u64)
+    mt_push_u16le(mut v, 20u64)
+    mt_push_u16le(mut v, 0u64)
+    mt_push_u16le(mut v, 0u64)
+    mt_push_u16le(mut v, 0u64)
+    mt_push_u16le(mut v, 0u64)
+    mt_push_u32le(mut v, 0u64)
+    mt_push_u32le(mut v, payload.len())
+    mt_push_u32le(mut v, payload.len())
+    mt_push_u16le(mut v, nb.len())
+    mt_push_u16le(mut v, 0u64)
+    mt_append(mut v, nb.view_of())
+    mt_append(mut v, payload.view_of())
+    mt_push_u32le(mut v, 0x06054b50u64)
+    mt_push_u16le(mut v, 0u64)
+    mt_push_u16le(mut v, 0u64)
+    mt_push_u16le(mut v, 1u64)
+    mt_push_u16le(mut v, 1u64)
+    mt_push_u32le(mut v, 0u64)
+    mt_push_u32le(mut v, 0u64)
+    mt_push_u16le(mut v, 0u64)
+    v
+}
+
+priv fn mt_opts(dir: str, file: str, extract: bool, matryoshka: bool, verbose: bool, log_file: str) -> Options {
+    Options {
+        quiet: false,
+        verbose: verbose,
+        search_all: false,
+        entropy: false,
+        list: false,
+        carve: false,
+        extract: extract,
+        matryoshka: matryoshka,
+        threads: 0u64,
+        directory: dir.clone(),
+        use_stdin: false,
+        png_file: "",
+        log_file: log_file.clone(),
+        exclude: Vec.new<str>(),
+        include: Vec.new<str>(),
+        file_name: file.clone(),
+    }
+}
+
+priv fn mt_bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0u64
+    while i < a.len() {
+        if a[i] != b[i] { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn mt_parse_err(args: Vec<str>) -> str {
+    match parse_args(args) { .Ok(_) => "", .Err(e) => e }
+}
+
+test "parse_args follows clap conventions" {
+    let o: Options = parse_args(["-eM", "-t4", "-C", "out", "--log=l.json", "x.bin"]).value()?
+    assert o.extract && o.matryoshka && !o.carve
+    assert o.threads == 4u64 && o.directory == "out" && o.log_file == "l.json" && o.file_name == "x.bin"
+    let p: Options = parse_args(["f", "-y", "gzip,ZIP", "png", "-l", "-"]).value()?
+    assert p.include.len() == 3u64 && p.log_file == "-" && p.directory == "extractions"
+    assert parse_args(["--", "-odd"]).value()?.file_name == "-odd"
+    assert parse_args(["-qL"]).value()?.list
+}
+
+test "parse_args rejects what clap rejects" {
+    assert mt_parse_err(["-t", "0", "f"]).contains("worker threads")
+    assert mt_parse_err(["-t", "abc", "f"]).contains("invalid value")
+    assert mt_parse_err(["f", "-t"]).contains("value is required")
+    assert mt_parse_err(["f", "-q", "-q"]).contains("multiple times")
+    assert mt_parse_err(["f", "g"]).contains("unexpected argument 'g'")
+    assert mt_parse_err(["f", "--bad"]).contains("unexpected argument '--bad'")
+    assert mt_parse_err(["f", "--quiet=1"]).contains("unexpected value")
+    assert mt_parse_err(["f", "-x", "a", "-y", "b"]).contains("cannot be used with")
+    assert mt_parse_err(["-E", "-e", "f"]).contains("cannot be used with")
+    assert mt_parse_err([]).contains("No target file")
+    // --include swallows the file name, as upstream does.
+    assert mt_parse_err(["-y", "gzip", "f"]).contains("put the file first")
+    assert mt_parse_err(["-h"]) == "help"
+}
+
+test "path and output-directory naming helpers match Binwalk layout" {
+    assert path_basename("/a/b/fw.zip") == "fw.zip"
+    assert path_basename("fw.zip") == "fw.zip"
+    assert path_basename("/a/b/") == ""
+    assert extraction_base_path("/tmp/out", "/in/fw.zip") == "/tmp/out/fw.zip"
+    assert extraction_base_path("/tmp/out/", "/in/fw.zip") == "/tmp/out/fw.zip"
+    assert extraction_output_dir("/tmp/out/fw.zip", 0u64) == "/tmp/out/fw.zip.extracted/0"
+    assert extraction_output_dir("/tmp/out/fw.zip", 26u64) == "/tmp/out/fw.zip.extracted/1A"
+    assert extraction_output_dir("/x/y", 255u64) == "/x/y.extracted/FF"
+    assert extraction_output_dir("/x/y", 4096u64) == "/x/y.extracted/1000"
+}
+
+test "has_extractor mirrors extract.blood dispatch arms" {
+    assert has_extractor("zip")
+    assert has_extractor("gzip")
+    assert has_extractor("srecord")
+    assert has_extractor("yaffs")
+    assert !has_extractor("srec")
+    assert !has_extractor("yaffs2")
+    assert !has_extractor("copyright")
+    assert !has_extractor("no_such_signature")
+}
+
+test "extraction status messages and colors match display.rs" {
+    let declined: HitExtraction = HitExtraction { attempted: false, success: false, output_dir: "", do_not_recurse: false }
+    let ok: HitExtraction = HitExtraction { attempted: true, success: true, output_dir: "/o", do_not_recurse: false }
+    let failed: HitExtraction = HitExtraction { attempted: true, success: false, output_dir: "/o", do_not_recurse: false }
+    assert format_extraction_message("copyright", 16u64, declined.clone()) ==
+        "[#] Extraction of copyright data at offset 0x10 declined"
+    assert format_extraction_message("zip", 0u64, ok.clone()) ==
+        "[+] Extraction of zip data at offset 0x0 completed successfully"
+    assert format_extraction_message("lzfse", 26u64, failed.clone()) ==
+        "[-] Extraction of lzfse data at offset 0x1A failed!"
+    assert extraction_ansi(declined) == "\x1b[1;33m"
+    assert extraction_ansi(ok) == "\x1b[1;32m"
+    assert extraction_ansi(failed) == "\x1b[1;31m"
+}
+
+test "format_results_with_extractions inserts status block before footer" {
+    let hs: Vec<Hit> = Vec.new<Hit>()
+    hs.push(Hit { name: "zip", offset: 0u64, size: 32u64, description: "ZIP", confidence: CONF_HIGH })
+    let xs: Vec<HitExtraction> = Vec.new<HitExtraction>()
+    xs.push(HitExtraction { attempted: true, success: true, output_dir: "/o", do_not_recurse: false })
+    let out: str = format_results_with_extractions("/x.bin", hs.view_of(), xs.view_of(), 80u64, false, true)
+    let dash: str = repeat_text("-", 80u64)
+    assert out.contains("ZIP\n${dash}\n[+] Extraction of zip data at offset 0x0 completed successfully\n${dash}\n\n")
+    let colored: str = format_results_with_extractions("/x.bin", hs.view_of(), xs.view_of(), 80u64, true, true)
+    assert colored.contains("\x1b[1;32m[+] Extraction of zip data at offset 0x0 completed successfully\x1b[0m\n")
+    // Without extraction_attempted no status block is added.
+    let plain: str = format_results("/x.bin", hs.view_of(), 80u64, false)
+    assert !plain.contains("[+] Extraction")
+}
+
+test "signature list has exact registry totals and Rust sorted layout" {
+    let entries: Vec<SignatureListEntry> = signature_list_entries()
+    assert entries.len() == 85u64
+    let sorted: Vec<SignatureListEntry> = sorted_signature_list_entries()
+    assert sorted.len() == 85u64
+    assert sorted[0u64].description == "7-zip archive data"
+    let text: str = format_signature_list(sorted.view_of(), 80u64, false)
+    let dash: str = repeat_text("-", 80u64)
+    let header: str = "${pad_to_length("Signature Description", COLUMN1_WIDTH)}${pad_to_length("Signature Name", COLUMN2_WIDTH)}Extraction Utility"
+    assert text.starts_with("${dash}\n${header}\n${dash}\n")
+    assert text.ends_with("${dash}\n\nTotal signatures: 85\nExtractable signatures: 57\n")
+    let zlib_line: str = "${pad_to_length("Zlib compressed file", COLUMN1_WIDTH)}${pad_to_length("zlib", COLUMN2_WIDTH)}Built-in\n"
+    assert text.contains(zlib_line)
+    let colored: str = signature_list_text(80u64, true)
+    assert colored.contains("\x1b[1;94m${dash}\x1b[0m\n")
+    assert colored.contains("\x1b[33mZlib compressed file")
+    assert colored.contains("\x1b[32m7-zip archive data")
+}
+
+test "run -e extracts a stored zip and creates symlink and output tree" {
+    provide {
+        std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess,
+        std.os.Libc, std.sys.Clock.Live, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.PoolTasks
+    } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bw-main-zip")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        let input: str = std.path.join(root.clone(), "sample.zip")
+        let outdir: str = std.path.join(root.clone(), "out")
+        let payload: Vec<u8> = std.bytes.of_str("hello zip payload")
+        let archive: Vec<u8> = mt_zip_one("hello.txt", payload.clone())
+        std.sys.Fs.write(input.clone(), archive)?
+
+        let o: Options = mt_opts(outdir.clone(), input.clone(), true, false, false, "")
+        let rc: u8 = run(o)
+        assert rc == 0u8
+
+        let link_path: str = std.path.join(outdir.clone(), "sample.zip")
+        assert std.sys.Fs.exists(link_path.clone())?
+        let st: std.sys.Stat = std.sys.Fs.stat(link_path)?
+        assert st.kind is std.sys.FileKind.Symlink
+
+        let extracted: str = "${link_path}.extracted/0/hello.txt"
+        let got: Vec<u8> = std.sys.Fs.read(extracted)?
+        assert mt_bytes_eq(got.view_of(), payload.view_of())
+        let stdout: str = std.sys.Stdio.Capture.stdout_text()?
+        assert stdout.contains("[+] Extraction of zip data at offset 0x0 completed successfully")
+        assert stdout.contains("Analyzed 1 file ")
+    }
+}
+
+test "run -e -M declines a whole-file image instead of recursing" {
+    provide {
+        std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess,
+        std.os.Libc, std.sys.Clock.Live, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.PoolTasks
+    } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bw-main-decl")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        let input: str = std.path.join(root.clone(), "i.svg")
+        let outdir: str = std.path.join(root.clone(), "out")
+        let log_path: str = std.path.join(root.clone(), "log.json")
+        std.sys.Fs.write(input.clone(), std.bytes.of_str("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"))?
+
+        assert run(mt_opts(outdir.clone(), input.clone(), true, true, false, log_path.clone())) == 0u8
+        let stdout: str = std.sys.Stdio.Capture.stdout_text()?
+        assert stdout.contains("[#] Extraction of svg data at offset 0x0 declined")
+        assert stdout.contains("Analyzed 1 file ")
+        assert !(std.sys.Fs.exists("${outdir}/i.svg.extracted")?)
+        let js: str = std.sys.Fs.read_text(log_path)?
+        assert js.contains("\"extraction_declined\": true")
+        assert js.contains("\"extractions\": {}")
+
+        // A second run must not mix its results with the first.
+        assert run(mt_opts(outdir, input, true, true, false, "")) == 1u8
+    }
+}
+
+test "run -e -M recursively extracts zip inside zip (matryoshka)" {
+    provide {
+        std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess,
+        std.os.Libc, std.sys.Clock.Live, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.PoolTasks
+    } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bw-main-mat")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        let input: str = std.path.join(root.clone(), "top.zip")
+        let outdir: str = std.path.join(root.clone(), "out")
+        let child_payload: Vec<u8> = std.bytes.of_str("nested-child-data")
+        let inner: Vec<u8> = mt_zip_one("child.txt", child_payload.clone())
+        let outer: Vec<u8> = mt_zip_one("inner.zip", inner.clone())
+        std.sys.Fs.write(input.clone(), outer)?
+
+        let o: Options = mt_opts(outdir.clone(), input.clone(), true, true, false, "")
+        let rc: u8 = run(o)
+        assert rc == 0u8
+
+        let link_path: str = std.path.join(outdir.clone(), "top.zip")
+        let inner_path: str = "${link_path}.extracted/0/inner.zip"
+        let inner_got: Vec<u8> = std.sys.Fs.read(inner_path.clone())?
+        assert mt_bytes_eq(inner_got.view_of(), inner.view_of())
+
+        let child_path: str = "${inner_path}.extracted/0/child.txt"
+        let child_got: Vec<u8> = std.sys.Fs.read(child_path)?
+        assert mt_bytes_eq(child_got.view_of(), child_payload.view_of())
+
+        let stdout: str = std.sys.Stdio.Capture.stdout_text()?
+        assert stdout.contains("Analyzed 3 files ")
+    }
+}
+
+test "run -M without -e does not extract or create extraction directory" {
+    provide {
+        std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess,
+        std.os.Libc, std.sys.Clock.Live, std.sys.Stdio.Capture, std.sys.Random.Live, std.tasks.PoolTasks
+    } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bw-main-monly")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        let input: str = std.path.join(root.clone(), "only.zip")
+        let outdir: str = std.path.join(root.clone(), "out")
+        let archive: Vec<u8> = mt_zip_one("a.txt", std.bytes.of_str("data"))
+        std.sys.Fs.write(input.clone(), archive)?
+
+        let o: Options = mt_opts(outdir.clone(), input.clone(), false, true, false, "")
+        let rc: u8 = run(o)
+        assert rc == 0u8
+        assert !(std.sys.Fs.exists(outdir)?)
+        let stdout: str = std.sys.Stdio.Capture.stdout_text()?
+        assert stdout.contains("ZIP archive")
+        assert !stdout.contains("Extraction of")
+    }
+}

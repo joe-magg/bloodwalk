@@ -1,0 +1,215 @@
+namespace bloodwalk
+
+priv fn t_riff_push_u32le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+}
+
+priv fn t_riff_push_ascii(mut v: Vec<u8>, s: str) {
+    let bs: Vec<u8> = std.bytes.of_str(s)
+    let i: u64 = 0u64
+    while i < bs.len() {
+        v.push(bs[i])
+        i = i + 1u64
+    }
+}
+
+/// Build a Binwalk 3.1.0-shaped RIFF buffer at a 16-byte nonzero offset:
+/// "RIFF", u32 file_size, 4-byte magic2 (3.1.0 requires "WEBP"), 4-byte
+/// chunk field (3.1.0 uses its first 3 bytes as chunk_type), then payload.
+priv fn t_riff_build(magic2: str, chunk4: str, payload_len: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0u64
+    while k < 16u64 {
+        v.push(0x11u8)
+        k = k + 1u64
+    }
+    t_riff_push_ascii(mut v, "RIFF")
+    t_riff_push_u32le(mut v, 8u64 + payload_len)
+    t_riff_push_ascii(mut v, magic2)
+    t_riff_push_ascii(mut v, chunk4)
+    let j: u64 = 0u64
+    while j < payload_len {
+        v.push(0x22u8)
+        j = j + 1u64
+    }
+    v
+}
+
+test "riff magics expose RIFF under registry name riff" {
+    let ms: Vec<Magic> = sig_riff_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "riff"
+    assert m.pat.len() == 4u64
+    assert m.pat[0u64] == 0x52u8
+    assert m.pat[1u64] == 0x49u8
+    assert m.pat[2u64] == 0x46u8
+    assert m.pat[3u64] == 0x46u8
+    assert !m.short
+}
+
+test "riff 3.1.0 parses WEBP/VP8 at nonzero offset" {
+    let buf: Vec<u8> = t_riff_build("WEBP", "VP8 ", 8u64)
+    let r = sig_riff_parse(buf.view_of(), 16u64)
+    let .Some(hit) = r else { assert false; return }
+    assert hit.name == "riff"
+    assert hit.offset == 16u64
+    assert hit.size == 24u64
+    assert hit.description == "RIFF image, encoding type: VP8, total size: 24 bytes"
+    assert hit.confidence == CONF_MED
+}
+
+test "riff 3.1.0 chunk_type comes from bytes 12..15 trimmed" {
+    // "fmt " -> "fmt"
+    let fmt: Vec<u8> = t_riff_build("WEBP", "fmt ", 4u64)
+    let rf = sig_riff_parse(fmt.view_of(), 16u64)
+    let .Some(hf) = rf else { assert false; return }
+    assert hf.size == 20u64
+    assert hf.description == "RIFF image, encoding type: fmt, total size: 20 bytes"
+
+    // 3-byte chunk id covers exactly bytes 12..14; byte 15 ("4") is ignored.
+    let wav: Vec<u8> = t_riff_build("WEBP", "WAV ", 4u64)
+    let rw = sig_riff_parse(wav.view_of(), 16u64)
+    let .Some(hw) = rw else { assert false; return }
+    assert hw.description == "RIFF image, encoding type: WAV, total size: 20 bytes"
+
+    // Leading/trailing whitespace in the 3-byte slice is trimmed.
+    let sp: Vec<u8> = t_riff_build("WEBP", " A ", 4u64)
+    let rs = sig_riff_parse(sp.view_of(), 16u64)
+    let .Some(hs) = rs else { assert false; return }
+    assert hs.description == "RIFF image, encoding type: A, total size: 20 bytes"
+}
+
+test "riff 3.1.0 rejects WAVE and AVI because magic2 must be WEBP" {
+    let wave: Vec<u8> = t_riff_build("WAVE", "fmt ", 8u64)
+    assert sig_riff_parse(wave.view_of(), 16u64) is .None
+    let avi: Vec<u8> = t_riff_build("AVI ", "LIST", 8u64)
+    assert sig_riff_parse(avi.view_of(), 16u64) is .None
+    // Same bytes with WEBP magic2 parse (chunk_type is from 12..15).
+    let webp: Vec<u8> = t_riff_build("WEBP", "fmt ", 8u64)
+    let r = sig_riff_parse(webp.view_of(), 16u64)
+    assert r is .Some { .. }
+}
+
+test "riff 3.1.0 size is file_size + 8 and not bounds-checked" {
+    // 16-byte header only, file_size claims 100 -> total 108.
+    let v: Vec<u8> = Vec.new<u8>()
+    t_riff_push_ascii(mut v, "RIFF")
+    t_riff_push_u32le(mut v, 100u64)
+    t_riff_push_ascii(mut v, "WEBP")
+    t_riff_push_ascii(mut v, "VP8 ")
+    let r = sig_riff_parse(v.view_of(), 0u64)
+    let .Some(h) = r else { assert false; return }
+    assert h.size == 108u64
+    assert h.description == "RIFF image, encoding type: VP8, total size: 108 bytes"
+}
+
+test "riff 3.1.0 rejects bad magic, bad UTF-8, truncation and garbage" {
+    let buf: Vec<u8> = t_riff_build("WEBP", "VP8 ", 8u64)
+    // Wrong magic1 (RIFX).
+    let bad_magic: Vec<u8> = t_riff_build("WEBP", "VP8 ", 8u64)
+    bad_magic[16u64] = 0x58u8
+    assert sig_riff_parse(bad_magic.view_of(), 16u64) is .None
+    // Wrong magic2 (WAVE).
+    let bad_magic2: Vec<u8> = t_riff_build("WAVE", "VP8 ", 8u64)
+    assert sig_riff_parse(bad_magic2.view_of(), 16u64) is .None
+    // Invalid UTF-8 in the 3-byte chunk_type slice (byte 12 of header).
+    let bad_utf8: Vec<u8> = t_riff_build("WEBP", "VP8 ", 8u64)
+    bad_utf8[28u64] = 0xffu8
+    assert sig_riff_parse(bad_utf8.view_of(), 16u64) is .None
+
+    // Prefix sweep at every length: fewer than 16 header bytes -> None;
+    // once the 16-byte header is complete the declared payload is not needed.
+    let n: u64 = buf.len()
+    let cut: u64 = 0u64
+    while cut < n {
+        let p: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < cut {
+            p.push(buf[i])
+            i = i + 1u64
+        }
+        if cut < 32u64 {
+            assert sig_riff_parse(p.view_of(), 16u64) is .None
+        } else {
+            let r = sig_riff_parse(p.view_of(), 16u64)
+            let .Some(h) = r else { assert false; return }
+            assert h.offset == 16u64
+            assert h.size == 24u64
+            assert h.description == "RIFF image, encoding type: VP8, total size: 24 bytes"
+        }
+        cut = cut + 1u64
+    }
+    // Full valid buffer parses.
+    let full = sig_riff_parse(buf.view_of(), 16u64)
+    assert full is .Some { .. }
+
+    // Explicitly verify 12- and 15-byte headers are rejected (16 required).
+    let h12: Vec<u8> = Vec.new<u8>()
+    t_riff_push_ascii(mut h12, "RIFF")
+    t_riff_push_u32le(mut h12, 4u64)
+    t_riff_push_ascii(mut h12, "WEBP")
+    assert sig_riff_parse(h12.view_of(), 0u64) is .None
+    let h15: Vec<u8> = Vec.new<u8>()
+    t_riff_push_ascii(mut h15, "RIFF")
+    t_riff_push_u32le(mut h15, 4u64)
+    t_riff_push_ascii(mut h15, "WEBPVP8")
+    assert sig_riff_parse(h15.view_of(), 0u64) is .None
+
+    // Garbage and empty buffers.
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_riff_parse(empty.view_of(), 0u64) is .None
+    let junk: Vec<u8> = Vec.new<u8>()
+    let j: u64 = 0u64
+    while j < 64u64 {
+        junk.push(0x55u8)
+        j = j + 1u64
+    }
+    assert sig_riff_parse(junk.view_of(), 0u64) is .None
+    // Huge offset must not overflow.
+    assert sig_riff_parse(buf.view_of(), 18446744073709551615u64) is .None
+}
+
+test "riff 3.1.0 trims Unicode whitespace like Rust str::trim" {
+    // Bytes 12..15 = C2 A0 41 ("\u00A0A") -> Rust trim removes the NBSP.
+    let nbsp: Vec<u8> = Vec.new<u8>()
+    t_riff_push_ascii(mut nbsp, "RIFF")
+    t_riff_push_u32le(mut nbsp, 9u64)
+    t_riff_push_ascii(mut nbsp, "WEBP")
+    nbsp.push(0xc2u8)
+    nbsp.push(0xa0u8)
+    nbsp.push(0x41u8)
+    nbsp.push(0x78u8)
+    let r1 = sig_riff_parse(nbsp.view_of(), 0u64)
+    let .Some(h1) = r1 else { assert false; return }
+    assert h1.size == 17u64
+    assert h1.description == "RIFF image, encoding type: A, total size: 17 bytes"
+
+    // Bytes 12..15 = E3 80 80 (U+3000) -> trims to empty.
+    let ideo: Vec<u8> = Vec.new<u8>()
+    t_riff_push_ascii(mut ideo, "RIFF")
+    t_riff_push_u32le(mut ideo, 9u64)
+    t_riff_push_ascii(mut ideo, "WEBP")
+    ideo.push(0xe3u8)
+    ideo.push(0x80u8)
+    ideo.push(0x80u8)
+    ideo.push(0x78u8)
+    let r2 = sig_riff_parse(ideo.view_of(), 0u64)
+    let .Some(h2) = r2 else { assert false; return }
+    assert h2.description == "RIFF image, encoding type: , total size: 17 bytes"
+
+    // Internal whitespace is preserved: " A " with "B" ignored? bytes 12..15
+    // are " A " -> trims to "A"; "A B" -> stays "A B".
+    let inner: Vec<u8> = Vec.new<u8>()
+    t_riff_push_ascii(mut inner, "RIFF")
+    t_riff_push_u32le(mut inner, 9u64)
+    t_riff_push_ascii(mut inner, "WEBP")
+    t_riff_push_ascii(mut inner, "A B")
+    inner.push(0x78u8)
+    let r3 = sig_riff_parse(inner.view_of(), 0u64)
+    let .Some(h3) = r3 else { assert false; return }
+    assert h3.description == "RIFF image, encoding type: A B, total size: 17 bytes"
+}

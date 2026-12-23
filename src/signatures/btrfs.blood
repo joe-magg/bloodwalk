@@ -1,0 +1,89 @@
+/// BTRFS: port of binwalk signatures/btrfs.rs (+ structures/btrfs.rs).
+///
+/// Registration in Binwalk magic.rs: `btrfs`, short=false, magic_offset=0,
+/// magic "_BHRfS_M" (at +0x10040 from the start of the BTRFS filesystem).
+/// The scanner reports the magic match offset; the parser rewinds by
+/// 0x10040 so that the superblock starts at file offset `start`.
+///
+/// Validation mirrors `parse_btrfs_header`:
+/// - The file slice from `start` must contain the full 4 KiB superblock
+///   window [0x10000, 0x11000) (all other bytes before it are not part of
+///   the superblock).
+/// - header_checksum (u32 LE at superblock +0) must equal CRC-32C over
+///   superblock bytes +0x20..+0x1000 (4064 bytes). The crate's `crc32c`
+///   is standard CRC-32C (Castagnoli, poly 0x82F63B78, init 0xFFFFFFFF,
+///   final xor 0xFFFFFFFF; check("123456789") = 0xE3069283). reader.blood has
+///   no CRC-32C helper, so it is implemented privately here.
+/// - The structure parser also requires the 160-byte field block (all inside
+///   the 4 KiB window already checked).
+///
+/// Size: total_bytes (u64 LE at superblock +0x70). Description:
+/// "BTRFS file system, node size: ..., sector size: ..., leaf size: ...,
+/// stripe size: ..., bytes used: ..., total size: ... bytes".
+/// Confidence: CONFIDENCE_MEDIUM.
+namespace bloodwalk
+
+priv fn sig_btrfs_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+pub fn sig_btrfs_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("btrfs", sig_btrfs_bytes([
+        0x5fu8, 0x42u8, 0x48u8, 0x52u8, 0x66u8, 0x53u8, 0x5fu8, 0x4du8,
+    ])))
+    t
+}
+
+/// Standard CRC-32C (Castagnoli), matching the `crc32c` crate used by Rust.
+priv fn sig_btrfs_crc32c(data: [u8], off: u64, n: u64) -> u64 {
+    if !has_bytes(data, off, n) { return 0u64 }
+    let crc: u64 = 4294967295u64
+    let i: u64 = 0u64
+    while i < n {
+        crc = crc ^ data[off + i].to_u64()
+        let k: u64 = 0u64
+        while k < 8u64 {
+            if (crc & 1u64) == 1u64 {
+                crc = (crc / 2u64) ^ 2197175160u64
+            } else {
+                crc = crc / 2u64
+            }
+            k = k + 1u64
+        }
+        i = i + 1u64
+    }
+    crc ^ 4294967295u64
+}
+
+pub fn sig_btrfs_parse(data: [u8], off: u64) -> Option<Hit> {
+    // Offset of the superblock magic bytes in a BTRFS image.
+    if off < 0x10040u64 { return .None }
+    if off > data.len() { return .None }
+    let start: u64 = off - 0x10040u64
+
+    // Rust slices file_data[start..][0x10000..0x11000]: the full 4 KiB
+    // superblock must be present at start + 0x10000.
+    if !has_bytes(data, start, 0x11000u64) { return .None }
+
+    let sb: u64 = start + 0x10000u64
+    let .Some(header_checksum) = get_u32le(data, sb) else { return .None }
+
+    // CRC over btrfs_header_data[0x20..] (0x1000 - 0x20 = 0xFE0 bytes).
+    let computed: u64 = sig_btrfs_crc32c(data, sb + 0x20u64, 0xFE0u64)
+    if header_checksum != computed { return .None }
+
+    let .Some(total_bytes) = get_u64le(data, sb + 0x70u64) else { return .None }
+    let .Some(bytes_used) = get_u64le(data, sb + 0x78u64) else { return .None }
+    let .Some(sector_size) = get_u32le(data, sb + 0x90u64) else { return .None }
+    let .Some(node_size) = get_u32le(data, sb + 0x94u64) else { return .None }
+    let .Some(leaf_size) = get_u32le(data, sb + 0x98u64) else { return .None }
+    let .Some(stripe_size) = get_u32le(data, sb + 0x9cu64) else { return .None }
+
+    let desc: str = "BTRFS file system, node size: ${node_size}, sector size: ${sector_size}, leaf size: ${leaf_size}, stripe size: ${stripe_size}, bytes used: ${bytes_used}, total size: ${total_bytes} bytes"
+    .Some(Hit {
+        name: "btrfs",
+        offset: start,
+        size: total_bytes,
+        description: desc,
+        confidence: CONF_MED,
+    })
+}

@@ -1,0 +1,10 @@
+/// Internal XZ extractor: binwalk 3.1.0 maps the xz signature to the same
+/// internal lzma extractor (extractors/lzma.rs), which auto-detects the stream
+/// at the hit offset. `size` is the exact consumed stream length and output is
+/// written to `outdir/decompressed.bin`.
+namespace bloodwalk
+
+pub fn ext_xz(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+    let _ = size
+    ext_lzma(data, off, 0u64, outdir, dry)
+}

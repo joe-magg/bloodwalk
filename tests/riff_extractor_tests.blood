@@ -1,0 +1,118 @@
+/// Tests for extractors/riff.blood (Binwalk 3.1.0 semantics: WEBP magic +
+/// 3-byte chunk_type at 12..15, output naming based on chunk_type).
+namespace bloodwalk
+
+priv fn extrif_push_u32le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+}
+
+/// Build prefix + 3.1.0 RIFF header ("RIFF", file_size, magic2, chunk4) +
+/// payload. file_size = 8 + payload_len, so total size = 16 + payload_len.
+priv fn extrif_build(prefix: u64, magic2: str, chunk4: str, payload_len: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let p: u64 = 0u64
+    while p < prefix { v.push(0x77u8); p = p + 1u64 }
+    for b in std.bytes.of_str("RIFF").view_of() { v.push(b) }
+    extrif_push_u32le(mut v, 8u64 + payload_len)
+    for b in std.bytes.of_str(magic2).view_of() { v.push(b) }
+    for b in std.bytes.of_str(chunk4).view_of() { v.push(b) }
+    let j: u64 = 0u64
+    while j < payload_len {
+        v.push((0x30u64 + (j % 10u64)).to_u8())
+        j = j + 1u64
+    }
+    v
+}
+
+test "ext_riff dry reports total size and do_not_recurse without writing" {
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = extrif_build(4u64, "WEBP", "VP8 ", 8u64)
+        let r: ExtrResult = ext_riff(buf.view_of(), 4u64, 0u64, "/out", true)
+        assert r.success
+        assert r.size == 24u64
+        assert r.do_not_recurse
+        assert r.out_dir == "/out"
+        assert !(std.sys.Fs.exists("/out/video.wav")?)
+        assert !(std.sys.Fs.exists("/out/image.riff")?)
+    }
+}
+
+test "ext_riff wet carves accepted WEBP to image.riff" {
+    provide { std.sys.MemFs } {
+        let webp: Vec<u8> = extrif_build(4u64, "WEBP", "VP8 ", 8u64)
+        let rw: ExtrResult = ext_riff(webp.view_of(), 4u64, 0u64, "/wout", false)
+        assert rw.success
+        assert rw.size == 24u64
+        assert rw.do_not_recurse
+        let wd: Vec<u8> = std.sys.Fs.read("/wout/image.riff")?
+        assert wd.len() == 24u64
+        let t: str = try { std.bytes.to_str(wd.view_of()[0u64..4u64])? } catch { std.Malformed { .. } => "" }
+        assert t == "RIFF"
+        assert !(std.sys.Fs.exists("/wout/video.wav")?)
+
+        // chunk_type "WAV" (3 bytes) is not "WAVE", so it also goes to image.riff.
+        let wav3: Vec<u8> = extrif_build(0u64, "WEBP", "WAV ", 4u64)
+        let r3: ExtrResult = ext_riff(wav3.view_of(), 0u64, 0u64, "/aout", false)
+        assert r3.success
+        assert r3.size == 20u64
+        let ad: Vec<u8> = std.sys.Fs.read("/aout/image.riff")?
+        assert ad.len() == 20u64
+        assert !(std.sys.Fs.exists("/aout/video.wav")?)
+    }
+}
+
+test "ext_riff rejects non-WEBP RIFF (WAVE/AVI) in dry and wet modes" {
+    provide { std.sys.MemFs } {
+        let wave: Vec<u8> = extrif_build(4u64, "WAVE", "fmt ", 8u64)
+        assert !ext_riff(wave.view_of(), 4u64, 0u64, "/waveout", true).success
+        let rwave: ExtrResult = ext_riff(wave.view_of(), 4u64, 0u64, "/waveout", false)
+        assert !rwave.success
+        assert rwave.size == 0u64
+        assert !(std.sys.Fs.exists("/waveout/video.wav")?)
+        assert !(std.sys.Fs.exists("/waveout/image.riff")?)
+
+        let avi: Vec<u8> = extrif_build(0u64, "AVI ", "LIST", 6u64)
+        assert !ext_riff(avi.view_of(), 0u64, 0u64, "/aviout", true).success
+        assert !ext_riff(avi.view_of(), 0u64, 0u64, "/aviout", false).success
+        assert !(std.sys.Fs.exists("/aviout/image.riff")?)
+    }
+}
+
+test "ext_riff wet fails when declared size exceeds input while dry succeeds" {
+    provide { std.sys.MemFs } {
+        // 16-byte header declares file_size=100 -> total 108, only 16 bytes exist.
+        let raw: Vec<u8> = extrif_build(2u64, "WEBP", "VP8 ", 0u64)
+        raw[2u64 + 4u64] = 0x64u8
+        raw[2u64 + 5u64] = 0x00u8
+        raw[2u64 + 6u64] = 0x00u8
+        raw[2u64 + 7u64] = 0x00u8
+        let ry: ExtrResult = ext_riff(raw.view_of(), 2u64, 0u64, "/dout", true)
+        assert ry.success
+        assert ry.size == 108u64
+        let rn: ExtrResult = ext_riff(raw.view_of(), 2u64, 0u64, "/wout2", false)
+        assert !rn.success
+        assert rn.size == 108u64
+        assert rn.do_not_recurse
+        assert !(std.sys.Fs.exists("/wout2/image.riff")?)
+    }
+}
+
+test "ext_riff rejects bad magic, bad magic2, bad UTF-8 and truncation" {
+    provide { std.sys.MemFs } {
+        let bad: Vec<u8> = extrif_build(0u64, "WEBP", "VP8 ", 4u64)
+        bad[0u64] = 0x58u8 // RIFX
+        assert !ext_riff(bad.view_of(), 0u64, 0u64, "/out", true).success
+        let badw: Vec<u8> = extrif_build(0u64, "WAVE", "fmt ", 4u64)
+        assert !ext_riff(badw.view_of(), 0u64, 0u64, "/out", true).success
+        let badu: Vec<u8> = extrif_build(0u64, "WEBP", "VP8 ", 4u64)
+        badu[12u64] = 0xffu8 // chunk_type slice byte 0
+        assert !ext_riff(badu.view_of(), 0u64, 0u64, "/out", true).success
+        // 12-byte header is not enough for 3.1.0's 16-byte structure.
+        let tiny: Vec<u8> = [0x52u8, 0x49u8, 0x46u8, 0x46u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x57u8, 0x45u8, 0x42u8, 0x50u8]
+        assert !ext_riff(tiny.view_of(), 0u64, 0u64, "/out", true).success
+        assert !ext_riff(tiny.view_of(), 18446744073709551615u64, 0u64, "/out", true).success
+    }
+}

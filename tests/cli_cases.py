@@ -1,0 +1,99 @@
+"""Command-line behaviour: output text, exit codes, files, JSON and entropy logs."""
+import json, os, re, shutil, subprocess, tempfile
+import harness as H
+
+C = os.path.join(H.SAMPLES, "corpus")
+GZ, ZIP, TAR, ELF, PNG = (os.path.join(C, n) for n in ("gzip.gz", "zipdeflate.zip", "tarball.tar", "elf_sysbin.bin", "png.png"))
+
+# Arguments, then the exit codes (bloodwalk, oracle) when they differ on purpose.
+SAME = [
+    ([ZIP],), ([ELF],), (["-Me", ELF],), (["-e", PNG],), (["-e", "-C", "out", GZ],), (["-q", GZ],),
+    ([GZ, "-y", "GZIP"],), ([GZ, "-x", "gzip,zip"],), (["-a", GZ],), (["-t4", GZ],), (["--", GZ],),
+    (["-L"],), (["-qL"],), (["-E", GZ],), (["-eM", ZIP],), (["--search-all", "--quiet", GZ],),
+    (["--bad", GZ],), (["-x", "a", "-y", "b", GZ],), (["-eE", GZ],), (["-q", "-q", GZ],), ([GZ, ZIP],),
+    (["-t", "0", GZ], 2, 101), ([], 2, 101), (["-y", "gzip", GZ], 2, 101), (["nonexistent"], 1, 0),
+]
+
+
+def once(tool, args, env):
+    """(exit code, stdout without the elapsed time, files left behind)."""
+    d = os.path.realpath(tempfile.mkdtemp(prefix="bwt-"))
+    try:
+        p = subprocess.run([tool, *args], cwd=d, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, env={**os.environ, **env})
+        files = sorted(os.path.relpath(os.path.join(r, n), d) for r, ds, fs in os.walk(d) for n in ds + fs)
+        out = re.sub(r"in [\d.]+ (milli)?seconds", "in TIME", p.stdout).replace(d, "<dir>")
+        if any("M" in x for x in args if x.startswith("-")):
+            out = re.sub(r"Analyzed \d+ files?", "Analyzed N", out)  # the oracle miscounts
+        return p.returncode, out, files, p.stderr
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def same(tool, args, env, codes):
+    mine = once(tool, args, env)
+    if codes and mine[0] != codes[0]:
+        return "FAIL", [f"  exit {mine[0]}, expected {codes[0]}"]
+    if mine[0] and not mine[3]:
+        return "FAIL", ["  failed without a message on stderr"]
+    for _ in range(8):  # the oracle can lose results
+        ref = once(H.REF, args, env)
+        if mine[1:3] == ref[1:3] and (codes or mine[0] == ref[0]):
+            return "ok", []
+    return "DIFF", [f"  exit {ref[0]} vs {mine[0]}", f"  files ref={ref[2]} mine={mine[2]}"] + [
+        f"  {x!r} vs {y!r}" for x, y in zip(ref[1].splitlines(), mine[1].splitlines()) if x != y]
+
+
+def log_text(tool, args, script=None):
+    d = os.path.realpath(tempfile.mkdtemp(prefix="bwt-"))
+    try:
+        subprocess.run([tool, "-q", "-l", "log", *args], cwd=d, capture_output=True, timeout=30)
+        with open(os.path.join(d, "log")) as f:
+            return re.sub(r'"[0-9a-f]{8}-[0-9a-f-]{27}"', '"ID"', f.read()).replace(d, "<dir>")
+    except FileNotFoundError:
+        return None
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def same_log(tool, args):
+    mine = log_text(tool, args)
+    for _ in range(8):
+        if mine == log_text(H.REF, args):
+            return "ok", []
+    return "DIFF", ["  logs differ"]
+
+
+def recursive_log(tool):
+    log = json.loads(log_text(tool, ["-eM", TAR]))
+    return ("ok", []) if len(log) == 3 else ("FAIL", [f"  {len(log)} entries, expected 3"])
+
+
+def stdin(tool):
+    d = tempfile.mkdtemp(prefix="bwt-")
+    try:
+        with open(ZIP, "rb") as f:
+            subprocess.run([tool, "-q", "--stdin", "-e"], cwd=d, stdin=f, capture_output=True, timeout=30)
+        got = sorted(os.listdir(os.path.join(d, "extractions/stdin.extracted/0")))
+        return ("ok", []) if got == ["data.bin", "hello.txt"] else ("FAIL", [f"  extracted {got}"])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def threads(tool):
+    """Output and extracted files must not depend on the number of threads."""
+    fw = sorted(os.listdir(os.path.join(H.SAMPLES, "firmware")))[0]
+    args = ["-eM", os.path.join(H.SAMPLES, "firmware", fw)]
+    runs = [once(tool, ["-t", n, *args], {})[:3] for n in ("1", "3", "16", "16")]
+    return ("ok", []) if all(r == runs[0] for r in runs) else ("FAIL", ["  results depend on --threads"])
+
+
+def cases(tool):
+    for args, *codes in SAME:
+        yield " ".join(os.path.basename(x) for x in args) or "(no arguments)", lambda a=args, c=codes: same(tool, a, {}, c)
+    for args in ([ELF], ["-e", ELF], ["-L"]):
+        yield "in color: " + os.path.basename(args[-1]), lambda a=args: same(tool, a, {"CLICOLOR_FORCE": "1"}, [])
+    for args in ([ZIP], ["-e", ZIP], ["-e", PNG], ["-E", ELF]):
+        yield "log of " + " ".join(os.path.basename(x) for x in args), lambda a=args: same_log(tool, a)
+    yield "recursive log is valid JSON", lambda: recursive_log(tool)
+    yield "--stdin -e", lambda: stdin(tool)
+    yield "any number of threads", lambda: threads(tool)

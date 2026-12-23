@@ -1,0 +1,60 @@
+/// OpenSSL encryption ("Salted__"): port of binwalk signatures/openssl.rs
+/// (+ structures/openssl.rs).
+///
+/// The header structure parsed by 3.1.0 is big-endian u32 magic followed by
+/// big-endian u64 salt: only 12 bytes total. Because the scanner matches the
+/// 8-byte "Salted__" text, the parsed salt actually begins 4 bytes into it.
+/// No salt value is rejected. Confidence is CONFIDENCE_LOW, raised to
+/// CONFIDENCE_MEDIUM at offset 0. Size is 0 (filled by the scan post-pass).
+/// Description: "OpenSSL encryption, salt: 0x<HEX>".
+namespace bloodwalk
+
+pub fn sig_openssl_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("openssl", std.bytes.of_str("Salted__")))
+    t
+}
+
+priv fn openssl_hex_nibble(n: u64) -> u8 {
+    if n < 10u64 { (48u64 + n).to_u8() } else { (55u64 + n).to_u8() }
+}
+
+/// Format like Rust "{:#X}": "0x" prefix, uppercase, no leading zeros.
+priv fn openssl_hex(v: u64) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_byte(0x30u8)
+    out.push_byte(0x78u8)
+    if v == 0u64 {
+        out.push_byte(0x30u8)
+        return try { out.to_str()? } catch { std.Malformed { .. } => "0x0" }
+    }
+    let started: bool = false
+    let shift: u64 = 64u64
+    while shift > 0u64 {
+        shift = shift - 4u64
+        let nib: u64 = (v >> shift) & 15u64
+        if nib != 0u64 || started {
+            started = true
+            out.push_byte(openssl_hex_nibble(nib))
+        }
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => "0x0" }
+}
+
+pub fn sig_openssl_parse(data: [u8], off: u64) -> Option<Hit> {
+    // Scanner only calls this after matching "Salted__"; re-check for direct
+    // calls. 3.1.0's structure is magic u32 + salt u64 = 12 bytes.
+    if !starts_with(data, off, std.bytes.of_str("Salted__").view_of()) { return .None }
+    if !has_bytes(data, off, 12u64) { return .None }
+    let .Some(salt) = get_u64be(data, off + 4u64) else { return .None }
+
+    let confidence: u64 = if off == 0u64 { CONF_MED } else { CONF_LOW }
+    let description: str = "OpenSSL encryption, salt: ${openssl_hex(salt)}"
+    .Some(Hit {
+        name: "openssl",
+        offset: off,
+        size: 0u64,
+        description: description,
+        confidence: confidence,
+    })
+}

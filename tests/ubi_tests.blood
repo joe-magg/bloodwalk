@@ -1,0 +1,417 @@
+/// Tests for the UBI and UBIFS signature parsers (hand-built headers).
+namespace bloodwalk
+
+priv fn ubi_t_buf(n: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0
+    while i < n {
+        v.push(0u8)
+        i = i + 1u64
+    }
+    v
+}
+
+priv fn ubi_t_put_u32le(mut v: Vec<u8>, off: u64, val: u64) {
+    v[off] = (val & 255u64).to_u8()
+    v[off + 1u64] = ((val >> 8u64) & 255u64).to_u8()
+    v[off + 2u64] = ((val >> 16u64) & 255u64).to_u8()
+    v[off + 3u64] = ((val >> 24u64) & 255u64).to_u8()
+}
+
+priv fn ubi_t_put_u32be(mut v: Vec<u8>, off: u64, val: u64) {
+    v[off] = ((val >> 24u64) & 255u64).to_u8()
+    v[off + 1u64] = ((val >> 16u64) & 255u64).to_u8()
+    v[off + 2u64] = ((val >> 8u64) & 255u64).to_u8()
+    v[off + 3u64] = (val & 255u64).to_u8()
+}
+
+priv fn ubi_t_crc(data: [u8], off: u64, n: u64) -> u64 {
+    crc32(data, off, n) ^ 4294967295u64
+}
+
+/// UBIFS superblock: 4096 bytes from `base`, little-endian fields, valid CRC.
+priv fn ubifs_t_valid(base: u64, leb_size: u64, leb_count: u64) -> Vec<u8> {
+    let v: Vec<u8> = ubi_t_buf(base + 4096u64)
+    let i: u64 = 0
+    while i < base {
+        v[i] = 0x55u8
+        i = i + 1u64
+    }
+    // Magic 31 18 10 06 (LE u32 0x06101831).
+    v[base] = 0x31u8
+    v[base + 1u64] = 0x18u8
+    v[base + 2u64] = 0x10u8
+    v[base + 3u64] = 0x06u8
+    v[base + 20u64] = 6u8   // node_type: superblock
+    v[base + 21u64] = 1u8   // group_type <= 2
+    ubi_t_put_u32le(mut v, base + 36u64, leb_size)
+    ubi_t_put_u32le(mut v, base + 40u64, leb_count)
+    // CRC over bytes [8..4096) relative to superblock start.
+    let c: u64 = ubi_t_crc(v.view_of(), base + 8u64, 4088u64)
+    ubi_t_put_u32le(mut v, base + 4u64, c)
+    v
+}
+
+/// Write a 64-byte valid UBI volume header at `pos`.
+priv fn ubi_t_put_volume(mut v: Vec<u8>, pos: u64) {
+    v[pos] = 0x55u8
+    v[pos + 1u64] = 0x42u8
+    v[pos + 2u64] = 0x49u8
+    v[pos + 3u64] = 0x21u8
+    v[pos + 4u64] = 0x01u8
+    // padding fields at +16, +36, +48, +56 remain zero
+    let c: u64 = ubi_t_crc(v.view_of(), pos, 60u64)
+    ubi_t_put_u32be(mut v, pos + 60u64, c)
+}
+
+/// Minimal valid UBI image at `base`: EC header + three valid volume headers
+/// at relative offsets 128/256/384. LEB distance is 128 (twice), block_count
+/// is 3, so reported image size = 3 * 128 = 384.
+priv fn ubi_t_valid(base: u64) -> Vec<u8> {
+    let v: Vec<u8> = ubi_t_buf(base + 448u64)
+    let i: u64 = 0
+    while i < base {
+        v[i] = 0xeeu8
+        i = i + 1u64
+    }
+    // EC header (big endian): "UBI#" + version 1.
+    v[base] = 0x55u8
+    v[base + 1u64] = 0x42u8
+    v[base + 2u64] = 0x49u8
+    v[base + 3u64] = 0x23u8
+    v[base + 4u64] = 0x01u8
+    ubi_t_put_u32be(mut v, base + 16u64, 64u64) // volume_id_header_offset
+    ubi_t_put_u32be(mut v, base + 20u64, 64u64) // data_offset
+    let c: u64 = ubi_t_crc(v.view_of(), base, 60u64)
+    ubi_t_put_u32be(mut v, base + 60u64, c)
+    ubi_t_put_volume(mut v, base + 128u64)
+    ubi_t_put_volume(mut v, base + 256u64)
+    ubi_t_put_volume(mut v, base + 384u64)
+    v
+}
+
+test "ubi and ubifs register their expected magic patterns" {
+    let mu: Vec<Magic> = sig_ubi_magics()
+    assert mu.len() == 1u64
+    assert mu[0u64].name == "ubi"
+    assert mu[0u64].short == false
+    assert mu[0u64].pat.len() == 8u64
+    assert mu[0u64].pat[0] == 0x55u8 && mu[0u64].pat[1] == 0x42u8
+    assert mu[0u64].pat[2] == 0x49u8 && mu[0u64].pat[3] == 0x23u8
+    assert mu[0u64].pat[4] == 0x01u8 && mu[0u64].pat[5] == 0x00u8
+    assert mu[0u64].pat[6] == 0x00u8 && mu[0u64].pat[7] == 0x00u8
+
+    let mf: Vec<Magic> = sig_ubifs_magics()
+    assert mf.len() == 1u64
+    assert mf[0u64].name == "ubifs"
+    assert mf[0u64].short == false
+    assert mf[0u64].pat.len() == 4u64
+    assert mf[0u64].pat[0] == 0x31u8 && mf[0u64].pat[1] == 0x18u8
+    assert mf[0u64].pat[2] == 0x10u8 && mf[0u64].pat[3] == 0x06u8
+}
+
+test "ubifs minimal valid superblock at nonzero offset parses" {
+    let base: u64 = 13u64
+    let v: Vec<u8> = ubifs_t_valid(base, 4096u64, 2u64)
+    match sig_ubifs_parse(v.view_of(), base) {
+        .Some(h) => {
+            assert h.name == "ubifs"
+            assert h.offset == base
+            assert h.size == 8192u64
+            assert h.confidence == CONF_HIGH
+            assert h.description == "UBIFS image, total size: 8192 bytes"
+        }
+        .None => { assert false }
+    }
+}
+
+test "ubifs rejects bad CRC, fields and truncation" {
+    let base: u64 = 13u64
+
+    // Bad stored CRC.
+    let bad_crc: Vec<u8> = ubifs_t_valid(base, 4096u64, 2u64)
+    bad_crc[base + 4u64] = bad_crc[base + 4u64] ^ 1u8
+    assert sig_ubifs_parse(bad_crc.view_of(), base) is .None
+
+    // Corrupt byte inside the CRC-covered span.
+    let bad_span: Vec<u8> = ubifs_t_valid(base, 4096u64, 2u64)
+    bad_span[base + 2000u64] = 0x01u8
+    assert sig_ubifs_parse(bad_span.view_of(), base) is .None
+
+    // Bad magic (guard).
+    let bad_magic: Vec<u8> = ubifs_t_valid(base, 4096u64, 2u64)
+    bad_magic[base] = 0x00u8
+    assert sig_ubifs_parse(bad_magic.view_of(), base) is .None
+
+    // node_type must be 6.
+    let bad_type: Vec<u8> = ubifs_t_valid(base, 4096u64, 2u64)
+    bad_type[base + 20u64] = 7u8
+    assert sig_ubifs_parse(bad_type.view_of(), base) is .None
+
+    // group_type must be <= 2.
+    let bad_group: Vec<u8> = ubifs_t_valid(base, 4096u64, 2u64)
+    bad_group[base + 21u64] = 3u8
+    assert sig_ubifs_parse(bad_group.view_of(), base) is .None
+
+    // padding1 (u32 LE at +22) must be zero.
+    let bad_pad1: Vec<u8> = ubifs_t_valid(base, 4096u64, 2u64)
+    bad_pad1[base + 22u64] = 1u8
+    assert sig_ubifs_parse(bad_pad1.view_of(), base) is .None
+
+    // padding2 (u16 LE at +86) must be zero.
+    let bad_pad2: Vec<u8> = ubifs_t_valid(base, 4096u64, 2u64)
+    bad_pad2[base + 86u64] = 1u8
+    assert sig_ubifs_parse(bad_pad2.view_of(), base) is .None
+
+    // Truncated by one byte from the 4096-byte CRC span.
+    let v: Vec<u8> = ubifs_t_valid(base, 4096u64, 2u64)
+    let all: [u8] = v.view_of()
+    assert sig_ubifs_parse(all[0u64..base + 4095u64], base) is .None
+
+    // Offset at/past EOF.
+    assert sig_ubifs_parse(all, all.len()) is .None
+    assert sig_ubifs_parse(all, all.len() + 9u64) is .None
+}
+
+test "ubifs every truncated prefix returns None without trapping" {
+    let base: u64 = 13u64
+    let v: Vec<u8> = ubifs_t_valid(base, 4096u64, 2u64)
+    let all: [u8] = v.view_of()
+    let full: u64 = base + 4096u64
+    let n: u64 = 0
+    while n <= all.len() {
+        let r: Option<Hit> = sig_ubifs_parse(all[0u64..n], base)
+        if n < full {
+            assert r is .None
+        } else {
+            assert r is .Some(_)
+        }
+        n = n + 1u64
+    }
+    assert n == all.len() + 1u64
+}
+
+test "ubi minimal valid image at nonzero offset parses" {
+    let base: u64 = 9u64
+    let v: Vec<u8> = ubi_t_valid(base)
+    match sig_ubi_parse(v.view_of(), base) {
+        .Some(h) => {
+            assert h.name == "ubi"
+            assert h.offset == base
+            assert h.size == 384u64
+            assert h.confidence == CONF_HIGH
+            assert h.description == "UBI image, version: 1, image size: 384 bytes"
+        }
+        .None => { assert false }
+    }
+}
+
+test "ubi rejects bad CRC, bad magic and invalid offsets" {
+    let base: u64 = 9u64
+
+    // Bad EC header CRC.
+    let bad_crc: Vec<u8> = ubi_t_valid(base)
+    bad_crc[base + 60u64] = bad_crc[base + 60u64] ^ 1u8
+    assert sig_ubi_parse(bad_crc.view_of(), base) is .None
+
+    // Bad magic with recomputed CRC (guard).
+    let bad_magic: Vec<u8> = ubi_t_valid(base)
+    bad_magic[base] = 0x00u8
+    let c1: u64 = ubi_t_crc(bad_magic.view_of(), base, 60u64)
+    ubi_t_put_u32be(mut bad_magic, base + 60u64, c1)
+    assert sig_ubi_parse(bad_magic.view_of(), base) is .None
+
+    // data_offset must be >= 64 (recompute CRC so offset check is exercised).
+    let bad_off: Vec<u8> = ubi_t_valid(base)
+    ubi_t_put_u32be(mut bad_off, base + 20u64, 63u64)
+    let c2: u64 = ubi_t_crc(bad_off.view_of(), base, 60u64)
+    ubi_t_put_u32be(mut bad_off, base + 60u64, c2)
+    assert sig_ubi_parse(bad_off.view_of(), base) is .None
+
+    // volume_id_header_offset must be >= 64.
+    let bad_vol_off: Vec<u8> = ubi_t_valid(base)
+    ubi_t_put_u32be(mut bad_vol_off, base + 16u64, 63u64)
+    let c3: u64 = ubi_t_crc(bad_vol_off.view_of(), base, 60u64)
+    ubi_t_put_u32be(mut bad_vol_off, base + 60u64, c3)
+    assert sig_ubi_parse(bad_vol_off.view_of(), base) is .None
+
+    // Offsets must be strictly less than available data (448 bytes here).
+    let too_far: Vec<u8> = ubi_t_valid(base)
+    ubi_t_put_u32be(mut too_far, base + 20u64, 448u64)
+    let c4: u64 = ubi_t_crc(too_far.view_of(), base, 60u64)
+    ubi_t_put_u32be(mut too_far, base + 60u64, c4)
+    assert sig_ubi_parse(too_far.view_of(), base) is .None
+
+    // EC padding fields must all be zero (padding1 u24 at +5, padding2..5 u64
+    // at +28/+36/+44/+52); recompute CRC so only the padding is wrong.
+    let bad_p1: Vec<u8> = ubi_t_valid(base)
+    bad_p1[base + 5u64] = 1u8
+    let cp1: u64 = ubi_t_crc(bad_p1.view_of(), base, 60u64)
+    ubi_t_put_u32be(mut bad_p1, base + 60u64, cp1)
+    assert sig_ubi_parse(bad_p1.view_of(), base) is .None
+
+    let bad_p2: Vec<u8> = ubi_t_valid(base)
+    bad_p2[base + 28u64] = 1u8
+    let cp2: u64 = ubi_t_crc(bad_p2.view_of(), base, 60u64)
+    ubi_t_put_u32be(mut bad_p2, base + 60u64, cp2)
+    assert sig_ubi_parse(bad_p2.view_of(), base) is .None
+
+    let bad_p3: Vec<u8> = ubi_t_valid(base)
+    bad_p3[base + 36u64] = 1u8
+    let cp3: u64 = ubi_t_crc(bad_p3.view_of(), base, 60u64)
+    ubi_t_put_u32be(mut bad_p3, base + 60u64, cp3)
+    assert sig_ubi_parse(bad_p3.view_of(), base) is .None
+
+    let bad_p4: Vec<u8> = ubi_t_valid(base)
+    bad_p4[base + 44u64] = 1u8
+    let cp4: u64 = ubi_t_crc(bad_p4.view_of(), base, 60u64)
+    ubi_t_put_u32be(mut bad_p4, base + 60u64, cp4)
+    assert sig_ubi_parse(bad_p4.view_of(), base) is .None
+
+    let bad_p5: Vec<u8> = ubi_t_valid(base)
+    bad_p5[base + 52u64] = 1u8
+    let cp5: u64 = ubi_t_crc(bad_p5.view_of(), base, 60u64)
+    ubi_t_put_u32be(mut bad_p5, base + 60u64, cp5)
+    assert sig_ubi_parse(bad_p5.view_of(), base) is .None
+
+    // The EC magic guard includes bytes 5..8: a fifth byte nonzero is not the
+    // registered 8-byte "UBI#\x01\x00\x00\x00" pattern.
+    let bad_magic5: Vec<u8> = ubi_t_valid(base)
+    bad_magic5[base + 5u64] = 2u8
+    let cm5: u64 = ubi_t_crc(bad_magic5.view_of(), base, 60u64)
+    ubi_t_put_u32be(mut bad_magic5, base + 60u64, cm5)
+    assert sig_ubi_parse(bad_magic5.view_of(), base) is .None
+
+    // Offset at/past EOF.
+    let v: Vec<u8> = ubi_t_valid(base)
+    assert sig_ubi_parse(v.view_of(), v.len()) is .None
+    assert sig_ubi_parse(v.view_of(), v.len() + 30u64) is .None
+}
+
+test "ubi image size scan requires volume headers and validates padding" {
+    let base: u64 = 9u64
+
+    // No volume headers -> image size unavailable.
+    let none: Vec<u8> = ubi_t_valid(base)
+    none[base + 128u64] = 0x00u8
+    none[base + 256u64] = 0x00u8
+    none[base + 384u64] = 0x00u8
+    assert sig_ubi_parse(none.view_of(), base) is .None
+
+    // Only one valid volume header -> no LEB distance -> fail.
+    let one: Vec<u8> = ubi_t_valid(base)
+    one[base + 256u64] = 0x00u8
+    one[base + 384u64] = 0x00u8
+    assert sig_ubi_parse(one.view_of(), base) is .None
+
+    // Two valid volume headers (offsets 128 and 256): block_count=2,
+    // distance=128, image_size = 2 * 128 = 256.
+    let two: Vec<u8> = ubi_t_valid(base)
+    two[base + 384u64] = 0x00u8
+    match sig_ubi_parse(two.view_of(), base) {
+        .Some(h) => {
+            assert h.size == 256u64
+            assert h.description == "UBI image, version: 1, image size: 256 bytes"
+        }
+        .None => { assert false }
+    }
+
+    // Nonzero padding1 in the middle volume header (with recomputed CRC)
+    // rejects that header: remaining valid headers are 128 and 384, giving
+    // block_count=2 and distance=256 => image_size=512.
+    let bad_pad: Vec<u8> = ubi_t_valid(base)
+    bad_pad[base + 256u64 + 16u64] = 1u8
+    let c: u64 = ubi_t_crc(bad_pad.view_of(), base + 256u64, 60u64)
+    ubi_t_put_u32be(mut bad_pad, base + 256u64 + 60u64, c)
+    match sig_ubi_parse(bad_pad.view_of(), base) {
+        .Some(h) => assert h.size == 512u64
+        .None => { assert false }
+    }
+
+    // Nonzero padding2/4 in the last header (recomputed CRC) rejects it.
+    let bad_pad4: Vec<u8> = ubi_t_valid(base)
+    bad_pad4[base + 384u64 + 56u64] = 1u8
+    let c2: u64 = ubi_t_crc(bad_pad4.view_of(), base + 384u64, 60u64)
+    ubi_t_put_u32be(mut bad_pad4, base + 384u64 + 60u64, c2)
+    match sig_ubi_parse(bad_pad4.view_of(), base) {
+        .Some(h) => assert h.size == 256u64
+        .None => { assert false }
+    }
+}
+
+test "ubi every truncated prefix returns None without trapping" {
+    let base: u64 = 9u64
+    let v: Vec<u8> = ubi_t_valid(base)
+    let all: [u8] = v.view_of()
+    let ec_min: u64 = base + 64u64
+    let n: u64 = 0
+    while n <= all.len() {
+        let r: Option<Hit> = sig_ubi_parse(all[0u64..n], base)
+        if n < ec_min {
+            assert r is .None
+        }
+        n = n + 1u64
+    }
+    match sig_ubi_parse(all, base) {
+        .Some(h) => assert h.size == 384u64
+        .None => { assert false }
+    }
+}
+
+test "ubi image size uses most common LEB distance and counts valid headers" {
+    let base: u64 = 9u64
+
+    // Varying block size: volume headers at +128, +384, +640 (two 256-byte
+    // intervals), so block_count=3 and image size = 3 * 256 = 768.
+    let mut_size: Vec<u8> = ubi_t_buf(base + 800u64)
+    let i: u64 = 0
+    while i < base {
+        mut_size[i] = 0xeeu8
+        i = i + 1u64
+    }
+    mut_size[base] = 0x55u8
+    mut_size[base + 1u64] = 0x42u8
+    mut_size[base + 2u64] = 0x49u8
+    mut_size[base + 3u64] = 0x23u8
+    mut_size[base + 4u64] = 0x01u8
+    ubi_t_put_u32be(mut mut_size, base + 16u64, 64u64)
+    ubi_t_put_u32be(mut mut_size, base + 20u64, 64u64)
+    let cm: u64 = ubi_t_crc(mut_size.view_of(), base, 60u64)
+    ubi_t_put_u32be(mut mut_size, base + 60u64, cm)
+    ubi_t_put_volume(mut mut_size, base + 128u64)
+    ubi_t_put_volume(mut mut_size, base + 384u64)
+    ubi_t_put_volume(mut mut_size, base + 640u64)
+    match sig_ubi_parse(mut_size.view_of(), base) {
+        .Some(h) => assert h.size == 768u64,
+        .None => assert false,
+    }
+
+    // Missing blocks: four valid volume headers at +128, +256, +384 and
+    // +896 give intervals 128,128,512; the most common is 128, so the total
+    // is block_count * 128 = 512, not the extent to the last header.
+    let gap_len: u64 = base + 1024u64
+    let gap: Vec<u8> = ubi_t_valid(base)
+    while gap.len() < gap_len {
+        gap.push(0u8)
+    }
+    ubi_t_put_volume(mut gap, base + 896u64)
+    match sig_ubi_parse(gap.view_of(), base) {
+        .Some(h) => {
+            assert h.size == 512u64
+            assert h.description == "UBI image, version: 1, image size: 512 bytes"
+        }
+        .None => assert false,
+    }
+}
+
+test "ubi and ubifs garbage returns none" {
+    let g: Vec<u8> = ubi_t_buf(5000u64)
+    let i: u64 = 0
+    while i < 5000u64 {
+        g[i] = ((i * 59u64 + 11u64) % 256u64).to_u8()
+        i = i + 1u64
+    }
+    assert sig_ubi_parse(g.view_of(), 0u64) is .None
+    assert sig_ubifs_parse(g.view_of(), 0u64) is .None
+    assert sig_ubifs_parse(g.view_of(), 12u64) is .None
+}

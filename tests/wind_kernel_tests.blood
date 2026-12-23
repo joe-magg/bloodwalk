@@ -1,0 +1,116 @@
+/// Tests for the VxWorks WIND kernel version signature parser.
+namespace bloodwalk
+
+priv fn wind_kernel_t_append_ascii(mut v: Vec<u8>, s: str) {
+    let bs: Vec<u8> = std.bytes.of_str(s)
+    for b in bs.view_of() { v.push(b) }
+}
+
+priv fn wind_kernel_t_prefix(prefix: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(prefix)
+    let i: u64 = 0
+    while i < prefix {
+        v.push(0x77u8)
+        i = i + 1u64
+    }
+    v
+}
+
+test "magics register the 13-byte WIND version magic" {
+    let ms: Vec<Magic> = sig_wind_kernel_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0].clone()
+    assert m.name == "wind_kernel"
+    assert !m.short
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 13u64
+    let want: Vec<u8> = std.bytes.of_str("WIND version ")
+    let i: u64 = 0
+    while i < 13u64 {
+        assert m.pat[i] == want[i]
+        i = i + 1u64
+    }
+}
+
+test "valid WIND kernel string at nonzero offset parses" {
+    let buf: Vec<u8> = wind_kernel_t_prefix(9u64)
+    wind_kernel_t_append_ascii(mut buf, "WIND version 3.1.0")
+    buf.push(0u8)
+    buf.push(0x55u8)
+    match sig_wind_kernel_parse(buf.view_of(), 9u64) {
+        .Some(h) => {
+            assert h.name == "wind_kernel"
+            assert h.offset == 9u64
+            assert h.size == 18u64
+            assert h.description == "VxWorks WIND kernel version 3.1.0"
+            assert h.confidence == CONF_LOW
+        }
+        .None => assert false
+    }
+}
+
+test "unterminated WIND version extends to end of data" {
+    let buf: Vec<u8> = Vec.new<u8>()
+    wind_kernel_t_append_ascii(mut buf, "WIND version 1.2")
+    match sig_wind_kernel_parse(buf.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.offset == 0u64
+            assert h.size == 16u64
+            assert h.description == "VxWorks WIND kernel version 1.2"
+        }
+        .None => assert false
+    }
+}
+
+test "WIND kernel bad magic, empty/invalid version, and garbage rejected" {
+    // Bad magic.
+    let bad: Vec<u8> = Vec.new<u8>()
+    wind_kernel_t_append_ascii(mut bad, "WIND versions 1.0")
+    bad.push(0u8)
+    assert sig_wind_kernel_parse(bad.view_of(), 0u64) is .None
+
+    // Magic with no version bytes.
+    let empty: Vec<u8> = Vec.new<u8>()
+    wind_kernel_t_append_ascii(mut empty, "WIND version ")
+    assert sig_wind_kernel_parse(empty.view_of(), 0u64) is .None
+
+    // Magic followed immediately by NUL => empty version.
+    let nul: Vec<u8> = empty.clone()
+    nul.push(0u8)
+    wind_kernel_t_append_ascii(mut nul, "ignored")
+    assert sig_wind_kernel_parse(nul.view_of(), 0u64) is .None
+
+    // Invalid UTF-8 terminates cstring as empty string in reader/Rust.
+    let invalid: Vec<u8> = Vec.new<u8>()
+    wind_kernel_t_append_ascii(mut invalid, "WIND version ")
+    invalid.push(0xffu8)
+    invalid.push(0u8)
+    assert sig_wind_kernel_parse(invalid.view_of(), 0u64) is .None
+
+    // Garbage.
+    let g: Vec<u8> = wind_kernel_t_prefix(64u64)
+    assert sig_wind_kernel_parse(g.view_of(), 0u64) is .None
+    assert sig_wind_kernel_parse(g.view_of(), 999u64) is .None
+}
+
+test "WIND kernel prefix loop never traps" {
+    let full: Vec<u8> = wind_kernel_t_prefix(9u64)
+    wind_kernel_t_append_ascii(mut full, "WIND version 2.0")
+    full.push(0u8)
+    let n: u64 = 0
+    while n <= full.len() {
+        let sub: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0
+        while i < n {
+            sub.push(full[i])
+            i = i + 1u64
+        }
+        let ok = match sig_wind_kernel_parse(sub.view_of(), 9u64) {
+            .Some(h) => h.offset == 9u64 && h.size >= 14u64 && h.description.starts_with("VxWorks WIND kernel version "),
+            .None => true,
+        }
+        assert ok
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}

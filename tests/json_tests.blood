@@ -1,0 +1,29 @@
+/// JSON log shape, checked against what serde_json prints for 3.1.0.
+namespace bloodwalk
+
+test "analysis entry matches the serde layout" {
+    let hs: Vec<Hit> = Vec.new<Hit>()
+    hs.push(Hit { name: "png", offset: 16u64, size: 32u64, description: "say \"hi\"\n", confidence: 250u64, declined: true })
+    hs.push(Hit { name: "mbr", offset: 64u64, size: 1u64, description: "m", confidence: 128u64 })
+    let xs: Vec<HitExtraction> = Vec.new<HitExtraction>()
+    xs.push(HitExtraction { attempted: false, success: false, output_dir: "", do_not_recurse: false })
+    xs.push(HitExtraction { attempted: true, success: true, output_dir: "/o/40", do_not_recurse: false, extractor: "mbr_built_in", size: .Some(7u64) })
+    let got: str = json_log([analysis_json("/f", hs.view_of(), xs.view_of(), ["A", "B"])])
+    assert got == "[\n{\n  \"Analysis\": {\n    \"file_path\": \"/f\",\n    \"file_map\": [\n      {\n        \"offset\": 16,\n        \"id\": \"A\",\n        \"size\": 32,\n        \"name\": \"png\",\n        \"confidence\": 250,\n        \"description\": \"say \\\"hi\\\"\\n\",\n        \"always_display\": false,\n        \"extraction_declined\": true\n      },\n      {\n        \"offset\": 64,\n        \"id\": \"B\",\n        \"size\": 1,\n        \"name\": \"mbr\",\n        \"confidence\": 128,\n        \"description\": \"m\",\n        \"always_display\": true,\n        \"extraction_declined\": false\n      }\n    ],\n    \"extractions\": {\n      \"B\": {\n        \"size\": 7,\n        \"success\": true,\n        \"extractor\": \"mbr_built_in\",\n        \"do_not_recurse\": false,\n        \"output_directory\": \"/o/40\"\n      }\n    }\n  }\n}\n]"
+}
+
+test "empty analysis uses empty containers" {
+    let hs: Vec<Hit> = Vec.new<Hit>()
+    let xs: Vec<HitExtraction> = Vec.new<HitExtraction>()
+    let ids: Vec<str> = Vec.new<str>()
+    let got: str = analysis_json("/f", hs.view_of(), xs.view_of(), ids.view_of())
+    assert got == "{\n  \"Analysis\": {\n    \"file_path\": \"/f\",\n    \"file_map\": [],\n    \"extractions\": {}\n  }\n}"
+}
+
+test "uuid text sets the version and variant bits" {
+    let zero: Vec<u8> = Vec.new<u8>()
+    let ones: Vec<u8> = Vec.new<u8>()
+    for _ in 0u64..16u64 { zero.push(0u8); ones.push(255u8) }
+    assert uuid_text(zero.view_of()) == "00000000-0000-4000-8000-000000000000"
+    assert uuid_text(ones.view_of()) == "ffffffff-ffff-4fff-bfff-ffffffffffff"
+}

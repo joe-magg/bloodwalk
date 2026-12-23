@@ -1,0 +1,100 @@
+/// iso9660: port of binwalk signatures/iso9660.rs (+ structures/iso9660.rs)
+///
+/// Registration: non-short magic "\x01CD001\x01\x00" (8 bytes) with
+/// magic_offset 0, matching Rust's registration (short=false, magic_offset=0).
+/// The magic lives at offset 32769 in an ISO image, so the parser recovers
+/// the image start as `magic_offset - 32768` (requires magic offset >=
+/// 32768). Validation parses the 68-byte partial volume descriptor at
+/// image_start + 32840: all five "unused" u64 fields must be zero and every
+/// LSB/MSB byte-swapped pair (volume size, set size, sequence number, block
+/// size, path table size) must agree. Size = volume_size_lsb * block_size_lsb.
+namespace bloodwalk
+
+priv fn iso_safe_add(a: u64, b: u64) -> Option<u64> {
+    try {
+        let r: u64 = a.checked_add(b)?
+        .Some(r)
+    } catch { std.Overflow { .. } => .None }
+}
+
+priv fn iso_safe_mul(a: u64, b: u64) -> Option<u64> {
+    try {
+        let r: u64 = a.checked_mul(b)?
+        .Some(r)
+    } catch { std.Overflow { .. } => .None }
+}
+
+pub fn sig_iso9660_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    // "\x01CD001\x01\x00"
+    let p: Vec<u8> = Vec.new<u8>()
+    p.push(0x01u8)
+    p.push(0x43u8)
+    p.push(0x44u8)
+    p.push(0x30u8)
+    p.push(0x30u8)
+    p.push(0x31u8)
+    p.push(0x01u8)
+    p.push(0x00u8)
+    t.push(mk_magic("iso9660", p))
+    t
+}
+
+priv fn iso_swap16(v: u64) -> u64 {
+    (v % 256u64) * 256u64 + (v / 256u64) % 256u64
+}
+
+priv fn iso_swap32(v: u64) -> u64 {
+    (v % 256u64) * 16777216u64
+        + ((v / 256u64) % 256u64) * 65536u64
+        + ((v / 65536u64) % 256u64) * 256u64
+        + (v / 16777216u64) % 256u64
+}
+
+pub fn sig_iso9660_parse(data: [u8], off: u64) -> Option<Hit> {
+    let iso_magic_offset: u64 = 32768u64
+    if off < iso_magic_offset { return .None }
+    let base: u64 = off - iso_magic_offset
+
+    // Partial ISO header structure starts at 32840 from image start and is
+    // 8+4+4+4*8+2*6+4*2 = 68 bytes.
+    let .Some(sb) = iso_safe_add(base, 32840u64) else { return .None }
+    if !has_bytes(data, sb, 68u64) { return .None }
+
+    let .Some(unused1) = get_u64le(data, sb) else { return .None }
+    let .Some(volume_size_lsb) = get_u32le(data, sb + 8u64) else { return .None }
+    let .Some(volume_size_msb) = get_u32le(data, sb + 12u64) else { return .None }
+    let .Some(unused2) = get_u64le(data, sb + 16u64) else { return .None }
+    let .Some(unused3) = get_u64le(data, sb + 24u64) else { return .None }
+    let .Some(unused4) = get_u64le(data, sb + 32u64) else { return .None }
+    let .Some(unused5) = get_u64le(data, sb + 40u64) else { return .None }
+    let .Some(set_size_lsb) = get_u16le(data, sb + 48u64) else { return .None }
+    let .Some(set_size_msb) = get_u16le(data, sb + 50u64) else { return .None }
+    let .Some(sequence_lsb) = get_u16le(data, sb + 52u64) else { return .None }
+    let .Some(sequence_msb) = get_u16le(data, sb + 54u64) else { return .None }
+    let .Some(block_size_lsb) = get_u16le(data, sb + 56u64) else { return .None }
+    let .Some(block_size_msb) = get_u16le(data, sb + 58u64) else { return .None }
+    let .Some(path_table_size_lsb) = get_u32le(data, sb + 60u64) else { return .None }
+    let .Some(path_table_size_msb) = get_u32le(data, sb + 64u64) else { return .None }
+
+    if unused1 != 0u64 || unused2 != 0u64 || unused3 != 0u64
+        || unused4 != 0u64 || unused5 != 0u64 {
+        return .None
+    }
+
+    if set_size_lsb != iso_swap16(set_size_msb) { return .None }
+    if block_size_lsb != iso_swap16(block_size_msb) { return .None }
+    if volume_size_lsb != iso_swap32(volume_size_msb) { return .None }
+    if sequence_lsb != iso_swap16(sequence_msb) { return .None }
+    if path_table_size_lsb != iso_swap32(path_table_size_msb) { return .None }
+
+    let .Some(image_size) = iso_safe_mul(volume_size_lsb, block_size_lsb) else { return .None }
+
+    .Some(Hit {
+        name: "iso9660",
+        offset: base,
+        size: image_size,
+        description: "ISO9660 primary volume, total size: ${image_size} bytes",
+        confidence: CONF_HIGH,
+    })
+}

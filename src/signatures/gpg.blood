@@ -1,0 +1,37 @@
+/// GPG signed file: port of binwalk signatures/gpg.rs (+ extractors/zlib.rs).
+///
+/// Magic: A3 01, registered short (short=true, magic_offset=0). The parser
+/// dry-runs the same raw DEFLATE stream as zlib: bytes at off + 2 (the GPG
+/// header replaces zlib's two header bytes), requiring non-empty output.
+/// Size = 2 + consumed deflate bytes; description "GPG signed file, total
+/// size: N bytes", confidence CONFIDENCE_HIGH.
+namespace bloodwalk
+
+priv fn gpg_bytes(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+pub fn sig_gpg_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_short_magic("gpg_signed", gpg_bytes([0xA3u8, 0x01u8]), 0u64))
+    t
+}
+
+pub fn sig_gpg_parse(data: [u8], off: u64) -> Option<Hit> {
+    if !has_bytes(data, off, 2u64) { return .None }
+    let start: u64 = off + 2u64
+    if start >= data.len() { return .None }
+
+    let inf: DfResult = deflate_inflate(data, start)
+    if !inf.ok || inf.out_len == 0u64 { return .None }
+
+    let total_size: u64 = 2u64 + inf.consumed
+    let description: str = "GPG signed file, total size: ${total_size} bytes"
+    .Some(Hit {
+        name: "gpg_signed",
+        offset: off,
+        size: total_size,
+        description: description,
+        confidence: CONF_HIGH,
+    })
+}

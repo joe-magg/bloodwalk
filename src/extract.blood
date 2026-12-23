@@ -1,0 +1,50 @@
+/// Extractor registry: internal extractors are dispatched by name here,
+/// external ones are described in extractors/external.blood.
+namespace bloodwalk
+
+pub fn has_internal_extractor(name: str) -> bool {
+    match name {
+        "android_sparse" | "arcadyan" | "autel" | "bzip2" | "gif" | "gpg_signed" |
+        "gzip" | "jboot_sch2" | "jpeg" | "lzma" | "mbr" | "pcapng" |
+        "pem_certificate" | "pem_private_key" | "pem_public_key" | "png" | "riff" | "romfs" |
+        "svg" | "trx" | "uimage" | "vxworks_symtab" | "wince" | "xz" |
+        "zlib" => true,
+        _ => false,
+    }
+}
+
+pub fn has_extractor(name: str) -> bool {
+    has_internal_extractor(name) || external_tool(name) is .Some(_)
+}
+
+/// Run an internal extractor. `dry` validates and sizes without writing.
+pub fn extract_sig(name: str, data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs, std.sys.Process } {
+    match name {
+        "gzip" => ext_gzip(data, off, size, outdir, dry),
+        "zlib" => ext_zlib(data, off, size, outdir, dry),
+        "bzip2" => ext_bzip2(data, off, size, outdir, dry),
+        "xz" => ext_xz(data, off, size, outdir, dry),
+        "romfs" => ext_romfs(data, off, size, outdir, dry),
+        "uimage" => ext_uimage(data, off, size, outdir, dry),
+        "trx" => ext_trx(data, off, size, outdir, dry),
+        "arcadyan" => ext_arcadyan(data, off, size, outdir, dry),
+        "jboot_sch2" => ext_jboot_sch2(data, off, size, outdir, dry),
+        "android_sparse" => ext_android_sparse(data, off, size, outdir, dry),
+        "png" => ext_png(data, off, size, outdir, dry),
+        "jpeg" => ext_jpeg(data, off, size, outdir, dry),
+        "gif" => ext_gif(data, off, size, outdir, dry),
+        "svg" => ext_svg(data, off, size, outdir, dry),
+        "mbr" => ext_mbr(data, off, size, outdir, dry),
+        "pcapng" => ext_pcap(data, off, size, outdir, dry),
+        "pem_certificate" => ext_pem(data, off, size, outdir, dry),
+        "pem_public_key" => ext_pem(data, off, size, outdir, dry),
+        "pem_private_key" => ext_pem(data, off, size, outdir, dry),
+        "wince" => ext_wince(data, off, size, outdir, dry),
+        "lzma" => ext_lzma(data, off, size, outdir, dry),
+        "gpg_signed" => ext_gpg(data, off, size, outdir, dry),
+        "autel" => ext_autel(data, off, size, outdir, dry),
+        "riff" => ext_riff(data, off, size, outdir, dry),
+        "vxworks_symtab" => ext_vxworks_symtab(data, off, size, outdir, dry),
+        _ => ExtrResult { success: false, size: 0u64, out_dir: outdir.clone(), do_not_recurse: false },
+    }
+}

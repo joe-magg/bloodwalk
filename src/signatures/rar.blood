@@ -1,0 +1,106 @@
+/// rar: port of binwalk signatures/rar.rs (+ structures/rar.rs)
+///
+/// Magic is `Rar!\x1a\x07` (6 bytes). structures/rar.rs reads a 7-byte
+/// little-endian header: magic_p1 u32, magic_p2 u16, version u8. Version 0
+/// means RARv4, version 1 means RARv5; any other value is rejected.
+///
+/// To determine the total size the Rust parser Aho-Corasick-scans the whole
+/// remaining slice (`file_data[offset..]`) for the first overlapping EOF
+/// marker for that version:
+///   v4: C4 3D 7B 00 40 07 00          (7 bytes)
+///   v5: 1D 77 56 51 03 05 04 00       (8 bytes)
+/// Size is marker_start + marker_len relative to the signature offset, and
+/// confidence becomes CONF_MED. If no EOF marker is found the Rust parser
+/// still returns a hit with size 0, confidence CONF_LOW, and description
+/// suffix " (failed to locate RAR EOF)". The manual scan below reproduces
+/// the first-match overlapping search semantics.
+///
+/// No dry-run extraction: the Rust extractor invokes external `unrar`.
+namespace bloodwalk
+
+priv fn sig_rar_magic_bytes() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    v.push(0x52u8) // 'R'
+    v.push(0x61u8) // 'a'
+    v.push(0x72u8) // 'r'
+    v.push(0x21u8) // '!'
+    v.push(0x1au8)
+    v.push(0x07u8)
+    v
+}
+
+priv fn sig_rar_eof_marker(version: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    if version == 4u64 {
+        v.push(0xc4u8)
+        v.push(0x3du8)
+        v.push(0x7bu8)
+        v.push(0x00u8)
+        v.push(0x40u8)
+        v.push(0x07u8)
+        v.push(0x00u8)
+    } else if version == 5u64 {
+        v.push(0x1du8)
+        v.push(0x77u8)
+        v.push(0x56u8)
+        v.push(0x51u8)
+        v.push(0x03u8)
+        v.push(0x05u8)
+        v.push(0x04u8)
+        v.push(0x00u8)
+    }
+    v
+}
+
+/// Manual port of Aho-Corasick `find_overlapping_iter(...).next()` for the
+/// single EOF marker pattern: earliest match at or after `off` (including
+/// overlapping candidates), returning marker start + marker length relative
+/// to `off`.
+priv fn sig_rar_find_eof(data: [u8], off: u64, version: u64) -> Option<u64> {
+    let marker: Vec<u8> = sig_rar_eof_marker(version)
+    let .Some(at) = find_from(data, off, marker.view_of()) else { return .None }
+    .Some(at - off + marker.len())
+}
+
+pub fn sig_rar_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("rar", sig_rar_magic_bytes()))
+    t
+}
+
+pub fn sig_rar_parse(data: [u8], off: u64) -> Option<Hit> {
+    // The Rust structure parser reads the magic fields but does not compare
+    // them; the registry magic match is what selects this signature.
+    if !has_bytes(data, off, 7u64) { return .None }
+
+    let .Some(_magic_p1) = get_u32le(data, off) else { return .None }
+    let .Some(_magic_p2) = get_u16le(data, off + 4u64) else { return .None }
+    let .Some(version_field) = get_u8(data, off + 6u64) else { return .None }
+
+    let version: u64 = if version_field.to_u64() == 0u64 { 4u64 }
+        else if version_field.to_u64() == 1u64 { 5u64 }
+        else { return .None }
+
+    let size: u64 = 0u64
+    let confidence: u64 = CONF_LOW
+    let extra_description: str = ""
+    let eof = sig_rar_find_eof(data, off, version)
+    match eof {
+        .Some(found) => {
+            size = found
+            confidence = CONF_MED
+        }
+        .None => {
+            extra_description = " (failed to locate RAR EOF)"
+        }
+    }
+
+    let description: str = "RAR archive, version: ${version}, total size: ${size} bytes${extra_description}"
+    .Some(Hit {
+        name: "rar",
+        offset: off,
+        size: size,
+        description: description,
+        confidence: confidence,
+    })
+}

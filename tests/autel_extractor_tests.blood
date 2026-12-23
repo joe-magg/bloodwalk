@@ -1,0 +1,115 @@
+/// Tests for extractors/autel.blood (internal block deobfuscator).
+namespace bloodwalk
+
+priv fn extaut_push_u32le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+}
+
+/// Build prefix + header for a payload of `data_size` bytes, using the
+/// pre-encoded payload bytes supplied.
+priv fn extaut_fixture(prefix: u64, payload_hex: str, data_size: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let p: u64 = 0u64
+    while p < prefix { v.push(0xeeu8); p = p + 1u64 }
+    for b in std.bytes.of_str("ECC0101").view_of() { v.push(b) }
+    v.push(0u8)
+    extaut_push_u32le(mut v, data_size)
+    extaut_push_u32le(mut v, 32u64)
+    for b in std.bytes.of_str("Copyright Autel").view_of() { v.push(b) }
+    while v.len() < prefix + 32u64 { v.push(0u8) }
+    let payload: Vec<u8> = std.text.from_hex(payload_hex) ?? Vec.new<u8>()
+    for b in payload.view_of() { v.push(b) }
+    v
+}
+
+/// Encoded block that decodes to "Autel decoded block!\n" + 36 NUL bytes
+/// (57 bytes, generated from the Rust lookup table).
+pub const AUT_ENC1: str = "9c947aa6c150cacdab6c7293b38a8ee1add59741976fb3788f7ba30a3f6865788674a67244736f6d9887aa7197366e6f9434b461466dad6997"
+/// Encoded 3-byte block "XYZ" (table index resets at each 256 chunk).
+pub const AUT_ENC2: str = "957860"
+/// Encoded 256-byte block of 'A's (table indices 0..255).
+pub const AUT_ENC256: str = "9c6045829671a5a9c9564d6fd8a96db6cbb36d61ccb072b9cebc644b80a9a6b9c5b565b385b2b0aed7c869b2d875afb0d57573a287ac6caad87574a295b361a6e0616daac5c36d659971317781b668b593bb7461d2bbaab7d46873a6ccaf6aadd8ba21b5e7b371b1d7bf21b4e76c65aaa8ba20a694c06961ccb366adea642db7d8c3a6bcd08c2173d4ad6cb6c4b06e4f71b1b0b7daaf6fa891b565b5d6ad66b78eb66faed7c3aaaed8686da2d3bc6fb3e5ae7261e2c561a9c6bf7565c9af61afc5a321b5c1b8b565c9b062a7d2b5b5b3cf6dabb7d3bf74a6ce6c66add6ad69a6eb6465b7a4a46ea6e9c420a681bf65b3ddb365a5877d6e799479738b60898294"
+
+test "ext_autel dry validates header and reports data_size without writing" {
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = extaut_fixture(3u64, AUT_ENC1, 57u64)
+        let r: ExtrResult = ext_autel(buf.view_of(), 3u64, 89u64, "/out", true)
+        assert r.success
+        assert r.size == 57u64
+        assert r.out_dir == "/out"
+        assert !r.do_not_recurse
+        assert !(std.sys.Fs.exists("/out/autel.decoded")?)
+    }
+}
+
+test "ext_autel wet decodes blocks and writes autel.decoded" {
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = extaut_fixture(3u64, AUT_ENC1, 57u64)
+        let r: ExtrResult = ext_autel(buf.view_of(), 3u64, 89u64, "/out", false)
+        assert r.success
+        assert r.size == 57u64
+        let data: Vec<u8> = std.sys.Fs.read("/out/autel.decoded")?
+        assert data.len() == 57u64
+        let text: str = try { std.bytes.to_str(data.view_of()[0u64..21u64])? } catch { std.Malformed { .. } => "" }
+        assert text == "Autel decoded block!\n"
+        let k: u64 = 21u64
+        while k < 57u64 {
+            assert data[k] == 0u8
+            k = k + 1u64
+        }
+    }
+}
+
+test "ext_autel wet resets the lookup index at each 256-byte block" {
+    provide { std.sys.MemFs } {
+        let payload_hex: str = "${AUT_ENC256}${AUT_ENC2}"
+        let buf: Vec<u8> = extaut_fixture(0u64, payload_hex, 259u64)
+        let r: ExtrResult = ext_autel(buf.view_of(), 0u64, 291u64, "/out", false)
+        assert r.success
+        assert r.size == 259u64
+        let data: Vec<u8> = std.sys.Fs.read("/out/autel.decoded")?
+        assert data.len() == 259u64
+        let head: str = try { std.bytes.to_str(data.view_of()[0u64..4u64])? } catch { std.Malformed { .. } => "" }
+        assert head == "AAAA"
+        let last: str = try { std.bytes.to_str(data.view_of()[256u64..259u64])? } catch { std.Malformed { .. } => "" }
+        assert last == "XYZ"
+    }
+}
+
+test "ext_autel rejects invalid header, truncated payload and huge offsets" {
+    provide { std.sys.MemFs } {
+        let full: Vec<u8> = extaut_fixture(2u64, AUT_ENC1, 57u64)
+        // Payload claims 57 bytes but cut short.
+        let cut: Vec<u8> = full.slice(0u64, full.len() - 1u64)
+        let tr: ExtrResult = ext_autel(cut.view_of(), 2u64, 0u64, "/out", true)
+        assert !tr.success
+
+        // Wrong copyright.
+        let bad: Vec<u8> = extaut_fixture(2u64, AUT_ENC1, 57u64)
+        bad[2u64 + 16u64] = 0x58u8
+        assert !ext_autel(bad.view_of(), 2u64, 0u64, "/out", true).success
+
+        // Wrong header_size.
+        let bad_hdr: Vec<u8> = extaut_fixture(2u64, AUT_ENC1, 57u64)
+        bad_hdr[2u64 + 12u64] = 0x21u8
+        assert !ext_autel(bad_hdr.view_of(), 2u64, 0u64, "/out", true).success
+
+        assert !ext_autel(full.view_of(), 18446744073709551615u64, 0u64, "/out", true).success
+        let empty: Vec<u8> = Vec.new<u8>()
+        assert !ext_autel(empty.view_of(), 0u64, 0u64, "/out", true).success
+
+        // Every prefix of the fixture never traps.
+        let n: u64 = full.len()
+        let i: u64 = 0u64
+        while i <= n {
+            let sub: Vec<u8> = full.slice(0u64, i)
+            let r: ExtrResult = ext_autel(sub.view_of(), 2u64, 0u64, "/out", true)
+            if i < n { assert !r.success }
+            i = i + 1u64
+        }
+        assert !(std.sys.Fs.exists("/out/autel.decoded")?)
+    }
+}

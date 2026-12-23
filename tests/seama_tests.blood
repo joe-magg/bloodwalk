@@ -1,0 +1,151 @@
+/// Tests for the SEAMA firmware header parser (signatures/seama.blood).
+namespace bloodwalk
+
+priv fn sm_t_put_u32le(mut b: Vec<u8>, at: u64, v: u64) {
+    b[at] = (v & 255u64).to_u8()
+    b[at + 1u64] = ((v >> 8u64) & 255u64).to_u8()
+    b[at + 2u64] = ((v >> 16u64) & 255u64).to_u8()
+    b[at + 3u64] = ((v >> 24u64) & 255u64).to_u8()
+}
+
+priv fn sm_t_put_u32be(mut b: Vec<u8>, at: u64, v: u64) {
+    b[at] = ((v >> 24u64) & 255u64).to_u8()
+    b[at + 1u64] = ((v >> 16u64) & 255u64).to_u8()
+    b[at + 2u64] = ((v >> 8u64) & 255u64).to_u8()
+    b[at + 3u64] = (v & 255u64).to_u8()
+}
+
+priv fn sm_t_prefix(v: [u8], n: u64, fill: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < n { out.push(fill); i = i + 1u64 }
+    for b in v { out.push(b) }
+    out
+}
+
+/// Big-endian SEAMA: magic 5e a3 a4 17 00 00, description_size 8,
+/// data_size 32 => header_size 36, total 68 bytes.
+priv fn sm_t_big_endian() -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 68u64 { b.push(0u8); i = i + 1u64 }
+    b[0u64] = 0x5eu8; b[1u64] = 0xa3u8; b[2u64] = 0xa4u8; b[3u64] = 0x17u8
+    // description_size = 8 (bytes 4,5 stay zero so registered magic matches)
+    sm_t_put_u32be(mut b, 4u64, 8u64)
+    sm_t_put_u32be(mut b, 8u64, 32u64) // data_size
+    b
+}
+
+/// Little-endian SEAMA: magic 17 a4 a3 5e 00 00, description_size 0,
+/// data_size 16 => header_size 28, total 44 bytes.
+priv fn sm_t_little_endian() -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 44u64 { b.push(0u8); i = i + 1u64 }
+    b[0u64] = 0x17u8; b[1u64] = 0xa4u8; b[2u64] = 0xa3u8; b[3u64] = 0x5eu8
+    sm_t_put_u32le(mut b, 4u64, 0u64)
+    sm_t_put_u32le(mut b, 8u64, 16u64)
+    b
+}
+
+test "seama registers both endian 6-byte magics" {
+    let ms: Vec<Magic> = sig_seama_magics()
+    assert ms.len() == 2u64
+    let m0: Magic = ms[0u64].clone()
+    let m1: Magic = ms[1u64].clone()
+    assert m0.name == "seama" && m1.name == "seama"
+    assert m0.short == false && m1.short == false
+    assert m0.magic_offset == 0u64 && m1.magic_offset == 0u64
+    assert m0.pat.len() == 6u64
+    assert m0.pat[0u64] == 0x5eu8 && m0.pat[1u64] == 0xa3u8
+    assert m0.pat[2u64] == 0xa4u8 && m0.pat[3u64] == 0x17u8
+    assert m0.pat[4u64] == 0x00u8 && m0.pat[5u64] == 0x00u8
+    assert m1.pat.len() == 6u64
+    assert m1.pat[0u64] == 0x17u8 && m1.pat[1u64] == 0xa4u8
+    assert m1.pat[2u64] == 0xa3u8 && m1.pat[3u64] == 0x5eu8
+    assert m1.pat[4u64] == 0x00u8 && m1.pat[5u64] == 0x00u8
+}
+
+test "seama big-endian valid header at nonzero offset parses" {
+    let raw: Vec<u8> = sm_t_big_endian()
+    let off: u64 = 9u64
+    let buf: Vec<u8> = sm_t_prefix(raw.view_of(), off, 0xeeu8)
+    match sig_seama_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "seama"
+            assert h.offset == off
+            assert h.size == 36u64
+            assert h.confidence == CONF_LOW
+            assert h.description == "SEAMA firmware header, header size: 36 bytes, data size: 32 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "seama little-endian valid header at nonzero offset parses" {
+    let raw: Vec<u8> = sm_t_little_endian()
+    let off: u64 = 5u64
+    let buf: Vec<u8> = sm_t_prefix(raw.view_of(), off, 0x11u8)
+    match sig_seama_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.offset == off
+            assert h.size == 28u64
+            assert h.confidence == CONF_LOW
+            assert h.description == "SEAMA firmware header, header size: 28 bytes, data size: 16 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "seama rejects bad magic, short header and oversized fields" {
+    let raw: Vec<u8> = sm_t_big_endian()
+    assert sig_seama_parse(raw.view_of()[0u64..27u64], 0u64) is .None
+
+    let bad_magic: Vec<u8> = sm_t_big_endian()
+    bad_magic[3u64] = 0x00u8
+    assert sig_seama_parse(bad_magic.view_of(), 0u64) is .None
+
+    // description_size makes the header bigger than available data.
+    let big_desc: Vec<u8> = sm_t_big_endian()
+    sm_t_put_u32be(mut big_desc, 4u64, 0x10000u64)
+    assert sig_seama_parse(big_desc.view_of(), 0u64) is .None
+
+    // Header fits (36) but header + data_size (36+32=68) does not.
+    assert sig_seama_parse(raw.view_of()[0u64..67u64], 0u64) is .None
+
+    let big_data: Vec<u8> = sm_t_big_endian()
+    sm_t_put_u32be(mut big_data, 8u64, 33u64)
+    assert sig_seama_parse(big_data.view_of(), 0u64) is .None
+}
+
+test "seama garbage and empty inputs return none" {
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_seama_parse(empty.view_of(), 0u64) is .None
+    assert sig_seama_parse(empty.view_of(), 12u64) is .None
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 128u64 { g.push((0x30u64 + (i % 20u64)).to_u8()); i = i + 1u64 }
+    assert sig_seama_parse(g.view_of(), 0u64) is .None
+    assert sig_seama_parse(g.view_of(), 4u64) is .None
+}
+
+test "seama prefix truncation loop never traps" {
+    let raw: Vec<u8> = sm_t_big_endian()
+    let off: u64 = 9u64
+    let buf: Vec<u8> = sm_t_prefix(raw.view_of(), off, 0xeeu8)
+    let all: [u8] = buf.view_of()
+    let n: u64 = 0
+    while n <= all.len() {
+        let r: Option<Hit> = sig_seama_parse(all[0u64..n], off)
+        if n == all.len() {
+            assert r is .Some(_)
+        } else {
+            assert r is .None
+        }
+        assert sig_seama_parse(all[0u64..n], 0u64) is .None
+        assert sig_seama_parse(all[0u64..n], all.len() + 50u64) is .None
+        n = n + 1u64
+    }
+    assert n == all.len() + 1u64
+}

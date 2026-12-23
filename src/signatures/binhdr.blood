@@ -1,0 +1,69 @@
+/// BIN firmware header: port of binwalk signatures/binhdr.rs
+/// (+ structures/binhdr.rs).
+///
+/// The magic "U2ND" matches at header_start + 14, so the hit offset is
+/// `off - 14` and the parser rejects offsets < 14. Header layout from the
+/// hit offset (all little-endian):
+///   0..4   board ID string (exactly 4 chars, no NUL/invalid UTF-8)
+///   4..8   reserved1 (must be 0)
+///   8..12  build_date (unchecked)
+///   12     firmware_version_major (u8)
+///   13     firmware_version_minor (u8)
+///   14..18 "U2ND" magic (parsed, not compared; the magic table matched it)
+///   18     hardware_id (u8): 0->"4702", 1->"4712", 2->"4712L", 3->"4704"
+///   19..22 reserved2 (u24, must be 0)
+///   22..30 reserved3 (u64, must be 0)
+/// Hit.size stays 0 (Rust default) and confidence is CONF_MED.
+namespace bloodwalk
+
+priv fn binhdr_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+pub fn sig_binhdr_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("binhdr", binhdr_bytes([0x55u8, 0x32u8, 0x4eu8, 0x44u8]))) // "U2ND"
+    t
+}
+
+priv fn binhdr_hw_name(hw: u64) -> Option<str> {
+    match hw {
+        0u64 => .Some("4702"),
+        1u64 => .Some("4712"),
+        2u64 => .Some("4712L"),
+        3u64 => .Some("4704"),
+        _ => .None,
+    }
+}
+
+pub fn sig_binhdr_parse(data: [u8], off: u64) -> Option<Hit> {
+    let MAGIC_OFFSET: u64 = 14u64
+
+    if off < MAGIC_OFFSET { return .None }
+    let base: u64 = off - MAGIC_OFFSET
+
+    // Board ID (4) + structure (4+4+1+1+4+1+3+8 = 26) = 30 bytes.
+    if !has_bytes(data, base, 30u64) { return .None }
+
+    let .Some(reserved1) = get_u32le(data, base + 4u64) else { return .None }
+    let .Some(major) = get_u8(data, base + 12u64) else { return .None }
+    let .Some(minor) = get_u8(data, base + 13u64) else { return .None }
+    let .Some(hw) = get_u8(data, base + 18u64) else { return .None }
+    let .Some(reserved2) = get_u24le(data, base + 19u64) else { return .None }
+    let .Some(reserved3) = get_u64le(data, base + 22u64) else { return .None }
+
+    // Reserved fields must be NULL, hardware ID must be known.
+    if reserved1 != 0u64 || reserved2 != 0u64 || reserved3 != 0u64 { return .None }
+    let .Some(hw_name) = binhdr_hw_name(hw.to_u64()) else { return .None }
+
+    // Board ID: cstring over the first 4 bytes must be exactly 4 chars
+    // (Rust get_cstring stops at NUL and yields "" for invalid UTF-8).
+    let board_id: str = cstring(data, base, 4u64)
+    if board_id.len() != 4u64 { return .None }
+
+    .Some(Hit {
+        name: "binhdr",
+        offset: base,
+        size: 0u64,
+        description: "BIN firmware header, board ID: ${board_id}, hardware revision: ${hw_name}, firmware version: ${major.to_u64()}.${minor.to_u64()}",
+        confidence: CONF_MED,
+    })
+}

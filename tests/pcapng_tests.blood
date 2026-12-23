@@ -1,0 +1,221 @@
+/// Tests for the Pcap-NG capture file signature parser.
+namespace bloodwalk
+
+priv fn t_pn_put_u16le(mut b: Vec<u8>, at: u64, v: u64) {
+    b[at] = (v & 255u64).to_u8()
+    b[at + 1u64] = ((v >> 8u64) & 255u64).to_u8()
+}
+
+priv fn t_pn_put_u32le(mut b: Vec<u8>, at: u64, v: u64) {
+    b[at] = (v & 255u64).to_u8()
+    b[at + 1u64] = ((v >> 8u64) & 255u64).to_u8()
+    b[at + 2u64] = ((v >> 16u64) & 255u64).to_u8()
+    b[at + 3u64] = ((v >> 24u64) & 255u64).to_u8()
+}
+
+priv fn t_pn_put_u32be(mut b: Vec<u8>, at: u64, v: u64) {
+    b[at] = ((v >> 24u64) & 255u64).to_u8()
+    b[at + 1u64] = ((v >> 16u64) & 255u64).to_u8()
+    b[at + 2u64] = ((v >> 8u64) & 255u64).to_u8()
+    b[at + 3u64] = (v & 255u64).to_u8()
+}
+
+priv fn t_pn_section_le() -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 28u64 { b.push(0u8); i = i + 1u64 }
+    t_pn_put_u32le(mut b, 0u64, 0x0A0D0D0Au64)
+    t_pn_put_u32le(mut b, 4u64, 28u64)
+    t_pn_put_u32le(mut b, 8u64, 0x1A2B3C4Du64) // endian magic bytes 4D 3C 2B 1A
+    t_pn_put_u16le(mut b, 12u64, 1u64)
+    t_pn_put_u16le(mut b, 14u64, 0u64)
+    t_pn_put_u32le(mut b, 24u64, 28u64)
+    b
+}
+
+priv fn t_pn_idb_le(type_val: u64) -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 20u64 { b.push(0u8); i = i + 1u64 }
+    t_pn_put_u32le(mut b, 0u64, type_val)
+    t_pn_put_u32le(mut b, 4u64, 20u64)
+    t_pn_put_u32le(mut b, 8u64, 1u64) // linktype
+    t_pn_put_u32le(mut b, 12u64, 65535u64) // snaplen
+    t_pn_put_u32le(mut b, 16u64, 20u64)
+    b
+}
+
+priv fn t_pn_section_be() -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 28u64 { b.push(0u8); i = i + 1u64 }
+    t_pn_put_u32be(mut b, 0u64, 0x0A0D0D0Au64)
+    t_pn_put_u32be(mut b, 4u64, 28u64)
+    t_pn_put_u32be(mut b, 8u64, 0x1A2B3C4Du64) // bytes 1A 2B 3C 4D read LE -> big
+    t_pn_put_u16le(mut b, 12u64, 1u64)
+    t_pn_put_u16le(mut b, 14u64, 0u64)
+    t_pn_put_u32be(mut b, 24u64, 28u64)
+    b
+}
+
+priv fn t_pn_idb_be(type_val: u64) -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 20u64 { b.push(0u8); i = i + 1u64 }
+    t_pn_put_u32be(mut b, 0u64, type_val)
+    t_pn_put_u32be(mut b, 4u64, 20u64)
+    t_pn_put_u32be(mut b, 8u64, 1u64)
+    t_pn_put_u32be(mut b, 12u64, 65535u64)
+    t_pn_put_u32be(mut b, 16u64, 20u64)
+    b
+}
+
+priv fn t_pn_wrap(off: u64, parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < off { b.push(0xEEu8); i = i + 1u64 }
+    for part in parts.view_of() {
+        for v in part.view_of() { b.push(v) }
+    }
+    b
+}
+
+test "pcapng registers 4-byte magic" {
+    let ms: Vec<Magic> = sig_pcapng_magics()
+    assert ms.len() == 1u64
+    assert ms[0u64].name == "pcapng"
+    assert ms[0u64].pat.len() == 4u64
+    assert ms[0u64].pat[0u64] == 0x0Au8 && ms[0u64].pat[1u64] == 0x0Du8
+}
+
+test "pcapng little endian valid at offset 0 and nonzero offset" {
+    let parts: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    parts.push(t_pn_section_le())
+    parts.push(t_pn_idb_le(1u64))
+    let full: Vec<u8> = t_pn_wrap(0u64, parts)
+    match sig_pcapng_parse(full.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.name == "pcapng"
+            assert h.offset == 0u64
+            assert h.size == 48u64
+            assert h.confidence == CONF_HIGH
+            assert h.description == "Pcap-NG capture file, total size: 48 bytes"
+        }
+        .None => assert false
+    }
+    let p2: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    p2.push(t_pn_section_le())
+    p2.push(t_pn_idb_le(1u64))
+    let off: u64 = 8u64
+    let wrapped: Vec<u8> = t_pn_wrap(off, p2)
+    match sig_pcapng_parse(wrapped.view_of(), off) {
+        .Some(h) => {
+            assert h.offset == off
+            assert h.size == 48u64
+            assert h.description == "Pcap-NG capture file, total size: 48 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "pcapng big endian valid" {
+    let parts: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    parts.push(t_pn_section_be())
+    parts.push(t_pn_idb_be(1u64))
+    let full: Vec<u8> = t_pn_wrap(0u64, parts)
+    match sig_pcapng_parse(full.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.offset == 0u64
+            assert h.size == 48u64
+            assert h.description == "Pcap-NG capture file, total size: 48 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "pcapng trailing garbage excluded from size" {
+    let parts: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    parts.push(t_pn_section_le())
+    parts.push(t_pn_idb_le(1u64))
+    let mut_b: Vec<u8> = t_pn_wrap(0u64, parts)
+    let i: u64 = 0
+    while i < 12u64 { mut_b.push(0xABu8); i = i + 1u64 }
+    match sig_pcapng_parse(mut_b.view_of(), 0u64) {
+        .Some(h) => { assert h.size == 48u64 }
+        .None => assert false
+    }
+}
+
+test "pcapng invalid blocks and headers rejected" {
+    // Reserved bit set on second block -> only section counted (1 block).
+    let p1: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    p1.push(t_pn_section_le())
+    p1.push(t_pn_idb_le(0x80000001u64))
+    assert sig_pcapng_parse(t_pn_wrap(0u64, p1).view_of(), 0u64) is .None
+
+    // Footer size mismatch on second block.
+    let p2: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    p2.push(t_pn_section_le())
+    let bad_idb: Vec<u8> = t_pn_idb_le(1u64)
+    t_pn_put_u32le(mut bad_idb, 16u64, 24u64)
+    p2.push(bad_idb)
+    assert sig_pcapng_parse(t_pn_wrap(0u64, p2).view_of(), 0u64) is .None
+
+    // Section footer mismatch.
+    let bad_sec: Vec<u8> = t_pn_section_le()
+    t_pn_put_u32le(mut bad_sec, 24u64, 24u64)
+    let p3: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    p3.push(bad_sec)
+    p3.push(t_pn_idb_le(1u64))
+    assert sig_pcapng_parse(t_pn_wrap(0u64, p3).view_of(), 0u64) is .None
+
+    // Unknown endian magic.
+    let bad_magic_sec: Vec<u8> = t_pn_section_le()
+    t_pn_put_u32le(mut bad_magic_sec, 8u64, 0x11223344u64)
+    let p4: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    p4.push(bad_magic_sec)
+    p4.push(t_pn_idb_le(1u64))
+    assert sig_pcapng_parse(t_pn_wrap(0u64, p4).view_of(), 0u64) is .None
+
+    // Wrong section block type.
+    let wrong_type_sec: Vec<u8> = t_pn_section_le()
+    t_pn_put_u32le(mut wrong_type_sec, 0u64, 0x00000001u64)
+    let p5: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    p5.push(wrong_type_sec)
+    p5.push(t_pn_idb_le(1u64))
+    assert sig_pcapng_parse(t_pn_wrap(0u64, p5).view_of(), 0u64) is .None
+
+    // Only one block (section alone) -> min block count 2.
+    let p6: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    p6.push(t_pn_section_le())
+    assert sig_pcapng_parse(t_pn_wrap(0u64, p6).view_of(), 0u64) is .None
+
+    // Garbage and empty.
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 96u64 { g.push(((i * 67u64 + 9u64) & 255u64).to_u8()); i = i + 1u64 }
+    assert sig_pcapng_parse(g.view_of(), 0u64) is .None
+    assert sig_pcapng_parse(g.view_of(), 16u64) is .None
+    let e: Vec<u8> = Vec.new<u8>()
+    assert sig_pcapng_parse(e.view_of(), 0u64) is .None
+}
+
+test "pcapng prefix loops never trap" {
+    let p: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    p.push(t_pn_section_le())
+    p.push(t_pn_idb_le(1u64))
+    let buf: Vec<u8> = t_pn_wrap(0u64, p)
+    let all: [u8] = buf.view_of()
+    let n: u64 = buf.len()
+    let len: u64 = 0
+    while len <= n {
+        let r: Option<Hit> = sig_pcapng_parse(all[0u64..len], 0u64)
+        if len == n {
+            match r { .Some(h) => { assert h.size == 48u64 }, .None => { assert false } }
+        } else {
+            assert r is .None
+        }
+        len = len + 1u64
+    }
+    assert sig_pcapng_parse(all, 100000u64) is .None
+}

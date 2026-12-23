@@ -1,0 +1,1288 @@
+/// Raw DEFLATE decoder shared by gzip, zlib and GPG.
+///
+/// Accepts exactly what upstream's miniz_oxide 0.8.0 accepts, which is more
+/// than `std.compress.deflate` does: a match may reach back before the start of
+/// the output (it reads the zeroed 32 KiB window), and an incomplete Huffman
+/// table is allowed when it has a single symbol.
+namespace bloodwalk
+
+priv struct DfBits {
+    loaded: u64
+    buf: u64
+    live: u64
+    bad: bool
+    truncated: bool
+}
+
+priv struct DfTable {
+    code_size: [u8; 288]
+    look: [i16; 1024]
+    tree: [i16; 576]
+    complete: bool
+}
+
+pub struct DfResult {
+    ok: bool
+    consumed: u64
+    out_len: u64
+}
+
+priv fn df_table_new() -> DfTable {
+    DfTable {
+        code_size: [0u8; 288],
+        look: [0i16; 1024],
+        tree: [0i16; 576],
+        complete: false,
+    }
+}
+
+/// Load bytes into the LSB-first bit buffer until at least `need` bits are
+/// available or the input ends. Returns false on EOF with too few bits.
+@inline
+@overflow(wrap)
+priv fn df_need_bits(data: [u8], base: u64, avail: u64, mut br: DfBits, need: u64) -> bool {
+    if br.bad { return false }
+    while br.live < need {
+        if br.loaded >= avail {
+            br.bad = true
+            br.truncated = true
+            return false
+        }
+        let b: u64 = data[base + br.loaded].to_u64()
+        br.loaded = br.loaded + 1u64
+        br.buf = br.buf | (b << br.live)
+        br.live = br.live + 8u64
+    }
+    true
+}
+
+@inline
+@overflow(wrap)
+priv fn df_get_bits(data: [u8], base: u64, avail: u64, mut br: DfBits, n_in: u64) -> u64 {
+    if n_in == 0u64 { return 0u64 }
+    if !df_need_bits(data, base, avail, mut br, n_in) { return 0u64 }
+    let mask: u64 = (1u64 << n_in) - 1u64
+    let v: u64 = br.buf & mask
+    br.buf = br.buf >> n_in
+    br.live = br.live - n_in
+    v
+}
+
+/// Build miniz_oxide's fast-lookup + binary-tree Huffman table from
+/// `tab.code_size[0..table_size]`. Mirrors init_tree exactly: reject a
+/// non-complete tree only when it uses more than one symbol.
+@overflow(wrap)
+priv fn df_table_build(mut tab: DfTable, table_size: u64) -> bool {
+    if table_size > 288u64 { return false }
+    let counts: [u64; 16] = [0u64; 16]
+    let next: [u64; 17] = [0u64; 17]
+    let max_len: u64 = 0u64
+
+    let k: u64 = 0u64
+    while k < table_size {
+        let cs: u64 = tab.code_size[k].to_u64()
+        if cs >= 16u64 { return false }
+        counts[cs] = counts[cs] + 1u64
+        if cs > max_len { max_len = cs }
+        k = k + 1u64
+    }
+
+    let used: u64 = 0u64
+    let total: u64 = 0u64
+    let l: u64 = 1u64
+    while l <= 15u64 {
+        used = used + counts[l]
+        total = (total + counts[l]) * 2u64
+        next[l + 1u64] = total
+        l = l + 1u64
+    }
+    if total != 65536u64 && used > 1u64 { return false }
+    // A complete tree with codes <= 10 bits fills every fast-lookup slot.
+    // Otherwise clear stale slots (and the binary tree for long codes).
+    if max_len > 10u64 {
+        tab.look = [0i16; 1024]
+        tab.tree = [0i16; 576]
+    } else if total != 65536u64 {
+        tab.look = [0i16; 1024]
+    }
+
+    let tree_next: i64 = -1i64
+    let sym: u64 = 0u64
+    while sym < table_size {
+        let cs: u64 = tab.code_size[sym].to_u64()
+        if cs != 0u64 {
+            let cur: u64 = next[cs]
+            next[cs] = cur + 1u64
+            let mask: u64 = (1u64 << cs) - 1u64
+            let n: u64 = cur & mask
+            let rev: u64 = 0u64
+            let bit_i: u64 = 0u64
+            while bit_i < cs {
+                rev = (rev << 1u64) | ((n >> bit_i) & 1u64)
+                bit_i = bit_i + 1u64
+            }
+
+            if cs <= 10u64 {
+                let code: i16 = (cs.to_i64() * 512i64 + sym.to_i64()).to_i16()
+                let step: u64 = 1u64 << cs
+                let r: u64 = rev
+                while r < 1024u64 {
+                    tab.look[r] = code
+                    r = r + step
+                }
+            } else {
+                let look_idx: u64 = rev & 1023u64
+                let tree_cur: i64 = tab.look[look_idx].to_i64()
+                if tree_cur == 0i64 {
+                    tab.look[look_idx] = tree_next.to_i16()
+                    tree_cur = tree_next
+                    tree_next = tree_next - 2i64
+                }
+                let rc: u64 = rev >> 9u64
+                let depth: u64 = 11u64
+                while depth < cs {
+                    rc = rc >> 1u64
+                    tree_cur = tree_cur - ((rc & 1u64).to_i64())
+                    let idx: i64 = -tree_cur - 1i64
+                    if idx < 0i64 || idx >= 576i64 { return false }
+                    let ui: u64 = idx.to_u64()
+                    if tab.tree[ui] == 0i16 {
+                        tab.tree[ui] = tree_next.to_i16()
+                        tree_cur = tree_next
+                        tree_next = tree_next - 2i64
+                    } else {
+                        tree_cur = tab.tree[ui].to_i64()
+                    }
+                    depth = depth + 1u64
+                }
+                rc = rc >> 1u64
+                tree_cur = tree_cur - ((rc & 1u64).to_i64())
+                let idx2: i64 = -tree_cur - 1i64
+                if idx2 < 0i64 || idx2 >= 576i64 { return false }
+                tab.tree[idx2.to_u64()] = sym.to_i16()
+            }
+        }
+        sym = sym + 1u64
+    }
+    tab.complete = total == 65536u64
+    true
+}
+
+/// Look up a code in `tab`; returns (symbol, code_len). Mirrors miniz lookup
+/// including zero-filled table entries (which decode an unassigned path as
+/// symbol 0).
+priv fn df_lookup(tab: DfTable, bit_buf: u64) -> (i64, u64) {
+    let fast: i64 = tab.look[bit_buf & 1023u64].to_i64()
+    if fast >= 0i64 {
+        let code_len: u64 = (fast >> 9i64).to_u64()
+        let symbol: i64 = fast & 511i64
+        return (symbol, code_len)
+    }
+    let symbol: i64 = fast
+    let code_len: u64 = 10u64
+    while true {
+        let branch: i64 = ((bit_buf >> code_len) & 1u64).to_i64()
+        let idx: i64 = -symbol - 1i64 + branch
+        if idx < 0i64 || idx >= 576i64 { break }
+        symbol = tab.tree[idx.to_u64()].to_i64()
+        code_len = code_len + 1u64
+        if symbol >= 0i64 { break }
+    }
+    (symbol, code_len)
+}
+
+/// Decode one Huffman symbol, reproducing miniz_oxide's decode_huffman_code
+/// bit-filling rules near end of input.
+priv fn df_decode_sym(data: [u8], base: u64, avail: u64, mut br: DfBits, tab: DfTable) -> i64 {
+    if br.bad { return -1i64 }
+    if br.live < 15u64 {
+        if avail - br.loaded < 2u64 {
+            let done: bool = false
+            while !done && !br.bad {
+                let temp: i64 = tab.look[br.buf & 1023u64].to_i64()
+                if temp >= 0i64 {
+                    let cl: u64 = (temp >> 9i64).to_u64()
+                    if cl != 0u64 && br.live >= cl {
+                        br.buf = br.buf >> cl
+                        br.live = br.live - cl
+                        return temp & 511i64
+                    }
+                } else if br.live > 10u64 {
+                    let t: i64 = temp
+                    let cl: u64 = 10u64
+                    let inner_done: bool = false
+                    while !inner_done {
+                        let idx: i64 = -t - 1i64 + ((br.buf >> cl) & 1u64).to_i64()
+                        if idx < 0i64 || idx >= 576i64 {
+                            t = -1i64
+                            inner_done = true
+                            break
+                        }
+                        t = tab.tree[idx.to_u64()].to_i64()
+                        cl = cl + 1u64
+                        if t >= 0i64 || br.live < cl + 1u64 { inner_done = true }
+                    }
+                    if t >= 0i64 {
+                        // A resolved symbol (possibly symbol 0 from an empty tree
+                        // slot) ends the fill loop in miniz even near EOF.
+                        if cl <= br.live {
+                            br.buf = br.buf >> cl
+                            br.live = br.live - cl
+                            return t & 511i64
+                        }
+                        // Not enough real bits: fall through to failure rather
+                        // than underflowing miniz's wrapping bit counter.
+                        br.bad = true
+                        if br.loaded >= avail { br.truncated = true }
+                        return -1i64
+                    }
+                }
+                if br.loaded >= avail {
+                    br.bad = true
+                    br.truncated = true
+                    return -1i64
+                }
+                let b: u64 = data[base + br.loaded].to_u64()
+                br.loaded = br.loaded + 1u64
+                br.buf = br.buf | (b << br.live)
+                br.live = br.live + 8u64
+                if br.live >= 15u64 { done = true }
+            }
+        } else {
+            let lo: u64 = data[base + br.loaded].to_u64()
+            let hi: u64 = data[base + br.loaded + 1u64].to_u64()
+            br.loaded = br.loaded + 2u64
+            br.buf = br.buf | ((lo | (hi << 8u64)) << br.live)
+            br.live = br.live + 16u64
+        }
+    }
+    if br.bad { return -1i64 }
+    let (symbol, code_len) = df_lookup(tab, br.buf)
+    if code_len == 0u64 || code_len > br.live {
+        br.bad = true
+        if br.loaded >= avail { br.truncated = true }
+        return -1i64
+    }
+    br.buf = br.buf >> code_len
+    br.live = br.live - code_len
+    if symbol < 0i64 { return -1i64 }
+    symbol
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn df_rev5(v: u64) -> u64 {
+    ((v & 1u64) << 4u64) | ((v & 2u64) << 2u64) | (v & 4u64)
+        | ((v & 8u64) >> 2u64) | ((v & 16u64) >> 4u64)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn df_rev7(v: u64) -> u64 {
+    ((v & 1u64) << 6u64) | ((v & 2u64) << 4u64) | ((v & 4u64) << 2u64)
+        | (v & 8u64) | ((v & 16u64) >> 2u64) | ((v & 32u64) >> 4u64)
+        | ((v & 64u64) >> 6u64)
+}
+
+/// Decode a symbol from RFC 1951's fixed literal/length table without building
+/// a lookup table. Accept/reject matches miniz_oxide's fixed-table decoder.
+@inline
+@overflow(wrap)
+priv fn df_static_lit_sym(data: [u8], base: u64, avail: u64, mut br: DfBits) -> i64 {
+    if br.bad { return -1i64 }
+    if !df_need_bits(data, base, avail, mut br, 7u64) { return -1i64 }
+    let code7: u64 = df_rev7(br.buf & 127u64)
+    if code7 < 24u64 {
+        br.buf = br.buf >> 7u64
+        br.live = br.live - 7u64
+        return (256u64 + code7).to_i64()
+    }
+    if !df_need_bits(data, base, avail, mut br, 8u64) { return -1i64 }
+    let code8: u64 = (code7 << 1u64) | ((br.buf >> 7u64) & 1u64)
+    if code8 >= 48u64 && code8 <= 191u64 {
+        br.buf = br.buf >> 8u64
+        br.live = br.live - 8u64
+        return (code8 - 48u64).to_i64()
+    }
+    if code8 >= 192u64 && code8 <= 199u64 {
+        br.buf = br.buf >> 8u64
+        br.live = br.live - 8u64
+        return (280u64 + (code8 - 192u64)).to_i64()
+    }
+    if !df_need_bits(data, base, avail, mut br, 9u64) { return -1i64 }
+    let code9: u64 = (code8 << 1u64) | ((br.buf >> 8u64) & 1u64)
+    if code9 >= 400u64 && code9 <= 511u64 {
+        br.buf = br.buf >> 9u64
+        br.live = br.live - 9u64
+        return (144u64 + (code9 - 400u64)).to_i64()
+    }
+    br.bad = true
+    -1i64
+}
+
+@inline
+@overflow(wrap)
+priv fn df_static_dist_sym(data: [u8], base: u64, avail: u64, mut br: DfBits) -> i64 {
+    if br.bad { return -1i64 }
+    if !df_need_bits(data, base, avail, mut br, 5u64) { return -1i64 }
+    let sym: u64 = df_rev5(br.buf & 31u64)
+    br.buf = br.buf >> 5u64
+    br.live = br.live - 5u64
+    sym.to_i64()
+}
+
+/// Fast direct lookup tables built alongside the miniz-compatible tables.
+/// Complete trees only: an incomplete tree is decoded by the old slow path.
+priv struct DfFast {
+    entries: [u32; 6144]
+}
+
+/// Shared decoder state for counting and streaming inflate.
+///
+/// The output buffer is flat: `[0..32768)` is the zero-seeded history/ring
+/// image and `[32768..out_pos)` is the staging piece. A match at flat position
+/// `out_pos` reads `out_pos - distance`, which reproduces miniz_oxide's
+/// wrapping window, including distances before the start of output (zeros).
+priv struct DfState {
+    br: DfBits
+    out: Vec<u8>
+    out_pos: u64
+    total_len: u64
+    flushed: u64
+    piece_cap: u64
+    phase: u64
+    last: bool
+    static_mode: bool
+    use_fast: bool
+    fast_ok: bool
+    have_static: bool
+    old_ready: bool
+    hlit: u64
+    hdist: u64
+    huff: DfTable
+    lit: DfTable
+    dist: DfTable
+    flit: DfFast
+    fdist: DfFast
+}
+
+priv const DF_PH_HEADER: u64 = 0u64
+priv const DF_PH_BODY: u64 = 1u64
+priv const DF_PH_DONE: u64 = 2u64
+priv const DF_PH_FAIL: u64 = 3u64
+priv const DF_HIST: u64 = 32768u64
+/// Output is handed over in pieces. Small ones matter: every decoded stream
+/// clears its buffer first, and many streams are tiny. Must be a multiple of
+/// the 32 KiB window, which is the unit upstream loses when a stream fails.
+priv const DF_COUNT_PIECE: u64 = 131072u64
+priv const DF_STREAM_PIECE: u64 = 262144u64
+
+priv const DF_LEN_BASE: [u64; 32] = [
+    3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 13u64, 15u64, 17u64, 19u64, 23u64, 27u64, 31u64,
+    35u64, 43u64, 51u64, 59u64, 67u64, 83u64, 99u64, 115u64, 131u64, 163u64, 195u64, 227u64, 258u64, 512u64, 512u64, 512u64,
+]
+priv const DF_LEN_EXTRA: [u64; 32] = [
+    0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 1u64, 1u64, 1u64, 1u64, 2u64, 2u64, 2u64, 2u64,
+    3u64, 3u64, 3u64, 3u64, 4u64, 4u64, 4u64, 4u64, 5u64, 5u64, 5u64, 5u64, 0u64, 0u64, 0u64, 0u64,
+]
+priv const DF_DIST_BASE: [u64; 32] = [
+    1u64, 2u64, 3u64, 4u64, 5u64, 7u64, 9u64, 13u64, 17u64, 25u64, 33u64,
+    49u64, 65u64, 97u64, 129u64, 193u64, 257u64, 385u64, 513u64, 769u64, 1025u64, 1537u64,
+    2049u64, 3073u64, 4097u64, 6145u64, 8193u64, 12289u64, 16385u64, 24577u64, 32768u64, 32768u64,
+]
+priv const DF_DIST_EXTRA: [u64; 32] = [
+    0u64, 0u64, 0u64, 0u64, 1u64, 1u64, 2u64, 2u64, 3u64, 3u64, 4u64, 4u64, 5u64, 5u64, 6u64, 6u64,
+    7u64, 7u64, 8u64, 8u64, 9u64, 9u64, 10u64, 10u64, 11u64, 11u64, 12u64, 12u64, 13u64, 13u64, 13u64, 13u64,
+]
+priv const DF_ORDER: [u64; 19] = [
+    16u64, 17u64, 18u64, 0u64, 8u64, 7u64, 9u64, 6u64, 10u64, 5u64,
+    11u64, 4u64, 12u64, 3u64, 13u64, 2u64, 14u64, 1u64, 15u64,
+]
+
+priv fn df_state_new(piece_cap: u64) -> DfState {
+    let cap: u64 = DF_HIST + piece_cap + 65536u64 + 512u64
+    DfState {
+        br: DfBits { loaded: 0u64, buf: 0u64, live: 0u64, bad: false, truncated: false },
+        out: Vec.zeroed_u8(cap),
+        out_pos: DF_HIST,
+        total_len: 0u64,
+        flushed: 0u64,
+        piece_cap: piece_cap,
+        phase: DF_PH_HEADER,
+        last: false,
+        static_mode: false,
+        use_fast: true,
+        fast_ok: true,
+        have_static: false,
+        old_ready: false,
+        hlit: 0u64,
+        hdist: 0u64,
+        huff: df_table_new(),
+        lit: df_table_new(),
+        dist: df_table_new(),
+        flit: DfFast { entries: [0u32; 6144] },
+        fdist: DfFast { entries: [0u32; 6144] },
+    }
+}
+
+/// Build packed direct entries for a complete Huffman tree.
+/// Lit entry: n[0..3], kind[4..5], byte/base[8..], extra[17..20].
+/// Dist entry: n[0..3], base[8..23], extra[24..27].
+/// Subtable marker: bit31, offset[0..13], sub_bits[14..17].
+@overflow(wrap)
+priv fn df_fast_build(mut f: DfFast, sizes: [u8], table_size: u64,
+        pref_bits: u64, is_dist: bool) -> bool {
+    if table_size == 0u64 || table_size > 288u64 { return false }
+    let prim: u64 = 1u64 << pref_bits
+    let pmask: u64 = prim - 1u64
+    let counts: [u64; 16] = [0u64; 16]
+    let next: [u64; 17] = [0u64; 17]
+    let revs: [u64; 288] = [0u64; 288]
+    let sub_bits: [u8; 1024] = [0u8; 1024]
+    let offsets: [u32; 1024] = [0u32; 1024]
+
+    let k: u64 = 0u64
+    while k < table_size {
+        let cs: u64 = sizes[k].to_u64()
+        if cs >= 16u64 { return false }
+        if cs != 0u64 { counts[cs] = counts[cs] + 1u64 }
+        k = k + 1u64
+    }
+    let total: u64 = 0u64
+    let l: u64 = 1u64
+    while l <= 15u64 {
+        total = (total + counts[l]) * 2u64
+        next[l + 1u64] = total
+        l = l + 1u64
+    }
+    if total != 65536u64 { return false }
+
+    let sym: u64 = 0u64
+    while sym < table_size {
+        let cs: u64 = sizes[sym].to_u64()
+        if cs != 0u64 {
+            let cur: u64 = next[cs]
+            next[cs] = cur + 1u64
+            let mask: u64 = (1u64 << cs) - 1u64
+            let n: u64 = cur & mask
+            let rev: u64 = 0u64
+            let bit_i: u64 = 0u64
+            while bit_i < cs {
+                rev = (rev << 1u64) | ((n >> bit_i) & 1u64)
+                bit_i = bit_i + 1u64
+            }
+            revs[sym] = rev
+            if cs > pref_bits {
+                let pref: u64 = rev & pmask
+                let ex: u64 = cs - pref_bits
+                if ex > sub_bits[pref].to_u64() { sub_bits[pref] = ex.to_u8() }
+            }
+        }
+        sym = sym + 1u64
+    }
+
+    let total_entries: u64 = prim
+    let p: u64 = 0u64
+    while p < prim {
+        let sb: u64 = sub_bits[p].to_u64()
+        if sb > 0u64 {
+            if total_entries > 16000u64 { return false }
+            offsets[p] = total_entries.to_u32()
+            total_entries = total_entries + (1u64 << sb)
+        }
+        p = p + 1u64
+    }
+    if total_entries > 6144u64 { return false }
+
+    p = 0u64
+    while p < prim {
+        let sb: u64 = sub_bits[p].to_u64()
+        if sb > 0u64 {
+            let marker: u32 = 0x80000000u32 | offsets[p] | ((sb.to_u32()) << 14u32)
+            f.entries[p] = marker
+        }
+        p = p + 1u64
+    }
+
+    sym = 0u64
+    while sym < table_size {
+        let cs: u64 = sizes[sym].to_u64()
+        if cs != 0u64 {
+            let entry: u32 = if is_dist {
+                if sym > 29u64 {
+                    0u32
+                } else {
+                    let base: u64 = DF_DIST_BASE[sym]
+                    let ex: u64 = DF_DIST_EXTRA[sym]
+                    cs.to_u32() | (base.to_u32() << 8u32) | (ex.to_u32() << 24u32)
+                }
+            } else if sym < 256u64 {
+                cs.to_u32() | (1u32 << 4u32) | ((sym.to_u32()) << 8u32)
+            } else if sym == 256u64 {
+                cs.to_u32() | (3u32 << 4u32)
+            } else if sym <= 285u64 {
+                let li: u64 = sym - 257u64
+                let base: u64 = DF_LEN_BASE[li]
+                let ex: u64 = DF_LEN_EXTRA[li]
+                cs.to_u32() | (2u32 << 4u32) | (base.to_u32() << 8u32) | (ex.to_u32() << 17u32)
+            } else {
+                cs.to_u32()
+            }
+            let rev: u64 = revs[sym]
+            if cs <= pref_bits {
+                let step: u64 = 1u64 << cs
+                let r: u64 = rev
+                while r < prim {
+                    f.entries[r] = entry
+                    r = r + step
+                }
+            } else {
+                let pref: u64 = rev & pmask
+                let off: u64 = offsets[pref].to_u64()
+                let sb: u64 = sub_bits[pref].to_u64()
+                let suffix: u64 = rev >> pref_bits
+                let step: u64 = 1u64 << (cs - pref_bits)
+                let size: u64 = 1u64 << sb
+                let r: u64 = suffix
+                while r < size {
+                    f.entries[off + r] = entry
+                    r = r + step
+                }
+            }
+        }
+        sym = sym + 1u64
+    }
+    true
+}
+
+@overflow(wrap)
+priv fn df_load_static_sizes(mut st: DfState) {
+    let i: u64 = 0u64
+    while i < 144u64 { st.lit.code_size[i] = 8u8; i = i + 1u64 }
+    while i < 256u64 { st.lit.code_size[i] = 9u8; i = i + 1u64 }
+    while i < 280u64 { st.lit.code_size[i] = 7u8; i = i + 1u64 }
+    while i < 288u64 { st.lit.code_size[i] = 8u8; i = i + 1u64 }
+    let j: u64 = 0u64
+    while j < 32u64 { st.dist.code_size[j] = 5u8; j = j + 1u64 }
+}
+
+/// Bulk copy `len` bytes from `src` to `dst` within one flat slice.
+/// The preconditions let LLVM remove all per-element bounds checks.
+@inline(never)
+@overflow(wrap)
+priv fn df_flat_copy(mut w: [u8], dst: u64, src: u64, len: u64)
+        requires dst <= w.len() && src <= w.len() && len <= w.len() - dst && len <= w.len() - src {
+    if len >= 32u64 {
+        let i: u64 = 0u64
+        while i + 32u64 <= len {
+            let v = std.simd.u8x32.load(w, src + i)
+            std.simd.u8x32.store(v, mut w, dst + i)
+            i = i + 32u64
+        }
+        if i < len {
+            let j: u64 = len - 32u64
+            let v = std.simd.u8x32.load(w, src + j)
+            std.simd.u8x32.store(v, mut w, dst + j)
+        }
+        return
+    }
+    if len >= 16u64 {
+        let v = std.simd.u8x16.load(w, src)
+        std.simd.u8x16.store(v, mut w, dst)
+        if len > 16u64 {
+            let j: u64 = len - 16u64
+            let v2 = std.simd.u8x16.load(w, src + j)
+            std.simd.u8x16.store(v2, mut w, dst + j)
+        }
+        return
+    }
+    if len >= 8u64 {
+        let v: u64 = std.bytes.load_u64_le(w, src)
+        std.bytes.store_u64_le_slice(mut w, dst, v)
+        if len > 8u64 {
+            let j: u64 = len - 8u64
+            let v2: u64 = std.bytes.load_u64_le(w, src + j)
+            std.bytes.store_u64_le_slice(mut w, dst + j, v2)
+        }
+        return
+    }
+    if len >= 4u64 {
+        let v: u32 = std.bytes.load_u32_le(w, src)
+        std.bytes.store_u32_le_slice(mut w, dst, v)
+        if len > 4u64 {
+            let j: u64 = len - 4u64
+            let v2: u32 = std.bytes.load_u32_le(w, src + j)
+            std.bytes.store_u32_le_slice(mut w, dst + j, v2)
+        }
+        return
+    }
+    if len >= 2u64 {
+        let v: u16 = std.bytes.load_u16_le(w, src)
+        std.bytes.store_u16_le_slice(mut w, dst, v)
+        if len > 2u64 {
+            let j: u64 = len - 2u64
+            let v2: u16 = std.bytes.load_u16_le(w, src + j)
+            std.bytes.store_u16_le_slice(mut w, dst + j, v2)
+        }
+        return
+    }
+    if len == 1u64 {
+        w[dst] = w[src]
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn df_flat_fill(mut w: [u8], dst: u64, len: u64, b: u8)
+        requires dst <= w.len() && len <= w.len() - dst {
+    if len == 0u64 { return }
+    std.slice.fill(mut w[dst..dst + len], b)
+}
+
+/// Emit a match into the flat buffer: disjoint slice copy when distance is at
+/// least the length, fill for distance 1, doubling copy otherwise.
+@inline(never)
+@overflow(wrap)
+priv fn df_flat_match(mut w: [u8], pos: u64, dist: u64, length: u64) {
+    if length == 0u64 || pos < dist || pos + length > w.len() { return }
+    if dist >= length {
+        df_flat_copy(mut w, pos, pos - dist, length)
+        return
+    }
+    if dist == 1u64 {
+        let b: u8 = w[pos - 1u64]
+        df_flat_fill(mut w, pos, length, b)
+        return
+    }
+    df_flat_copy(mut w, pos, pos - dist, dist)
+    let copied: u64 = dist
+    while copied < length {
+        let rem: u64 = length - copied
+        let n: u64 = if copied < rem { copied } else { rem }
+        df_flat_copy(mut w, pos + copied, pos, n)
+        copied = copied + n
+    }
+}
+
+/// Restore the exact old-style bit reader state (buffer holds only the bits
+/// of the last partially loaded byte) from consumed bit position.
+@overflow(wrap)
+priv fn df_sync_bits(mut st: DfState, loaded: u64, olive: u64, data: [u8], base: u64) {
+    let c: u64 = loaded * 8u64 - olive
+    let bi: u64 = c / 8u64
+    let sh: u64 = c & 7u64
+    let nbytes: u64 = loaded - bi
+    let raw: u64 = 0u64
+    let j: u64 = 0u64
+    while j < nbytes {
+        let b: u64 = data[base + bi + j].to_u64()
+        raw = raw | (b << (j * 8u64))
+        j = j + 1u64
+    }
+    st.br = DfBits {
+        loaded: loaded,
+        buf: raw >> sh,
+        live: olive,
+        bad: false,
+        truncated: false,
+    }
+}
+
+/// Fast symbol loop for one deflate block. Returns 0=piece full, 1=end of
+/// block, 2=failure, 3=fall back to the careful slow decoder for the tail.
+@overflow(wrap)
+priv fn df_fast_body(mut st: DfState, data: [u8], base: u64, avail: u64) -> u64 {
+    let cap: u64 = st.out.len()
+    let flat: [u8] = st.out.slice_mut(0u64, cap)
+    let flit: [u32] = st.flit.entries[0u64..6144u64]
+    let fdist: [u32] = st.fdist.entries[0u64..6144u64]
+    let loaded: u64 = st.br.loaded
+    let olive: u64 = st.br.live
+    let floaded: u64 = st.br.loaded
+    let fbuf: u64 = st.br.buf
+    let flive: u64 = st.br.live
+    let out_pos: u64 = st.out_pos
+    let total: u64 = st.total_len
+    let piece_cap: u64 = st.piece_cap
+    while true {
+        if out_pos - DF_HIST >= piece_cap {
+            st.out_pos = out_pos
+            st.total_len = total
+            df_sync_bits(mut st, loaded, olive, data, base)
+            return 0u64
+        }
+        // Leave the last few input bytes to the exact byte-wise decoder.
+        if loaded + 16u64 > avail {
+            st.out_pos = out_pos
+            st.total_len = total
+            df_sync_bits(mut st, loaded, olive, data, base)
+            return 3u64
+        }
+        if flive < 48u64 {
+            if floaded + 8u64 > avail {
+                st.out_pos = out_pos
+                st.total_len = total
+                df_sync_bits(mut st, loaded, olive, data, base)
+                return 3u64
+            }
+            let v: u64 = std.bytes.load_u64_le(data, base + floaded)
+            let k: u64 = (63u64 - flive) >> 3u64
+            let keep: u64 = k * 8u64
+            let vv: u64 = if k < 8u64 { v & ((1u64 << keep) - 1u64) } else { v }
+            fbuf = fbuf | (vv << flive)
+            floaded = floaded + k
+            flive = flive + keep
+        }
+        // Shadow the old decoder's 2-byte refill before each Huffman symbol.
+        if olive < 15u64 {
+            loaded = loaded + 2u64
+            olive = olive + 16u64
+        }
+        let idx0: u64 = fbuf & 1023u64
+        let e0: u32 = flit[idx0]
+        let e: u32 = if (e0 & 0x80000000u32) != 0u32 {
+            let off: u64 = (e0 & 0x3fffu32).to_u64()
+            let sb: u64 = ((e0 >> 14u32) & 15u32).to_u64()
+            let sub: u64 = off + ((fbuf >> 10u64) & ((1u64 << sb) - 1u64))
+            flit[sub]
+        } else {
+            e0
+        }
+        let n: u64 = (e & 15u32).to_u64()
+        let kind: u64 = ((e >> 4u32) & 3u32).to_u64()
+        if n == 0u64 || kind == 0u64 {
+            st.out_pos = out_pos
+            st.total_len = total
+            st.br.bad = true
+            st.br.truncated = false
+            return 2u64
+        }
+        olive = olive - n
+        fbuf = fbuf >> n
+        flive = flive - n
+        if kind == 1u64 {
+            let b: u8 = ((e >> 8u32) & 255u32).to_u8()
+            flat[out_pos] = b
+            out_pos = out_pos + 1u64
+            total = total + 1u64
+            continue
+        }
+        if kind == 3u64 {
+            st.out_pos = out_pos
+            st.total_len = total
+            df_sync_bits(mut st, loaded, olive, data, base)
+            return 1u64
+        }
+        let mlen: u64 = ((e >> 8u32) & 511u32).to_u64()
+        let lex: u64 = ((e >> 17u32) & 15u32).to_u64()
+        if lex > 0u64 {
+            while olive < lex {
+                loaded = loaded + 1u64
+                olive = olive + 8u64
+            }
+            olive = olive - lex
+            let ev: u64 = fbuf & ((1u64 << lex) - 1u64)
+            fbuf = fbuf >> lex
+            flive = flive - lex
+            mlen = mlen + ev
+        }
+        if olive < 15u64 {
+            loaded = loaded + 2u64
+            olive = olive + 16u64
+        }
+        let idxd: u64 = fbuf & 255u64
+        let d0: u32 = fdist[idxd]
+        let de: u32 = if (d0 & 0x80000000u32) != 0u32 {
+            let off: u64 = (d0 & 0x3fffu32).to_u64()
+            let sb: u64 = ((d0 >> 14u32) & 15u32).to_u64()
+            let sub: u64 = off + ((fbuf >> 8u64) & ((1u64 << sb) - 1u64))
+            fdist[sub]
+        } else {
+            d0
+        }
+        let dn: u64 = (de & 15u32).to_u64()
+        if dn == 0u64 {
+            st.out_pos = out_pos
+            st.total_len = total
+            st.br.bad = true
+            st.br.truncated = false
+            return 2u64
+        }
+        olive = olive - dn
+        fbuf = fbuf >> dn
+        flive = flive - dn
+        let dist: u64 = ((de >> 8u32) & 0xffffu32).to_u64()
+        let dex: u64 = ((de >> 24u32) & 15u32).to_u64()
+        if dex > 0u64 {
+            while olive < dex {
+                loaded = loaded + 1u64
+                olive = olive + 8u64
+            }
+            olive = olive - dex
+            let ev: u64 = fbuf & ((1u64 << dex) - 1u64)
+            fbuf = fbuf >> dex
+            flive = flive - dex
+            dist = dist + ev
+        }
+        df_flat_match(mut flat, out_pos, dist, mlen)
+        out_pos = out_pos + mlen
+        total = total + mlen
+    }
+    2u64
+}
+
+/// Careful old-style symbol loop for one block (used near EOF, for incomplete
+/// tables, and after the fast path falls back). Returns as df_fast_body.
+@overflow(wrap)
+priv fn df_slow_body(mut st: DfState, data: [u8], base: u64, avail: u64) -> u64 {
+    let cap: u64 = st.out.len()
+    let flat: [u8] = st.out.slice_mut(0u64, cap)
+    let br: DfBits = DfBits {
+        loaded: st.br.loaded,
+        buf: st.br.buf,
+        live: st.br.live,
+        bad: st.br.bad,
+        truncated: st.br.truncated,
+    }
+    let out_pos: u64 = st.out_pos
+    let total: u64 = st.total_len
+    let piece_cap: u64 = st.piece_cap
+    let static_mode: bool = st.static_mode
+    let eob: bool = false
+    let failure: bool = false
+    let piece: bool = false
+    while !eob && !failure && !piece {
+        if out_pos - DF_HIST >= piece_cap {
+            piece = true
+            break
+        }
+        let sym: i64 = if static_mode {
+            df_static_lit_sym(data, base, avail, mut br)
+        } else {
+            df_decode_sym(data, base, avail, mut br, st.lit)
+        }
+        if sym < 0i64 { failure = true; break }
+        let s: u64 = sym.to_u64()
+        if s < 256u64 {
+            flat[out_pos] = s.to_u8()
+            out_pos = out_pos + 1u64
+            total = total + 1u64
+            if out_pos - DF_HIST >= piece_cap { piece = true }
+        } else if s == 256u64 {
+            eob = true
+        } else if s > 285u64 {
+            failure = true
+        } else {
+            let li: u64 = s - 257u64
+            let mlen: u64 = DF_LEN_BASE[li]
+            let lext: u64 = DF_LEN_EXTRA[li]
+            if lext > 0u64 {
+                let e: u64 = df_get_bits(data, base, avail, mut br, lext)
+                if br.bad { failure = true; break }
+                mlen = mlen + e
+            }
+            let dsym: i64 = if static_mode {
+                df_static_dist_sym(data, base, avail, mut br)
+            } else {
+                df_decode_sym(data, base, avail, mut br, st.dist)
+            }
+            if dsym < 0i64 { failure = true; break }
+            if dsym > 29i64 { failure = true; break }
+            let di: u64 = dsym.to_u64()
+            let distance: u64 = DF_DIST_BASE[di]
+            let dext: u64 = DF_DIST_EXTRA[di]
+            if dext > 0u64 {
+                let e: u64 = df_get_bits(data, base, avail, mut br, dext)
+                if br.bad { failure = true; break }
+                distance = distance + e
+            }
+            df_flat_match(mut flat, out_pos, distance, mlen)
+            out_pos = out_pos + mlen
+            total = total + mlen
+            if out_pos - DF_HIST >= piece_cap { piece = true }
+        }
+    }
+    st.out_pos = out_pos
+    st.total_len = total
+    st.br = br
+    if failure {
+        return 2u64
+    }
+    if piece {
+        return 0u64
+    }
+    if eob {
+        return 1u64
+    }
+    2u64
+}
+
+/// Decode until the staging piece is full, the stream ends, or it fails.
+/// Returns 0=piece ready, 1=stream done, 2=failure.
+@overflow(wrap)
+priv fn df_decode_piece(mut st: DfState, data: [u8], base: u64, avail: u64) -> u64 {
+    while true {
+        if st.phase == DF_PH_DONE { return 1u64 }
+        if st.phase == DF_PH_FAIL { return 2u64 }
+        if st.phase == DF_PH_BODY {
+            if st.use_fast && st.fast_ok {
+                let r: u64 = df_fast_body(mut st, data, base, avail)
+                if r == 0u64 { return 0u64 }
+                if r == 2u64 {
+                    st.phase = DF_PH_FAIL
+                    return 2u64
+                }
+                if r == 3u64 {
+                    st.fast_ok = false
+                    if !st.static_mode && !st.old_ready {
+                        if !df_table_build(mut st.dist, st.hdist) ||
+                           !df_table_build(mut st.lit, st.hlit) {
+                            st.phase = DF_PH_FAIL
+                            return 2u64
+                        }
+                        st.old_ready = true
+                    }
+                    continue
+                }
+                if st.last {
+                    st.phase = DF_PH_DONE
+                } else {
+                    st.phase = DF_PH_HEADER
+                }
+                continue
+            }
+            let r: u64 = df_slow_body(mut st, data, base, avail)
+            if r == 0u64 { return 0u64 }
+            if r == 2u64 {
+                st.phase = DF_PH_FAIL
+                return 2u64
+            }
+            if st.last {
+                st.phase = DF_PH_DONE
+            } else {
+                st.phase = DF_PH_HEADER
+            }
+            continue
+        }
+
+        let br: DfBits = DfBits {
+            loaded: st.br.loaded,
+            buf: st.br.buf,
+            live: st.br.live,
+            bad: st.br.bad,
+            truncated: st.br.truncated,
+        }
+        let header: u64 = df_get_bits(data, base, avail, mut br, 3u64)
+        if br.bad {
+            st.br = br
+            st.phase = DF_PH_FAIL
+            return 2u64
+        }
+        let last: bool = (header & 1u64) != 0u64
+        let btype: u64 = (header >> 1u64) & 3u64
+        if btype == 3u64 {
+            st.br = br
+            st.last = last
+            st.phase = DF_PH_FAIL
+            return 2u64
+        }
+
+        if btype == 0u64 {
+            // Stored block: discard remaining bits of the current byte.
+            let pad: u64 = br.live & 7u64
+            if pad > 0u64 { let _ = df_get_bits(data, base, avail, mut br, pad) }
+            if br.bad {
+                st.br = br
+                st.last = last
+                st.phase = DF_PH_FAIL
+                return 2u64
+            }
+            let len: u64 = df_get_bits(data, base, avail, mut br, 16u64)
+            let nlen: u64 = df_get_bits(data, base, avail, mut br, 16u64)
+            if br.bad {
+                st.br = br
+                st.last = last
+                st.phase = DF_PH_FAIL
+                return 2u64
+            }
+            if len != (nlen ^ 65535u64) {
+                st.br = br
+                st.last = last
+                st.phase = DF_PH_FAIL
+                return 2u64
+            }
+            let cap: u64 = st.out.len()
+            let flat: [u8] = st.out.slice_mut(0u64, cap)
+            let out_pos: u64 = st.out_pos
+            let total: u64 = st.total_len
+            let rem: u64 = len
+            let stored_bad: bool = false
+            while rem > 0u64 && !br.bad {
+                if br.live >= 8u64 {
+                    let b: u8 = (df_get_bits(data, base, avail, mut br, 8u64)).to_u8()
+                    flat[out_pos] = b
+                    out_pos = out_pos + 1u64
+                    total = total + 1u64
+                    rem = rem - 1u64
+                } else if br.live == 0u64 {
+                    if br.loaded >= avail { br.bad = true; stored_bad = true; break }
+                    let left: u64 = avail - br.loaded
+                    let take: u64 = if rem < left { rem } else { left }
+                    let src: [u8] = data[base + br.loaded..base + br.loaded + take]
+                    let _ = std.slice.copy_bytes(mut flat[out_pos..out_pos + take], src)
+                    out_pos = out_pos + take
+                    total = total + take
+                    br.loaded = br.loaded + take
+                    rem = rem - take
+                } else {
+                    br.bad = true
+                    stored_bad = true
+                    break
+                }
+            }
+            if br.bad { stored_bad = true }
+            st.out_pos = out_pos
+            st.total_len = total
+            st.br = br
+            st.last = last
+            if stored_bad {
+                st.phase = DF_PH_FAIL
+                return 2u64
+            }
+            if last {
+                st.phase = DF_PH_DONE
+            } else {
+                st.phase = DF_PH_HEADER
+            }
+            if out_pos - DF_HIST >= st.piece_cap {
+                return 0u64
+            }
+            continue
+        }
+
+        st.last = last
+        if btype == 1u64 {
+            st.static_mode = true
+            if st.fast_ok && !st.have_static {
+                df_load_static_sizes(mut st)
+                let lsz: [u8] = st.lit.code_size[0u64..288u64]
+                let dsz: [u8] = st.dist.code_size[0u64..288u64]
+                if !df_fast_build(mut st.flit, lsz, 288u64, 10u64, false) ||
+                   !df_fast_build(mut st.fdist, dsz, 32u64, 8u64, true) {
+                    st.fast_ok = false
+                } else {
+                    st.have_static = true
+                }
+            }
+            st.use_fast = st.fast_ok
+        } else {
+            st.static_mode = false
+            let hlit: u64 = df_get_bits(data, base, avail, mut br, 5u64) + 257u64
+            let hdist: u64 = df_get_bits(data, base, avail, mut br, 5u64) + 1u64
+            let hclen: u64 = df_get_bits(data, base, avail, mut br, 4u64) + 4u64
+            if br.bad {
+                st.br = br
+                st.phase = DF_PH_FAIL
+                return 2u64
+            }
+            if hlit > 286u64 || hdist > 30u64 {
+                st.br = br
+                st.phase = DF_PH_FAIL
+                return 2u64
+            }
+
+            let zi: u64 = 0u64
+            while zi < 19u64 { st.huff.code_size[zi] = 0u8; zi = zi + 1u64 }
+            let oi: u64 = 0u64
+            while oi < hclen {
+                let v: u64 = df_get_bits(data, base, avail, mut br, 3u64)
+                if br.bad { break }
+                st.huff.code_size[DF_ORDER[oi]] = v.to_u8()
+                oi = oi + 1u64
+            }
+            if br.bad {
+                st.br = br
+                st.phase = DF_PH_FAIL
+                return 2u64
+            }
+            if !df_table_build(mut st.huff, 19u64) {
+                st.br = br
+                st.phase = DF_PH_FAIL
+                return 2u64
+            }
+
+            let len_codes: [u8; 320] = [0u8; 320]
+            let total_codes: u64 = hlit + hdist
+            let ci: u64 = 0u64
+            let bad_codes: bool = false
+            while !bad_codes {
+                if ci < total_codes {
+                    let sym: i64 = df_decode_sym(data, base, avail, mut br, st.huff)
+                    if sym < 0i64 { bad_codes = true; break }
+                    let s: u64 = sym.to_u64()
+                    if s < 16u64 {
+                        len_codes[ci] = s.to_u8()
+                        ci = ci + 1u64
+                    } else if s <= 18u64 {
+                        if s == 16u64 && ci == 0u64 { bad_codes = true; break }
+                        let ebits: u64 = if s == 16u64 { 2u64 } else if s == 17u64 { 3u64 } else { 7u64 }
+                        let base_count: u64 = if s == 16u64 { 3u64 } else if s == 17u64 { 3u64 } else { 11u64 }
+                        let extra: u64 = df_get_bits(data, base, avail, mut br, ebits)
+                        if br.bad { bad_codes = true; break }
+                        let cnt: u64 = base_count + extra
+                        if cnt > total_codes - ci { bad_codes = true; break }
+                        let val: u8 = if s == 16u64 { len_codes[ci - 1u64] } else { 0u8 }
+                        let k: u64 = 0u64
+                        while k < cnt {
+                            len_codes[ci + k] = val
+                            k = k + 1u64
+                        }
+                        ci = ci + cnt
+                    } else {
+                        bad_codes = true
+                    }
+                } else {
+                    if ci != total_codes { bad_codes = true }
+                    break
+                }
+            }
+            if br.bad || bad_codes {
+                st.br = br
+                st.phase = DF_PH_FAIL
+                return 2u64
+            }
+
+            let a: u64 = 0u64
+            while a < hlit { st.lit.code_size[a] = len_codes[a]; a = a + 1u64 }
+            let b: u64 = 0u64
+            while b < hdist { st.dist.code_size[b] = len_codes[hlit + b]; b = b + 1u64 }
+            st.hlit = hlit
+            st.hdist = hdist
+            st.old_ready = false
+            // The fast tables are shared, so this overwrites the static ones.
+            st.have_static = false
+            let built_fast: bool = st.fast_ok &&
+                df_fast_build(mut st.flit, st.lit.code_size[0u64..288u64], hlit, 10u64, false) &&
+                df_fast_build(mut st.fdist, st.dist.code_size[0u64..288u64], hdist, 8u64, true)
+            if built_fast {
+                st.use_fast = true
+            } else {
+                st.use_fast = false
+                if !df_table_build(mut st.dist, hdist) {
+                    st.br = br
+                    st.phase = DF_PH_FAIL
+                    return 2u64
+                }
+                if !df_table_build(mut st.lit, hlit) {
+                    st.br = br
+                    st.phase = DF_PH_FAIL
+                    return 2u64
+                }
+                st.old_ready = true
+            }
+        }
+        st.br = br
+        st.phase = DF_PH_BODY
+    }
+    2u64
+}
+
+@overflow(wrap)
+priv fn df_count_piece(mut st: DfState) {
+    let cap: u64 = st.out.len()
+    let w: [u8] = st.out.slice_mut(0u64, cap)
+    df_flat_copy(mut w, 0u64, st.out_pos - DF_HIST, DF_HIST)
+    st.out_pos = DF_HIST
+}
+
+@overflow(wrap)
+priv fn df_stream_flush(mut st: DfState, outdir: str) -> bool needs { std.sys.Fs } {
+    let slen: u64 = st.out_pos - DF_HIST
+    if slen < st.piece_cap { return true }
+    let n: u64 = (slen / 8192u64) * 8192u64
+    let flat: [u8] = st.out.view_of()
+    let src: [u8] = flat[DF_HIST..DF_HIST + n]
+    if !append_file_under(outdir, "decompressed.bin", src) { return false }
+    st.flushed = st.flushed + n
+    let rem: u64 = slen - n
+    let cap: u64 = st.out.len()
+    let w: [u8] = st.out.slice_mut(0u64, cap)
+    let old_pos: u64 = st.out_pos
+    df_flat_copy(mut w, 0u64, n, DF_HIST)
+    if rem > 0u64 {
+        df_flat_copy(mut w, DF_HIST, old_pos - rem, rem)
+    }
+    st.out_pos = DF_HIST + rem
+    true
+}
+
+/// Decode one raw RFC 1951 stream at `start`, counting its output.
+pub fn deflate_inflate(data: [u8], start: u64) -> DfResult {
+    let fail: DfResult = DfResult { ok: false, consumed: 0u64, out_len: 0u64 }
+    if start > data.len() { return fail }
+    let base: u64 = start
+    let avail: u64 = data.len() - start
+    let st: DfState = df_state_new(DF_COUNT_PIECE)
+    while true {
+        let status: u64 = df_decode_piece(mut st, data, base, avail)
+        if status == 2u64 { return fail }
+        if status == 1u64 {
+            let bits_used: u64 = st.br.loaded * 8u64 - st.br.live
+            let consumed: u64 = (bits_used + 7u64) / 8u64
+            return DfResult { ok: true, consumed: consumed, out_len: st.total_len }
+        }
+        df_count_piece(mut st)
+    }
+    fail
+}
+
+pub fn deflate_inflate_stream(data: [u8], start: u64, outdir: str) -> DfResult needs { std.sys.Fs } {
+    let fail: DfResult = DfResult { ok: false, consumed: 0u64, out_len: 0u64 }
+    if start > data.len() { return fail }
+    let base: u64 = start
+    let avail: u64 = data.len() - start
+    let st: DfState = df_state_new(DF_STREAM_PIECE)
+    while true {
+        let status: u64 = df_decode_piece(mut st, data, base, avail)
+        if status == 2u64 {
+            // flate2/miniz flushes complete 32 KiB dict windows on a data error
+            // (the failed 8 KiB read is discarded), but on input exhaustion all
+            // produced output was already returned by successful reads.
+            let target: u64 = if st.br.truncated {
+                st.total_len
+            } else {
+                (st.total_len / 32768u64) * 32768u64
+            }
+            if target > st.flushed {
+                let extra: u64 = target - st.flushed
+                let staging: u64 = st.out_pos - DF_HIST
+                let take: u64 = if extra < staging { extra } else { staging }
+                if take > 0u64 {
+                    let flat: [u8] = st.out.view_of()
+                    let src: [u8] = flat[DF_HIST..DF_HIST + take]
+                    let _ = append_file_under(outdir, "decompressed.bin", src)
+                }
+            }
+            return DfResult { ok: false, consumed: 0u64, out_len: st.total_len }
+        }
+        if status == 1u64 {
+            let staging: u64 = st.out_pos - DF_HIST
+            if staging > 0u64 {
+                let flat: [u8] = st.out.view_of()
+                let src: [u8] = flat[DF_HIST..st.out_pos]
+                if !append_file_under(outdir, "decompressed.bin", src) {
+                    return DfResult { ok: false, consumed: 0u64, out_len: st.total_len }
+                }
+                st.flushed = st.flushed + staging
+                st.out_pos = DF_HIST
+            }
+            let bits_used: u64 = st.br.loaded * 8u64 - st.br.live
+            let consumed: u64 = (bits_used + 7u64) / 8u64
+            return DfResult { ok: true, consumed: consumed, out_len: st.total_len }
+        }
+        if !df_stream_flush(mut st, outdir) {
+            return DfResult { ok: false, consumed: 0u64, out_len: st.total_len }
+        }
+    }
+    fail
+}

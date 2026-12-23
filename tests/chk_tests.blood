@@ -1,0 +1,154 @@
+/// Tests for the CHK firmware header parser (signatures/chk.blood).
+namespace bloodwalk
+
+priv fn ck_t_put_u32be(mut b: Vec<u8>, at: u64, v: u64) {
+    b[at] = ((v >> 24u64) & 255u64).to_u8()
+    b[at + 1u64] = ((v >> 16u64) & 255u64).to_u8()
+    b[at + 2u64] = ((v >> 8u64) & 255u64).to_u8()
+    b[at + 3u64] = (v & 255u64).to_u8()
+}
+
+priv fn ck_t_prefix(v: [u8], n: u64, fill: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < n { out.push(fill); i = i + 1u64 }
+    for b in v { out.push(b) }
+    out
+}
+
+/// 64-byte header (board ID "XR500") + 512 kernel + 256 rootfs = 832 bytes.
+/// All four checksum fields are deliberately non-zero: Rust never checks them.
+priv fn ck_t_raw() -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 832u64 { b.push(0u8); i = i + 1u64 }
+    b[0u64] = 0x2au8; b[1u64] = 0x23u8
+    b[2u64] = 0x24u8; b[3u64] = 0x5eu8
+    ck_t_put_u32be(mut b, 4u64, 64u64)          // header_size
+    ck_t_put_u32be(mut b, 16u64, 0x11223344u64) // kernel_checksum
+    ck_t_put_u32be(mut b, 20u64, 0x55667788u64) // rootfs_checksum
+    ck_t_put_u32be(mut b, 24u64, 0x100u64)      // rootfs_size = 256
+    ck_t_put_u32be(mut b, 28u64, 0x200u64)      // kernel_size = 512
+    ck_t_put_u32be(mut b, 32u64, 0x99aabbccu64) // image_checksum
+    ck_t_put_u32be(mut b, 36u64, 0xddeeff00u64) // header_checksum
+    b[40u64] = 0x58u8 // 'X'
+    b[41u64] = 0x52u8 // 'R'
+    b[42u64] = 0x35u8 // '5'
+    b[43u64] = 0x30u8 // '0'
+    b[44u64] = 0x30u8 // '0'
+    b
+}
+
+test "chk registers * # $ ^ magic" {
+    let ms: Vec<Magic> = sig_chk_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "chk"
+    assert m.short == false
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 4u64
+    assert m.pat[0u64] == 0x2au8 && m.pat[1u64] == 0x23u8
+    assert m.pat[2u64] == 0x24u8 && m.pat[3u64] == 0x5eu8
+}
+
+test "chk valid header at nonzero offset parses with unchecked checksums" {
+    let raw: Vec<u8> = ck_t_raw()
+    assert raw.len() == 832u64
+    let off: u64 = 13u64
+    let buf: Vec<u8> = ck_t_prefix(raw.view_of(), off, 0xaau8)
+    match sig_chk_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "chk"
+            assert h.offset == off
+            assert h.size == 64u64
+            assert h.confidence == CONF_MED
+            assert h.description == "CHK firmware header, board ID: XR500, header size: 64 bytes, data size: 768 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "chk accepts 41-byte header boundary and rejects header_size bounds" {
+    let raw: Vec<u8> = ck_t_raw()
+    ck_t_put_u32be(mut raw, 4u64, 41u64)
+    raw[40u64] = 0x41u8 // 'A'
+    match sig_chk_parse(raw.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.size == 41u64
+            assert h.description == "CHK firmware header, board ID: A, header size: 41 bytes, data size: 768 bytes"
+        }
+        .None => assert false
+    }
+
+    let too_small: Vec<u8> = ck_t_raw()
+    ck_t_put_u32be(mut too_small, 4u64, 40u64)
+    assert sig_chk_parse(too_small.view_of(), 0u64) is .None
+
+    let too_big: Vec<u8> = ck_t_raw()
+    ck_t_put_u32be(mut too_big, 4u64, 101u64)
+    assert sig_chk_parse(too_big.view_of(), 0u64) is .None
+}
+
+test "chk rejects empty or invalid board ID" {
+    let empty: Vec<u8> = ck_t_raw()
+    let i: u64 = 40u64
+    while i < 64u64 { empty[i] = 0u8; i = i + 1u64 }
+    assert sig_chk_parse(empty.view_of(), 0u64) is .None
+
+    let invalid_utf8: Vec<u8> = ck_t_raw()
+    invalid_utf8[40u64] = 0xffu8
+    assert sig_chk_parse(invalid_utf8.view_of(), 0u64) is .None
+}
+
+test "chk rejects zero data size, truncation and bad magic" {
+    let zero_data: Vec<u8> = ck_t_raw()
+    ck_t_put_u32be(mut zero_data, 24u64, 0u64)
+    ck_t_put_u32be(mut zero_data, 28u64, 0u64)
+    assert sig_chk_parse(zero_data.view_of(), 0u64) is .None
+
+    let raw: Vec<u8> = ck_t_raw()
+    assert sig_chk_parse(raw.view_of()[0u64..39u64], 0u64) is .None
+    assert sig_chk_parse(raw.view_of()[0u64..831u64], 0u64) is .None
+
+    let bad_magic: Vec<u8> = ck_t_raw()
+    bad_magic[0u64] = 0x00u8
+    assert sig_chk_parse(bad_magic.view_of(), 0u64) is .None
+}
+
+test "chk empty, out-of-range and garbage inputs return none" {
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_chk_parse(empty.view_of(), 0u64) is .None
+    assert sig_chk_parse(empty.view_of(), 100u64) is .None
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 300u64 { g.push((0x40u64 + (i % 26u64)).to_u8()); i = i + 1u64 }
+    assert sig_chk_parse(g.view_of(), 0u64) is .None
+    assert sig_chk_parse(g.view_of(), 13u64) is .None
+
+    let raw: Vec<u8> = ck_t_raw()
+    let off: u64 = 13u64
+    let buf: Vec<u8> = ck_t_prefix(raw.view_of(), off, 0xaau8)
+    assert sig_chk_parse(buf.view_of(), 0u64) is .None
+    assert sig_chk_parse(buf.view_of(), buf.len() + 100u64) is .None
+}
+
+test "chk prefix truncation loop never traps" {
+    let raw: Vec<u8> = ck_t_raw()
+    let off: u64 = 13u64
+    let buf: Vec<u8> = ck_t_prefix(raw.view_of(), off, 0xaau8)
+    let all: [u8] = buf.view_of()
+    let n: u64 = 0
+    while n <= all.len() {
+        let r: Option<Hit> = sig_chk_parse(all[0u64..n], off)
+        if n == all.len() {
+            assert r is .Some(_)
+        } else {
+            assert r is .None
+        }
+        assert sig_chk_parse(all[0u64..n], 0u64) is .None
+        assert sig_chk_parse(all[0u64..n], all.len() + 100u64) is .None
+        n = n + 1u64
+    }
+    assert n == all.len() + 1u64
+}

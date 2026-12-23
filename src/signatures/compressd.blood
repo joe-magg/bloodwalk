@@ -1,0 +1,32 @@
+/// compressd: port of binwalk signatures/compressd.rs (magic.rs registration:
+/// name "compressd", short = true, magic_offset = 0, pattern 1F 9D 90).
+///
+/// Rust's compressd_parser performs no header validation at all: it ignores
+/// the file bytes and always returns a hit with description "compress'd data"
+/// and size 0, using CONFIDENCE_MEDIUM at offset 0 and CONFIDENCE_LOW
+/// elsewhere. It is only ever invoked after the registry matched the 3-byte
+/// magic; this parser matches Rust even for direct calls.
+namespace bloodwalk
+
+priv fn compressd_bytes_of(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+pub fn sig_compressd_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_short_magic("compressd", compressd_bytes_of([0x1Fu8, 0x9Du8, 0x90u8]), 0u64))
+    t
+}
+
+pub fn sig_compressd_parse(data: [u8], off: u64) -> Option<Hit> {
+    let _ = data
+    let confidence: u64 = if off == 0u64 { CONF_MED } else { CONF_LOW }
+
+    .Some(Hit {
+        name: "compressd",
+        offset: off,
+        size: 0u64,
+        description: "compress'd data",
+        confidence: confidence,
+    })
+}

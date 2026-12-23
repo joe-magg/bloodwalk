@@ -1,0 +1,178 @@
+/// Tests for the internal Android sparse image expander
+/// (extractors/android_sparse.blood).
+namespace bloodwalk
+
+priv fn asx_put_u16le(mut buf: Vec<u8>, at: u64, v: u64) {
+    buf[at] = (v % 256u64).to_u8()
+    buf[at + 1u64] = ((v / 256u64) % 256u64).to_u8()
+}
+
+priv fn asx_put_u32le(mut buf: Vec<u8>, at: u64, v: u64) {
+    buf[at] = (v % 256u64).to_u8()
+    buf[at + 1u64] = ((v / 256u64) % 256u64).to_u8()
+    buf[at + 2u64] = ((v / 65536u64) % 256u64).to_u8()
+    buf[at + 3u64] = ((v / 16777216u64) % 256u64).to_u8()
+}
+
+/// 28-byte sparse header at `off` preceded by 0xAA prefix bytes.
+priv fn asx_header(off: u64, block_size: u64, block_count: u64, total_chunks: u64) -> Vec<u8> {
+    let buf: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < off { buf.push(0xAAu8); i = i + 1u64 }
+    let z: u64 = 0u64
+    while z < 28u64 { buf.push(0u8); z = z + 1u64 }
+    asx_put_u32le(mut buf, off, 0xED26FF3Au64)
+    asx_put_u16le(mut buf, off + 4u64, 1u64)
+    asx_put_u16le(mut buf, off + 6u64, 0u64)
+    asx_put_u16le(mut buf, off + 8u64, 28u64)
+    asx_put_u16le(mut buf, off + 10u64, 12u64)
+    asx_put_u32le(mut buf, off + 12u64, block_size)
+    asx_put_u32le(mut buf, off + 16u64, block_count)
+    asx_put_u32le(mut buf, off + 20u64, total_chunks)
+    asx_put_u32le(mut buf, off + 24u64, 0u64)
+    buf
+}
+
+priv fn asx_append_chunk(mut buf: Vec<u8>, chunk_type: u64, blocks: u64,
+        total_size: u64, payload: [u8]) {
+    let base: u64 = buf.len()
+    let i: u64 = 0u64
+    while i < 12u64 { buf.push(0u8); i = i + 1u64 }
+    asx_put_u16le(mut buf, base, chunk_type)
+    asx_put_u16le(mut buf, base + 2u64, 0u64)
+    asx_put_u32le(mut buf, base + 4u64, blocks)
+    asx_put_u32le(mut buf, base + 8u64, total_size)
+    for b in payload { buf.push(b) }
+}
+
+/// RAW(1 block AA BB CC DD), FILL(1 block 11 22 33 44), DONT_CARE(1 block),
+/// CRC(4 bytes DE AD BE EF, ignored). block_size 4, block_count 3, 4 chunks.
+/// Total size = 28 + 16 + 16 + 12 + 16 = 88 bytes from off.
+priv fn asx_mixed(off: u64) -> Vec<u8> {
+    let buf: Vec<u8> = asx_header(off, 4u64, 3u64, 4u64)
+    asx_append_chunk(mut buf, 0xCAC1u64, 1u64, 16u64, [0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8])
+    asx_append_chunk(mut buf, 0xCAC2u64, 1u64, 16u64, [0x11u8, 0x22u8, 0x33u8, 0x44u8])
+    asx_append_chunk(mut buf, 0xCAC3u64, 1u64, 12u64, [])
+    asx_append_chunk(mut buf, 0xCAC4u64, 0u64, 16u64, [0xDEu8, 0xADu8, 0xBEu8, 0xEFu8])
+    buf
+}
+
+test "ext_android_sparse dry-run validates chunk walk without writing" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 8u64
+        let buf: Vec<u8> = asx_mixed(off)
+        let r: ExtrResult = ext_android_sparse(buf.view_of(), off, 0u64, "/out", true)
+        assert r.success
+        assert r.size == 88u64
+        assert r.out_dir == "/out"
+        assert !r.do_not_recurse
+        assert !(std.sys.Fs.exists("/out/unsparsed.img")?)
+    }
+}
+
+test "ext_android_sparse dry=false expands RAW, FILL and DONT_CARE chunks" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 8u64
+        let buf: Vec<u8> = asx_mixed(off)
+        let r: ExtrResult = ext_android_sparse(buf.view_of(), off, 0u64, "/out", false)
+        assert r.success
+        assert r.size == 88u64
+        let data: Vec<u8> = std.sys.Fs.read("/out/unsparsed.img")?
+        assert data.len() == 12u64
+        assert data[0u64] == 0xAAu8 && data[3u64] == 0xDDu8
+        assert data[4u64] == 0x11u8 && data[7u64] == 0x44u8
+        assert data[8u64] == 0u8 && data[9u64] == 0u8
+        assert data[10u64] == 0u8 && data[11u64] == 0u8
+    }
+}
+
+test "ext_android_sparse repeats FILL pattern across a larger block" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 3u64
+        let buf: Vec<u8> = asx_header(off, 8u64, 1u64, 1u64)
+        asx_append_chunk(mut buf, 0xCAC2u64, 1u64, 16u64, [0x01u8, 0x02u8, 0x03u8, 0x04u8])
+        let r: ExtrResult = ext_android_sparse(buf.view_of(), off, 0u64, "/out", false)
+        assert r.success
+        assert r.size == 44u64
+        let data: Vec<u8> = std.sys.Fs.read("/out/unsparsed.img")?
+        assert data.len() == 8u64
+        assert data[0u64] == 0x01u8 && data[3u64] == 0x04u8
+        assert data[4u64] == 0x01u8 && data[7u64] == 0x04u8
+    }
+}
+
+test "ext_android_sparse rejects mismatched chunk counts, accepts huge header dry" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 8u64
+        let mis: Vec<u8> = asx_header(off, 4u64, 1u64, 2u64)
+        asx_append_chunk(mut mis, 0xCAC3u64, 1u64, 12u64, [])
+        assert !ext_android_sparse(mis.view_of(), off, 0u64, "/out", true).success
+
+        // 3.1.0 imposes no 16 GiB cap; the dry run only walks chunk headers.
+        let huge: Vec<u8> = asx_header(off, 4294967292u64, 4294967292u64, 1u64)
+        asx_append_chunk(mut huge, 0xCAC3u64, 1u64, 12u64, [])
+        let dry: ExtrResult = ext_android_sparse(huge.view_of(), off, 0u64, "/out", true)
+        assert dry.success
+        assert dry.size == 40u64
+
+        let junk: Vec<u8> = [1u8, 2u8, 3u8, 4u8]
+        assert !ext_android_sparse(junk.view_of(), 0u64, 0u64, "/out", true).success
+    }
+}
+
+test "ext_android_sparse wet carve fails when a RAW payload is truncated" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 4u64
+        let buf: Vec<u8> = asx_header(off, 4u64, 1u64, 1u64)
+        asx_append_chunk(mut buf, 0xCAC1u64, 1u64, 16u64, [0xAAu8, 0xBBu8])
+        // Dry chunk walk succeeds on headers alone (as Rust's dry run does),
+        // but wet expansion requires the full 4-byte payload.
+        let dry: ExtrResult = ext_android_sparse(buf.view_of(), off, 0u64, "/outd", true)
+        assert dry.success
+        assert dry.size == 44u64
+        let wet: ExtrResult = ext_android_sparse(buf.view_of(), off, 0u64, "/outw", false)
+        assert !wet.success
+    }
+}
+
+test "ext_android_sparse FILL repeats whole payload past block_size" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 0u64
+        let buf: Vec<u8> = asx_header(off, 8u64, 2u64, 1u64)
+        // payload length 3, block_size 8 -> fill_block is 9 bytes per block.
+        asx_append_chunk(mut buf, 0xCAC2u64, 2u64, 15u64, [1u8, 2u8, 3u8])
+        let r: ExtrResult = ext_android_sparse(buf.view_of(), off, 0u64, "/out_fill_uneven", false)
+        assert r.success
+        assert r.size == 43u64
+        let data: Vec<u8> = std.sys.Fs.read("/out_fill_uneven/unsparsed.img")?
+        assert data.len() == 18u64
+        assert data[8u64] == 3u8 && data[9u64] == 1u8 && data[17u64] == 3u8
+    }
+}
+
+test "ext_android_sparse RAW writes declared payload regardless of block count" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 0u64
+        let buf: Vec<u8> = asx_header(off, 4u64, 2u64, 1u64)
+        // claims 2 blocks but payload is only 4 bytes (total_size 16).
+        asx_append_chunk(mut buf, 0xCAC1u64, 2u64, 16u64, [9u8, 8u8, 7u8, 6u8])
+        let r: ExtrResult = ext_android_sparse(buf.view_of(), off, 0u64, "/out_rawbad", false)
+        assert r.success
+        assert r.size == 44u64
+        let data: Vec<u8> = std.sys.Fs.read("/out_rawbad/unsparsed.img")?
+        assert data.len() == 4u64
+        assert data[0u64] == 9u8 && data[3u64] == 6u8
+    }
+}
+
+test "ext_android_sparse CRC-only writes no output file" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 0u64
+        let buf: Vec<u8> = asx_header(off, 4u64, 0u64, 1u64)
+        asx_append_chunk(mut buf, 0xCAC4u64, 0u64, 16u64, [0xDEu8, 0xADu8, 0xBEu8, 0xEFu8])
+        let r: ExtrResult = ext_android_sparse(buf.view_of(), off, 0u64, "/out_crc_only", false)
+        assert r.success
+        assert r.size == 44u64
+        assert !std.sys.Fs.exists("/out_crc_only/unsparsed.img")?
+    }
+}

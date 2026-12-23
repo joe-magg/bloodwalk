@@ -1,0 +1,130 @@
+/// Tests for the DLOB firmware header parser (signatures/dlob.blood).
+namespace bloodwalk
+
+priv fn dl_t_put_u32be(mut b: Vec<u8>, at: u64, v: u64) {
+    b[at] = ((v >> 24u64) & 255u64).to_u8()
+    b[at + 1u64] = ((v >> 16u64) & 255u64).to_u8()
+    b[at + 2u64] = ((v >> 8u64) & 255u64).to_u8()
+    b[at + 3u64] = (v & 255u64).to_u8()
+}
+
+priv fn dl_t_prefix(v: [u8], n: u64, fill: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < n { out.push(fill); i = i + 1u64 }
+    for b in v { out.push(b) }
+    out
+}
+
+/// Valid DLOB: part1 metadata_size 4, data_size 0; part2 at +16 with same
+/// magic, metadata_size 8, data_size 512. header_size = 16+28+8 = 52,
+/// total buffer = 52+512 = 564.
+priv fn dl_t_raw() -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 564u64 { b.push(0u8); i = i + 1u64 }
+    dl_t_put_u32be(mut b, 0u64, 0x5ea3a417u64)
+    dl_t_put_u32be(mut b, 4u64, 4u64)  // p1 metadata_size
+    dl_t_put_u32be(mut b, 8u64, 0u64)  // p1 data_size must be 0
+    dl_t_put_u32be(mut b, 16u64, 0x5ea3a417u64)
+    dl_t_put_u32be(mut b, 20u64, 8u64) // p2 metadata_size
+    dl_t_put_u32be(mut b, 24u64, 512u64) // p2 data_size
+    b
+}
+
+test "dlob registers 5e a3 a4 17 magic" {
+    let ms: Vec<Magic> = sig_dlob_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "dlob"
+    assert m.short == false
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 4u64
+    assert m.pat[0u64] == 0x5eu8 && m.pat[1u64] == 0xa3u8
+    assert m.pat[2u64] == 0xa4u8 && m.pat[3u64] == 0x17u8
+}
+
+test "dlob valid header at nonzero offset parses" {
+    let raw: Vec<u8> = dl_t_raw()
+    assert raw.len() == 564u64
+    let off: u64 = 6u64
+    let buf: Vec<u8> = dl_t_prefix(raw.view_of(), off, 0xccu8)
+    match sig_dlob_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "dlob"
+            assert h.offset == off
+            assert h.size == 52u64
+            assert h.confidence == CONF_MED
+            assert h.description == "DLOB firmware header, header size: 52 bytes, data size: 512"
+        }
+        .None => assert false
+    }
+}
+
+test "dlob rejects nonzero part1 data_size and magic mismatch" {
+    let p1_data: Vec<u8> = dl_t_raw()
+    dl_t_put_u32be(mut p1_data, 8u64, 1u64)
+    assert sig_dlob_parse(p1_data.view_of(), 0u64) is .None
+
+    let bad_p2_magic: Vec<u8> = dl_t_raw()
+    dl_t_put_u32be(mut bad_p2_magic, 16u64, 0x5ea3a418u64)
+    assert sig_dlob_parse(bad_p2_magic.view_of(), 0u64) is .None
+
+    let bad_magic: Vec<u8> = dl_t_raw()
+    bad_magic[0u64] = 0x00u8
+    assert sig_dlob_parse(bad_magic.view_of(), 0u64) is .None
+}
+
+test "dlob enforces header_size < data_size and available size" {
+    // header_size == data_size (52) is rejected: strict inequality.
+    let equal: Vec<u8> = dl_t_raw()
+    dl_t_put_u32be(mut equal, 24u64, 52u64)
+    assert sig_dlob_parse(equal.view_of()[0u64..104u64], 0u64) is .None
+
+    // header_size > data_size also rejected.
+    let smaller: Vec<u8> = dl_t_raw()
+    dl_t_put_u32be(mut smaller, 24u64, 40u64)
+    assert sig_dlob_parse(smaller.view_of()[0u64..92u64], 0u64) is .None
+
+    // Header valid but available bytes < header + data.
+    let raw: Vec<u8> = dl_t_raw()
+    assert sig_dlob_parse(raw.view_of()[0u64..563u64], 0u64) is .None
+    assert sig_dlob_parse(raw.view_of()[0u64..11u64], 0u64) is .None
+
+    // Metadata size pushes part 2 out of bounds.
+    let huge_meta: Vec<u8> = dl_t_raw()
+    dl_t_put_u32be(mut huge_meta, 4u64, 0xffffffffu64)
+    assert sig_dlob_parse(huge_meta.view_of(), 0u64) is .None
+}
+
+test "dlob garbage and empty inputs return none" {
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_dlob_parse(empty.view_of(), 0u64) is .None
+    assert sig_dlob_parse(empty.view_of(), 78u64) is .None
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 200u64 { g.push((0x21u64 + (i % 8u64)).to_u8()); i = i + 1u64 }
+    assert sig_dlob_parse(g.view_of(), 0u64) is .None
+    assert sig_dlob_parse(g.view_of(), 12u64) is .None
+}
+
+test "dlob prefix truncation loop never traps" {
+    let raw: Vec<u8> = dl_t_raw()
+    let off: u64 = 6u64
+    let buf: Vec<u8> = dl_t_prefix(raw.view_of(), off, 0xccu8)
+    let all: [u8] = buf.view_of()
+    let n: u64 = 0
+    while n <= all.len() {
+        let r: Option<Hit> = sig_dlob_parse(all[0u64..n], off)
+        if n == all.len() {
+            assert r is .Some(_)
+        } else {
+            assert r is .None
+        }
+        assert sig_dlob_parse(all[0u64..n], 0u64) is .None
+        assert sig_dlob_parse(all[0u64..n], all.len() + 61u64) is .None
+        n = n + 1u64
+    }
+    assert n == all.len() + 1u64
+}

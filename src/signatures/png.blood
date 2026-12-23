@@ -1,0 +1,77 @@
+/// PNG: port of binwalk 3.1.0 signatures/png.rs (+ structures/png.rs,
+/// extractors/png.rs).
+///
+/// The signature parser is the extractor dry-run: it walks PNG chunk headers
+/// starting immediately after the 8-byte signature (at off+8), advancing by
+/// 8 + u32 BE length + 4 (CRC), and succeeds on an IEND chunk type
+/// (0x49454E44). Total size = 8-byte signature + sum of all chunk total
+/// sizes, including IEND's header and CRC field. Chunk CRCs are not verified
+/// and chunk bodies are not required beyond readable 8-byte chunk headers.
+/// The parser does not re-check the magic bytes; the signature matcher does.
+///
+/// Deviation: upstream's chunk loop never advances when a chunk header fails
+/// to parse, so it spins forever on truncated/malformed PNGs. We stop and
+/// reject the candidate so corrupt input terminates.
+namespace bloodwalk
+
+priv fn bytes_of_png(vals: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    for v in vals.view_of() {
+        out.push(v)
+    }
+    out
+}
+
+pub fn sig_png_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("png", bytes_of_png([
+        0x89u8, 0x50u8, 0x4eu8, 0x47u8, 0x0du8, 0x0au8, 0x1au8, 0x0au8,
+        0x00u8, 0x00u8, 0x00u8, 0x0du8, 0x49u8, 0x48u8, 0x44u8, 0x52u8,
+    ])))
+    t
+}
+
+pub fn sig_png_parse(data: [u8], off: u64) -> Option<Hit> {
+    let PNG_HEADER_LEN: u64 = 8u64
+    let IEND_CHUNK_TYPE: u64 = 0x49454E44u64
+
+    // Upstream: file_data.get(offset + 8..).
+    if !has_bytes(data, off, PNG_HEADER_LEN) {
+        return .None
+    }
+
+    let base: u64 = off + PNG_HEADER_LEN
+    let available_data: u64 = data.len() - base
+    let png_chunk_offset: u64 = 0u64
+    let previous_offset: u64 = 0u64
+    let have_previous: bool = false
+
+    while png_chunk_offset < available_data {
+        if have_previous && previous_offset >= png_chunk_offset {
+            break
+        }
+        let pos: u64 = base + png_chunk_offset
+        let .Some(length) = get_u32be(data, pos) else { break }
+        let .Some(chunk_type) = get_u32be(data, pos + 4u64) else { break }
+
+        // parse_png_chunk_header: total_size = 8 (len+type) + length + 4 (CRC)
+        let total_size: u64 = 8u64 + length + 4u64
+        previous_offset = png_chunk_offset
+        have_previous = true
+        png_chunk_offset = png_chunk_offset + total_size
+
+        if chunk_type == IEND_CHUNK_TYPE {
+            let png_size: u64 = png_chunk_offset + PNG_HEADER_LEN
+            return .Some(Hit {
+                name: "png",
+                offset: off,
+                size: png_size,
+                description: "PNG image, total size: ${png_size} bytes",
+                confidence: CONF_HIGH,
+                declined: off == 0u64,
+            })
+        }
+    }
+
+    .None
+}

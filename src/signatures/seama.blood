@@ -1,0 +1,78 @@
+/// SEAMA firmware header: port of binwalk signatures/seama.rs
+/// (+ structures/seama.rs).
+///
+/// Header layout (28-byte fixed structure, both endiannesses supported):
+///   0..4    magic 0x5ea3a417 (u32; scanner matches 5e a3 a4 17 00 00 or
+///           17 a4 a3 5e 00 00)
+///   4..8    description_size (u32)
+///   8..12   data_size (u32)
+///   12..20  unknown1 (u64)
+///   20..28  unknown2 (u64)
+///
+/// Validation mirrors parse_seama_header + seama_parser:
+///   - parse little-endian first; if magic != 0x5ea3a417 re-parse big-endian
+///     and require that magic matches;
+///   - total header size = 28 + description_size must fit in available data;
+///   - total_size = total_header_size + data_size must fit starting at off.
+///
+/// No CRC/checksum is present or checked by Rust. Size reported is the total
+/// header size; confidence is LOW.
+namespace bloodwalk
+
+priv fn seama_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+priv fn seama_u32(data: [u8], pos: u64, big: bool) -> Option<u64> {
+    if big { get_u32be(data, pos) } else { get_u32le(data, pos) }
+}
+
+pub fn sig_seama_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("seama", seama_bytes([
+        0x5eu8, 0xa3u8, 0xa4u8, 0x17u8, 0x00u8, 0x00u8
+    ])))
+    t.push(mk_magic("seama", seama_bytes([
+        0x17u8, 0xa4u8, 0xa3u8, 0x5eu8, 0x00u8, 0x00u8
+    ])))
+    t
+}
+
+pub fn sig_seama_parse(data: [u8], off: u64) -> Option<Hit> {
+    let STRUCT_SIZE: u64 = 28u64
+    let MAGIC: u64 = 0x5ea3a417u64
+
+    if !has_bytes(data, off, STRUCT_SIZE) { return .None }
+
+    let .Some(magic_le) = get_u32le(data, off) else { return .None }
+    let big: bool = magic_le != MAGIC
+    let magic: u64 = if big {
+        let .Some(m) = get_u32be(data, off) else { return .None }
+        m
+    } else {
+        magic_le
+    }
+    if magic != MAGIC { return .None }
+
+    let .Some(description_size) = seama_u32(data, off + 4u64, big) else {
+        return .None
+    }
+    let .Some(data_size) = seama_u32(data, off + 8u64, big) else {
+        return .None
+    }
+
+    let header_size: u64 = STRUCT_SIZE + description_size
+    if header_size < STRUCT_SIZE || !has_bytes(data, off, header_size) {
+        return .None
+    }
+
+    let total_size: u64 = header_size + data_size
+    if !has_bytes(data, off, total_size) { return .None }
+
+    let desc: str = "SEAMA firmware header, header size: ${header_size} bytes, data size: ${data_size} bytes"
+    .Some(Hit {
+        name: "seama",
+        offset: off,
+        size: header_size,
+        description: desc,
+        confidence: CONF_LOW,
+    })
+}

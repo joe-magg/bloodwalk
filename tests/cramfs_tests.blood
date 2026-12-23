@@ -1,0 +1,163 @@
+namespace bloodwalk
+
+priv fn cramfs_t_buf(n: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0
+    while i < n {
+        v.push(0u8)
+        i = i + 1u64
+    }
+    v
+}
+
+priv fn cramfs_t_put_bytes(mut v: Vec<u8>, off: u64, s: str) {
+    let bs: Vec<u8> = std.bytes.of_str(s)
+    let i: u64 = 0
+    while i < bs.len() {
+        v[off + i] = bs[i]
+        i = i + 1u64
+    }
+}
+
+priv fn cramfs_t_put_u32le(mut v: Vec<u8>, off: u64, val: u64) {
+    v[off] = (val % 256u64).to_u8()
+    v[off + 1u64] = ((val / 256u64) % 256u64).to_u8()
+    v[off + 2u64] = ((val / 65536u64) % 256u64).to_u8()
+    v[off + 3u64] = ((val / 16777216u64) % 256u64).to_u8()
+}
+
+priv fn cramfs_t_put_u32be(mut v: Vec<u8>, off: u64, val: u64) {
+    v[off] = ((val / 16777216u64) % 256u64).to_u8()
+    v[off + 1u64] = ((val / 65536u64) % 256u64).to_u8()
+    v[off + 2u64] = ((val / 256u64) % 256u64).to_u8()
+    v[off + 3u64] = (val % 256u64).to_u8()
+}
+
+/// Hand-built 64-byte CramFS superblock/image at `base` with magic string at
+/// base+16 (so sig_cramfs_parse is called at base+16) and a valid CRC.
+priv fn cramfs_t_valid(base: u64, big: bool) -> Vec<u8> {
+    let image_size: u64 = 64u64
+    let v: Vec<u8> = cramfs_t_buf(base + image_size)
+    let i: u64 = 0
+    while i < base {
+        v[i] = 0x5au8
+        i = i + 1u64
+    }
+
+    if big {
+        cramfs_t_put_u32be(mut v, base, 0x28cd3d45u64)
+        cramfs_t_put_u32be(mut v, base + 4u64, image_size)
+        cramfs_t_put_u32be(mut v, base + 44u64, 2u64)
+    } else {
+        cramfs_t_put_u32le(mut v, base, 0x28cd3d45u64)
+        cramfs_t_put_u32le(mut v, base + 4u64, image_size)
+        cramfs_t_put_u32le(mut v, base + 44u64, 2u64)
+    }
+    cramfs_t_put_bytes(mut v, base + 16u64, "Compressed ROMFS")
+
+    // Checksum field (bytes 32..35) is zero while the CRC is computed.
+    let sum: u64 = crc32(v.view_of(), base, image_size)
+    if big {
+        cramfs_t_put_u32be(mut v, base + 32u64, sum)
+    } else {
+        cramfs_t_put_u32le(mut v, base + 32u64, sum)
+    }
+    v
+}
+
+test "cramfs minimal valid little endian image at nonzero offset" {
+    let base: u64 = 17u64
+    let v: Vec<u8> = cramfs_t_valid(base, false)
+    let r = sig_cramfs_parse(v.view_of(), base + 16u64)
+    match r {
+        .Some(h) => {
+            assert h.name == "cramfs"
+            assert h.offset == base
+            assert h.size == 64u64
+            assert h.description == "CramFS filesystem, little endian, 2 files, total size: 64 bytes"
+            assert h.confidence == CONF_HIGH
+        }
+        .None => { assert false }
+    }
+}
+
+test "cramfs big endian image is accepted and reported" {
+    let base: u64 = 9u64
+    let v: Vec<u8> = cramfs_t_valid(base, true)
+    match sig_cramfs_parse(v.view_of(), base + 16u64) {
+        .Some(h) => {
+            assert h.offset == base
+            assert h.size == 64u64
+            assert h.description == "CramFS filesystem, big endian, 2 files, total size: 64 bytes"
+            assert h.confidence == CONF_HIGH
+        }
+        .None => { assert false }
+    }
+}
+
+test "cramfs bad checksum is accepted with medium confidence and note" {
+    let base: u64 = 5u64
+    let v: Vec<u8> = cramfs_t_valid(base, false)
+    let b: u8 = v[base + 32u64]
+    v[base + 32u64] = if b == 0u8 { 1u8 } else { 0u8 }
+    match sig_cramfs_parse(v.view_of(), base + 16u64) {
+        .Some(h) => {
+            assert h.offset == base
+            assert h.size == 64u64
+            assert h.description == "CramFS filesystem, little endian, 2 files, total size: 64 bytes (checksum error)"
+            assert h.confidence == CONF_MED
+        }
+        .None => { assert false }
+    }
+}
+
+test "cramfs bad magic, bad size and missing bytes are rejected" {
+    let base: u64 = 8u64
+
+    // Wrong magic.
+    let v1: Vec<u8> = cramfs_t_valid(base, false)
+    v1[base] = 0u8
+    assert sig_cramfs_parse(v1.view_of(), base + 16u64) is .None
+
+    // Size must be larger than the 48-byte header.
+    let v2: Vec<u8> = cramfs_t_valid(base, false)
+    cramfs_t_put_u32le(mut v2, base + 4u64, 48u64)
+    assert sig_cramfs_parse(v2.view_of(), base + 16u64) is .None
+
+    // Reported size larger than available data.
+    let v3: Vec<u8> = cramfs_t_valid(base, false)
+    cramfs_t_put_u32le(mut v3, base + 4u64, 4096u64)
+    assert sig_cramfs_parse(v3.view_of(), base + 16u64) is .None
+
+    // Magic match too close to start of file (off < 16).
+    assert sig_cramfs_parse(v3.view_of(), 10u64) is .None
+}
+
+test "cramfs every truncated prefix returns None without trapping" {
+    let base: u64 = 12u64
+    let v: Vec<u8> = cramfs_t_valid(base, false)
+    let full: u64 = v.len()
+    let k: u64 = 0
+    while k < full {
+        let sub = v.view_of()[0u64..k]
+        assert sig_cramfs_parse(sub, base + 16u64) is .None
+        k = k + 1u64
+    }
+    assert k == full
+    assert sig_cramfs_parse(v.view_of(), base + 16u64) is .Some(_)
+}
+
+test "cramfs garbage and every offset never trap" {
+    let g: Vec<u8> = cramfs_t_buf(112u64)
+    let i: u64 = 0
+    while i < 112u64 {
+        g[i] = ((i * 53u64 + 7u64) % 256u64).to_u8()
+        i = i + 1u64
+    }
+    let off: u64 = 0
+    while off <= g.len() + 16u64 {
+        assert sig_cramfs_parse(g.view_of(), off) is .None
+        off = off + 1u64
+    }
+    assert off == g.len() + 17u64
+}

@@ -1,0 +1,178 @@
+/// Tests for the BTRFS signature parser.
+namespace bloodwalk
+
+priv fn t_btrfs_put_u32(mut b: Vec<u8>, off: u64, v: u64) {
+    b[off] = (v & 255u64).to_u8()
+    b[off + 1u64] = ((v >> 8u64) & 255u64).to_u8()
+    b[off + 2u64] = ((v >> 16u64) & 255u64).to_u8()
+    b[off + 3u64] = ((v >> 24u64) & 255u64).to_u8()
+}
+
+priv fn t_btrfs_put_u64(mut b: Vec<u8>, off: u64, v: u64) {
+    let i: u64 = 0u64
+    while i < 8u64 {
+        b[off + i] = ((v >> (8u64 * i)) & 255u64).to_u8()
+        i = i + 1u64
+    }
+}
+
+priv fn t_btrfs_crc32c(b: [u8], off: u64, n: u64) -> u64 {
+    let crc: u64 = 4294967295u64
+    let i: u64 = 0u64
+    while i < n {
+        crc = crc ^ b[off + i].to_u64()
+        let k: u64 = 0u64
+        while k < 8u64 {
+            if (crc & 1u64) == 1u64 {
+                crc = (crc / 2u64) ^ 2197175160u64
+            } else {
+                crc = crc / 2u64
+            }
+            k = k + 1u64
+        }
+        i = i + 1u64
+    }
+    crc ^ 4294967295u64
+}
+
+priv fn t_btrfs_build() -> Vec<u8> {
+    let start: u64 = 0x80u64
+    let total: u64 = start + 0x11000u64
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < total {
+        b.push(0u8)
+        i = i + 1u64
+    }
+    let sb: u64 = start + 0x10000u64
+    // Superblock magic at sb + 0x40 (file offset 0x10040 from BTRFS start).
+    b[sb + 0x40u64] = 0x5fu8
+    b[sb + 0x41u64] = 0x42u8
+    b[sb + 0x42u64] = 0x48u8
+    b[sb + 0x43u64] = 0x52u8
+    b[sb + 0x44u64] = 0x66u8
+    b[sb + 0x45u64] = 0x53u8
+    b[sb + 0x46u64] = 0x5fu8
+    b[sb + 0x47u64] = 0x4du8
+    t_btrfs_put_u64(mut b, sb + 0x70u64, 69632u64) // total_bytes
+    t_btrfs_put_u64(mut b, sb + 0x78u64, 8192u64)  // bytes_used
+    t_btrfs_put_u64(mut b, sb + 0x80u64, 1u64)     // num_devices
+    t_btrfs_put_u32(mut b, sb + 0x90u64, 4096u64)  // sector_size
+    t_btrfs_put_u32(mut b, sb + 0x94u64, 16384u64) // node_size
+    t_btrfs_put_u32(mut b, sb + 0x98u64, 16384u64) // leaf_size
+    t_btrfs_put_u32(mut b, sb + 0x9cu64, 65536u64) // stripe_size
+    let crc: u64 = t_btrfs_crc32c(b.view_of(), sb + 0x20u64, 0xfe0u64)
+    t_btrfs_put_u32(mut b, sb, crc)
+    b
+}
+
+priv fn t_btrfs_patch_u32(buf: [u8], off: u64, v: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < buf.len() {
+        out.push(buf[i])
+        i = i + 1u64
+    }
+    t_btrfs_put_u32(mut out, off, v)
+    out
+}
+
+priv fn t_btrfs_take(buf: [u8], n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < n && i < buf.len() {
+        out.push(buf[i])
+        i = i + 1u64
+    }
+    out
+}
+
+test "btrfs registration is _BHRfS_M non-short at offset 0" {
+    let ms: Vec<Magic> = sig_btrfs_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "btrfs"
+    assert !m.short
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 8u64
+    assert m.pat[0u64] == 0x5fu8
+    assert m.pat[7u64] == 0x4du8
+}
+
+test "btrfs parses valid superblock with CRC at nonzero offset" {
+    let buf: Vec<u8> = t_btrfs_build()
+    let magic_off: u64 = 0x80u64 + 0x10040u64
+    match sig_btrfs_parse(buf.view_of(), magic_off) {
+        .Some(h) => {
+            assert h.name == "btrfs"
+            assert h.offset == 0x80u64
+            assert h.size == 69632u64
+            assert h.confidence == CONF_MED
+            assert h.description == "BTRFS file system, node size: 16384, sector size: 4096, leaf size: 16384, stripe size: 65536, bytes used: 8192, total size: 69632 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "btrfs rejects bad CRC and bad offset" {
+    let buf: Vec<u8> = t_btrfs_build()
+    let magic_off: u64 = 0x80u64 + 0x10040u64
+    let sb: u64 = 0x80u64 + 0x10000u64
+
+    // Corrupt the stored checksum.
+    let bad_crc: Vec<u8> = t_btrfs_patch_u32(buf.view_of(), sb, 0u64)
+    assert sig_btrfs_parse(bad_crc.view_of(), magic_off) is .None
+
+    // Corrupt a byte covered by the CRC (sector_size).
+    let bad_body: Vec<u8> = t_btrfs_patch_u32(buf.view_of(), sb + 0x90u64, 8192u64)
+    assert sig_btrfs_parse(bad_body.view_of(), magic_off) is .None
+
+    // Magic offset less than 0x10040 cannot rewind.
+    assert sig_btrfs_parse(buf.view_of(), 0u64) is .None
+    assert sig_btrfs_parse(buf.view_of(), 0x1003fu64) is .None
+}
+
+test "btrfs rejects truncated superblock and garbage" {
+    let buf: Vec<u8> = t_btrfs_build()
+    let magic_off: u64 = 0x80u64 + 0x10040u64
+
+    // One byte short of the 4 KiB superblock window.
+    let short: Vec<u8> = t_btrfs_take(buf.view_of(), buf.len() - 1u64)
+    assert sig_btrfs_parse(short.view_of(), magic_off) is .None
+
+    // Superblock magic present but no full superblock.
+    let tiny: Vec<u8> = t_btrfs_take(buf.view_of(), 0x80u64 + 0x10048u64)
+    assert sig_btrfs_parse(tiny.view_of(), magic_off) is .None
+
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_btrfs_parse(empty.view_of(), 0u64) is .None
+    assert sig_btrfs_parse(buf.view_of(), 18446744073709551615u64) is .None
+
+    let garbage: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 0x200u64 {
+        garbage.push(0xffu8)
+        i = i + 1u64
+    }
+    assert sig_btrfs_parse(garbage.view_of(), 0x10040u64) is .None
+}
+
+test "btrfs every prefix length does not trap" {
+    let buf: Vec<u8> = t_btrfs_build()
+    let magic_off: u64 = 0x80u64 + 0x10040u64
+    let n: u64 = buf.len()
+    let cut: u64 = 0u64
+    while cut < n {
+        let p: Vec<u8> = t_btrfs_take(buf.view_of(), cut)
+        // Every proper prefix is too short for the full superblock window.
+        assert sig_btrfs_parse(p.view_of(), magic_off) is .None
+        cut = cut + 1u64
+    }
+    match sig_btrfs_parse(buf.view_of(), magic_off) {
+        .Some(h) => {
+            assert h.name == "btrfs"
+            assert h.offset == 0x80u64
+        }
+        .None => assert false
+    }
+}

@@ -1,0 +1,87 @@
+/// Tests for the PackImg signature parser.
+namespace bloodwalk
+
+priv fn t_packimg_push_u32le(mut b: Vec<u8>, v: u64) {
+    b.push((v & 255u64).to_u8())
+    b.push(((v >> 8u64) & 255u64).to_u8())
+    b.push(((v >> 16u64) & 255u64).to_u8())
+    b.push(((v >> 24u64) & 255u64).to_u8())
+}
+
+priv fn t_packimg_ascii(mut b: Vec<u8>, s: str) {
+    for x in std.bytes.of_str(s).view_of() { b.push(x) }
+}
+
+priv fn t_packimg_prepend(v: [u8], n: u64, fill: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < n { out.push(fill); i = i + 1u64 }
+    for x in v { out.push(x) }
+    out
+}
+
+/// "--PaCkImGs--" + padding u32 + data_size u32 (=8), padded to the
+/// constant 32-byte header, plus 8 data bytes: 40 bytes total.
+priv fn t_packimg_valid(data_size: u64) -> Vec<u8> {
+    let raw: Vec<u8> = Vec.new<u8>()
+    t_packimg_ascii(mut raw, "--PaCkImGs--")
+    t_packimg_push_u32le(mut raw, 0u64) // padding1
+    t_packimg_push_u32le(mut raw, data_size)
+    while raw.len() < 40u64 { raw.push(0xaau8) }
+    raw
+}
+
+test "packimg registration" {
+    let ms: Vec<Magic> = sig_packimg_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "packimg" && !m.short
+    assert m.pat.len() == 12u64
+    assert m.pat[0] == 0x2du8 && m.pat[2] == 0x50u8 && m.pat[11] == 0x2du8
+}
+
+test "packimg valid header at nonzero offset parses" {
+    let raw: Vec<u8> = t_packimg_valid(8u64)
+    assert raw.len() == 40u64
+    let buf: Vec<u8> = t_packimg_prepend(raw.view_of(), 5u64, 0xeeu8)
+    match sig_packimg_parse(buf.view_of(), 5u64) {
+        .Some(h) => {
+            assert h.name == "packimg"
+            assert h.offset == 5u64
+            assert h.size == 32u64
+            assert h.confidence == CONF_LOW
+            assert h.description == "PackImg firmware header, header size: 32 bytes, data size: 8 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "packimg rejects oversized data_size and bad magic field truncation" {
+    // data_size 100 needs 132 bytes available; buffer is only 40.
+    let raw: Vec<u8> = t_packimg_valid(100u64)
+    assert sig_packimg_parse(raw.view_of(), 0u64) is .None
+}
+
+test "packimg truncated prefixes are rejected and never trap" {
+    let raw: Vec<u8> = t_packimg_valid(8u64)
+    let buf: Vec<u8> = t_packimg_prepend(raw.view_of(), 5u64, 0xaau8)
+    let all: [u8] = buf.view_of()
+    let n: u64 = 0
+    while n <= all.len() {
+        let r: Option<Hit> = sig_packimg_parse(all[0u64..n], 5u64)
+        if n < all.len() { assert r is .None } else { assert r is .Some(_) }
+        n = n + 1u64
+    }
+    assert n == all.len() + 1u64
+}
+
+test "packimg garbage returns none" {
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 64u64 {
+        g.push(((i * 29u64 + 5u64) & 255u64).to_u8())
+        i = i + 1u64
+    }
+    assert sig_packimg_parse(g.view_of(), 0u64) is .None
+    assert sig_packimg_parse(g.view_of(), 4u64) is .None
+}

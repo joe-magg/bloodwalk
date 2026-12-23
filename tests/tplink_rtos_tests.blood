@@ -1,0 +1,136 @@
+/// Tests for the TP-Link RTOS firmware header parser (signatures/tplink.blood).
+namespace bloodwalk
+
+priv fn tlrtos_t_put_u16be(mut b: Vec<u8>, at: u64, v: u64) {
+    b[at] = ((v >> 8u64) & 255u64).to_u8()
+    b[at + 1u64] = (v & 255u64).to_u8()
+}
+
+priv fn tlrtos_t_put_u32be(mut b: Vec<u8>, at: u64, v: u64) {
+    b[at] = ((v >> 24u64) & 255u64).to_u8()
+    b[at + 1u64] = ((v >> 16u64) & 255u64).to_u8()
+    b[at + 2u64] = ((v >> 8u64) & 255u64).to_u8()
+    b[at + 3u64] = (v & 255u64).to_u8()
+}
+
+priv fn tlrtos_t_prefix(v: [u8], n: u64, fill: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < n { out.push(fill); i = i + 1u64 }
+    for b in v { out.push(b) }
+    out
+}
+
+/// 32-byte big-endian RTOS header: magic 00 14 2f c0, magic2 0x494d4730,
+/// data_size 0x1234, model 0xc123, hardware revision 0x0a.0x1f.
+priv fn tlrtos_t_raw() -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 32u64 { b.push(0u8); i = i + 1u64 }
+    b[0u64] = 0x00u8; b[1u64] = 0x14u8; b[2u64] = 0x2fu8; b[3u64] = 0xc0u8
+    tlrtos_t_put_u32be(mut b, 20u64, 0x494d4730u64) // magic2 "IMG0"
+    tlrtos_t_put_u32be(mut b, 24u64, 0x1234u64)     // data_size 4660
+    tlrtos_t_put_u16be(mut b, 28u64, 0xc123u64)     // model_number
+    b[30u64] = 0x0au8                               // hw rev major
+    b[31u64] = 0x1fu8                               // hw rev minor
+    b
+}
+
+test "tplink_rtos registers 00 14 2f c0 magic" {
+    let ms: Vec<Magic> = sig_tplink_rtos_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "tplink_rtos"
+    assert m.short == false
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 4u64
+    assert m.pat[0u64] == 0x00u8 && m.pat[1u64] == 0x14u8
+    assert m.pat[2u64] == 0x2fu8 && m.pat[3u64] == 0xc0u8
+}
+
+test "tplink_rtos valid header at nonzero offset parses with size 0" {
+    let raw: Vec<u8> = tlrtos_t_raw()
+    assert raw.len() == 32u64
+    let off: u64 = 11u64
+    let buf: Vec<u8> = tlrtos_t_prefix(raw.view_of(), off, 0x99u8)
+    match sig_tplink_rtos_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "tplink_rtos"
+            assert h.offset == off
+            // Rust never sets result.size for this parser.
+            assert h.size == 0u64
+            assert h.confidence == CONF_MED
+            assert h.description == "TP-Link RTOS firmware, model number: C123, hardware version: A.1F, header size: 148 bytes, total size: 4680 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "tplink_rtos formats zero fields and does not require total size available" {
+    let raw: Vec<u8> = tlrtos_t_raw()
+    tlrtos_t_put_u32be(mut raw, 24u64, 0u64)
+    tlrtos_t_put_u16be(mut raw, 28u64, 0u64)
+    raw[30u64] = 0u8
+    raw[31u64] = 0u8
+    match sig_tplink_rtos_parse(raw.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.description == "TP-Link RTOS firmware, model number: 0, hardware version: 0.0, header size: 148 bytes, total size: 20 bytes"
+        }
+        .None => assert false
+    }
+
+    // data_size far larger than the 32-byte buffer is still accepted (Rust
+    // does not bounds-check total_size).
+    let huge: Vec<u8> = tlrtos_t_raw()
+    tlrtos_t_put_u32be(mut huge, 24u64, 0xffffffffu64)
+    match sig_tplink_rtos_parse(huge.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.size == 0u64
+            assert h.description == "TP-Link RTOS firmware, model number: C123, hardware version: A.1F, header size: 148 bytes, total size: 4294967315 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "tplink_rtos rejects bad magic, truncation, garbage and empty" {
+    let bad1: Vec<u8> = tlrtos_t_raw()
+    bad1[1u64] = 0x00u8
+    assert sig_tplink_rtos_parse(bad1.view_of(), 0u64) is .None
+
+    let bad2: Vec<u8> = tlrtos_t_raw()
+    tlrtos_t_put_u32be(mut bad2, 20u64, 0x494d4731u64)
+    assert sig_tplink_rtos_parse(bad2.view_of(), 0u64) is .None
+
+    let raw: Vec<u8> = tlrtos_t_raw()
+    assert sig_tplink_rtos_parse(raw.view_of()[0u64..31u64], 0u64) is .None
+
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_tplink_rtos_parse(empty.view_of(), 0u64) is .None
+    assert sig_tplink_rtos_parse(empty.view_of(), 50u64) is .None
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 80u64 { g.push((0x20u64 + (i % 7u64)).to_u8()); i = i + 1u64 }
+    assert sig_tplink_rtos_parse(g.view_of(), 0u64) is .None
+    assert sig_tplink_rtos_parse(g.view_of(), 9u64) is .None
+}
+
+test "tplink_rtos prefix truncation loop never traps" {
+    let raw: Vec<u8> = tlrtos_t_raw()
+    let off: u64 = 11u64
+    let buf: Vec<u8> = tlrtos_t_prefix(raw.view_of(), off, 0x99u8)
+    let all: [u8] = buf.view_of()
+    let n: u64 = 0
+    while n <= all.len() {
+        let r: Option<Hit> = sig_tplink_rtos_parse(all[0u64..n], off)
+        if n == all.len() {
+            assert r is .Some(_)
+        } else {
+            assert r is .None
+        }
+        assert sig_tplink_rtos_parse(all[0u64..n], 0u64) is .None
+        assert sig_tplink_rtos_parse(all[0u64..n], all.len() + 20u64) is .None
+        n = n + 1u64
+    }
+    assert n == all.len() + 1u64
+}

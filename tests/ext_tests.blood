@@ -1,0 +1,189 @@
+namespace bloodwalk
+
+priv fn ext_t_buf(n: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0
+    while i < n {
+        v.push(0u8)
+        i = i + 1u64
+    }
+    v
+}
+
+priv fn ext_t_put_u16le(mut v: Vec<u8>, off: u64, val: u64) {
+    v[off] = (val % 256u64).to_u8()
+    v[off + 1u64] = ((val / 256u64) % 256u64).to_u8()
+}
+
+priv fn ext_t_put_u32le(mut v: Vec<u8>, off: u64, val: u64) {
+    v[off] = (val % 256u64).to_u8()
+    v[off + 1u64] = ((val / 256u64) % 256u64).to_u8()
+    v[off + 2u64] = ((val / 65536u64) % 256u64).to_u8()
+    v[off + 3u64] = ((val / 16777216u64) % 256u64).to_u8()
+}
+
+/// Hand-built EXT image at `base`: magic at base+1080, superblock at
+/// base+1024 (2048 bytes total from image start). blocks_count 500,
+/// log_block_size 1 => block_size 2048, image_size 1024000.
+priv fn ext_t_valid(base: u64) -> Vec<u8> {
+    let v: Vec<u8> = ext_t_buf(base + 2048u64)
+    let i: u64 = 0
+    while i < base {
+        v[i] = 0x33u8
+        i = i + 1u64
+    }
+    let m: u64 = base + 1080u64
+    v[m] = 0x53u8
+    v[m + 1u64] = 0xefu8
+    v[m + 2u64] = 0x01u8
+    v[m + 3u64] = 0x00u8
+    v[m + 4u64] = 0x01u8
+    v[m + 5u64] = 0x00u8
+    v[m + 6u64] = 0x00u8
+    v[m + 7u64] = 0x00u8
+
+    let sb: u64 = base + 1024u64
+    ext_t_put_u32le(mut v, sb, 100u64)
+    ext_t_put_u32le(mut v, sb + 4u64, 500u64)
+    ext_t_put_u32le(mut v, sb + 8u64, 50u64)
+    ext_t_put_u32le(mut v, sb + 12u64, 400u64)
+    ext_t_put_u32le(mut v, sb + 16u64, 90u64)
+    ext_t_put_u32le(mut v, sb + 20u64, 0u64)
+    ext_t_put_u32le(mut v, sb + 24u64, 1u64)
+    ext_t_put_u16le(mut v, sb + 56u64, 0xef53u64)
+    ext_t_put_u16le(mut v, sb + 58u64, 1u64)
+    ext_t_put_u16le(mut v, sb + 60u64, 1u64)
+    ext_t_put_u16le(mut v, sb + 62u64, 0u64)
+    ext_t_put_u32le(mut v, sb + 72u64, 0u64)
+    ext_t_put_u32le(mut v, sb + 76u64, 1u64)
+    ext_t_put_u16le(mut v, sb + 80u64, 1000u64)
+    ext_t_put_u16le(mut v, sb + 82u64, 1000u64)
+    v
+}
+
+test "ext magic registration has six non-short state/error patterns" {
+    let ms = sig_ext_magics()
+    assert ms.len() == 6u64
+    assert ms[0].name == "ext"
+    assert ms[0].short == false
+    assert ms[0].magic_offset == 0u64
+    assert ms[0].pat.len() == 8u64
+    assert ms[0].pat[0] == 0x53u8
+    assert ms[0].pat[1] == 0xefu8
+    assert ms[0].pat[2] == 0x01u8
+    assert ms[0].pat[4] == 0x01u8
+    assert ms[5].name == "ext"
+    assert ms[5].pat[2] == 0x02u8
+    assert ms[5].pat[4] == 0x03u8
+    assert ms[5].pat[7] == 0x00u8
+}
+
+test "ext minimal valid image at nonzero offset" {
+    let base: u64 = 5u64
+    let v: Vec<u8> = ext_t_valid(base)
+    let magic_off: u64 = base + 1080u64
+    match sig_ext_parse(v.view_of(), magic_off) {
+        .Some(h) => {
+            assert h.name == "ext"
+            assert h.offset == base
+            assert h.size == 1024000u64
+            // Rust prints free_blocks_count as "block count",
+            // reserved_blocks_count as "free blocks", blocks_count as
+            // "reserved blocks".
+            assert h.description == "EXT filesystem for Linux, inodes: 100, block size: 2048, block count: 400, free blocks: 50, reserved blocks: 500, total size: 1024000 bytes"
+            assert h.confidence == CONF_MED
+        }
+        .None => { assert false }
+    }
+}
+
+test "ext alternate OS and block size description" {
+    let base: u64 = 2u64
+    let v: Vec<u8> = ext_t_valid(base)
+    let sb: u64 = base + 1024u64
+    ext_t_put_u32le(mut v, sb + 24u64, 2u64)
+    ext_t_put_u32le(mut v, sb + 72u64, 3u64)
+    let magic_off: u64 = base + 1080u64
+    match sig_ext_parse(v.view_of(), magic_off) {
+        .Some(h) => {
+            assert h.offset == base
+            assert h.size == 2048000u64
+            assert h.description == "EXT filesystem for FreeBSD, inodes: 100, block size: 4096, block count: 400, free blocks: 50, reserved blocks: 500, total size: 2048000 bytes"
+            assert h.confidence == CONF_MED
+        }
+        .None => { assert false }
+    }
+}
+
+test "ext rejects bad offsets and invalid superblock fields" {
+    let base: u64 = 5u64
+    let magic_off: u64 = base + 1080u64
+    let sb: u64 = base + 1024u64
+
+    // Magic offset below 1080.
+    let v0: Vec<u8> = ext_t_valid(base)
+    assert sig_ext_parse(v0.view_of(), 1079u64) is .None
+    assert sig_ext_parse(v0.view_of(), 0u64) is .None
+
+    // Unsupported creator OS.
+    let v1: Vec<u8> = ext_t_valid(base)
+    ext_t_put_u32le(mut v1, sb + 72u64, 5u64)
+    assert sig_ext_parse(v1.view_of(), magic_off) is .None
+
+    // Unsupported revision level.
+    let v2: Vec<u8> = ext_t_valid(base)
+    ext_t_put_u32le(mut v2, sb + 76u64, 2u64)
+    assert sig_ext_parse(v2.view_of(), magic_off) is .None
+
+    // first_data_block must be 0 or 1.
+    let v3: Vec<u8> = ext_t_valid(base)
+    ext_t_put_u32le(mut v3, sb + 20u64, 2u64)
+    assert sig_ext_parse(v3.view_of(), magic_off) is .None
+
+    // log_block_size must be <= 2.
+    let v4: Vec<u8> = ext_t_valid(base)
+    ext_t_put_u32le(mut v4, sb + 24u64, 3u64)
+    assert sig_ext_parse(v4.view_of(), magic_off) is .None
+
+    // Truncated image (one byte short of 2048 from base).
+    let v5: Vec<u8> = ext_t_valid(base)
+    let full: u64 = v5.len()
+    assert sig_ext_parse(v5.view_of()[0u64..full - 1u64], magic_off) is .None
+
+    // Offset past end of buffer.
+    assert sig_ext_parse(v5.view_of(), full + 10u64) is .None
+}
+
+test "ext every truncated prefix returns None without trapping" {
+    let base: u64 = 5u64
+    let v: Vec<u8> = ext_t_valid(base)
+    let magic_off: u64 = base + 1080u64
+    let full: u64 = v.len()
+    let k: u64 = 0
+    while k < full {
+        let sub = v.view_of()[0u64..k]
+        match sig_ext_parse(sub, magic_off) {
+            .Some(_) => { assert false }
+            .None => {}
+        }
+        k = k + 1u64
+    }
+    match sig_ext_parse(v.view_of(), magic_off) {
+        .Some(h) => { assert h.size == 1024000u64 }
+        .None => { assert false }
+    }
+}
+
+test "ext garbage bytes at every offset never trap" {
+    let g: Vec<u8> = ext_t_buf(2048u64)
+    let i: u64 = 0
+    while i < 2048u64 {
+        g[i] = 0xffu8
+        i = i + 1u64
+    }
+    let off: u64 = 0
+    while off <= 2200u64 {
+        assert sig_ext_parse(g.view_of(), off) is .None
+        off = off + 1u64
+    }
+}

@@ -1,0 +1,52 @@
+/// Internal uImage extractor: port of binwalk extractors/uimage.rs.
+///
+/// Header CRC, lookup tables and data CRC must all validate; otherwise
+/// success is false and size is 0. On success size is 64 + data_size. When
+/// `dry=false`, the data is written to `<name>.bin` (header name with spaces
+/// replaced by underscores, or `uimage_data.bin` if empty); success follows
+/// the write result while size stays 64 + data_size.
+namespace bloodwalk
+
+pub fn ext_uimage(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+    let _ = size
+    let fail: ExtrResult = ExtrResult {
+        success: false,
+        size: 0u64,
+        out_dir: outdir.clone(),
+        do_not_recurse: false,
+    }
+
+    let hit_opt: Option<Hit> = sig_uimage_parse(data, off)
+    let .Some(hit) = hit_opt else { return fail }
+
+    let data_size: u64 = hit.size - 64u64
+    let report_size: u64 = hit.size
+
+    if dry {
+        return ExtrResult {
+            success: true,
+            size: report_size,
+            out_dir: outdir.clone(),
+            do_not_recurse: false,
+        }
+    }
+
+    let data_start: u64 = off + 64u64
+    let name_len: u64 = data.len() - (off + 32u64)
+    let raw_name: str = cstring(data, off + 32u64, name_len)
+    let base_name: str = if raw_name.len() == 0u64 {
+        "uimage_data"
+    } else {
+        raw_name.replace(" ", "_")
+    }
+    let file_name: str = "${base_name}.bin"
+
+    let payload: [u8] = data[data_start..data_start + data_size]
+    let wrote: bool = write_file_under(outdir, file_name, payload)
+    ExtrResult {
+        success: wrote,
+        size: report_size,
+        out_dir: outdir.clone(),
+        do_not_recurse: false,
+    }
+}

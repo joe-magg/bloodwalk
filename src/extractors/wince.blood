@@ -1,0 +1,99 @@
+/// Internal WinCE block dumper: port of binwalk extractors/wince.rs.
+///
+/// Mirrors Rust `wince_dump`:
+///   - Validates the 15-byte WinCE header and the block chain through
+///     `sig_wince_parse` (magic "B000FF\n", >5 data blocks before an
+///     address-0 EOF block, first block address == header base address).
+///   - `size` = 15 + sum of every block header (12) and data size, including
+///     the EOF block's 12-byte header, matching Rust's `total_size`.
+///   - dry=true validates and reports the size without writing.
+///   - dry=false walks the blocks again and carves each data block (EOF block
+///     excluded) to `<outdir>/<ADDRESS_HEX_UPPER>.bin`, where the name is
+///     Rust's `format!("{:X}.bin", block.address)`. Extraction fails if any
+///     block carve fails. Checksums are not validated (matching Rust).
+namespace bloodwalk
+
+priv fn ext_wince_hex_upper(v: u64) -> str {
+    if v == 0u64 { return "0" }
+    let digits: str = "0123456789ABCDEF"
+    let tmp: Vec<u8> = Vec.new<u8>()
+    let n: u64 = v
+    while n > 0u64 {
+        tmp.push(digits.byte(n % 16u64))
+        n = n / 16u64
+    }
+    let out: str = ""
+    let i: u64 = tmp.len()
+    while i > 0u64 {
+        i = i - 1u64
+        out.push_byte(tmp[i])
+    }
+    out
+}
+
+pub fn ext_wince(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+    let fail: ExtrResult = ExtrResult { success: false, size: 0u64, out_dir: outdir.clone(), do_not_recurse: false }
+    let _ = size
+
+    let hit_opt: Option<Hit> = sig_wince_parse(data, off)
+    let .Some(hit) = hit_opt else { return fail }
+    let total_size: u64 = hit.size
+
+    if dry {
+        return ExtrResult { success: true, size: total_size, out_dir: outdir.clone(), do_not_recurse: false }
+    }
+
+    // Collect block entries exactly as Rust's process_wince_blocks does.
+    let blocks_base: u64 = off + 15u64
+    if blocks_base > data.len() { return fail }
+    let available: u64 = data.len() - blocks_base
+    let max_u64: u64 = 18446744073709551615u64
+
+    let addresses: Vec<u64> = Vec.new<u64>()
+    let offsets: Vec<u64> = Vec.new<u64>()
+    let sizes: Vec<u64> = Vec.new<u64>()
+
+    let next_offset: u64 = 0u64
+    let previous_offset: u64 = 0u64
+    let has_previous: bool = false
+    let found_eof: bool = false
+
+    while next_offset < available {
+        if has_previous && previous_offset >= next_offset { break }
+        if available - next_offset < 12u64 { break }
+        let bh: u64 = blocks_base + next_offset
+        let .Some(address) = get_u32le(data, bh) else { break }
+        let .Some(data_size) = get_u32le(data, bh + 4u64) else { break }
+        let .Some(checksum) = get_u32le(data, bh + 8u64) else { break }
+        let _ignored: u64 = checksum
+
+        if address == 0u64 {
+            found_eof = true
+            break
+        }
+        addresses.push(address)
+        offsets.push(next_offset + 12u64)
+        sizes.push(data_size)
+
+        previous_offset = next_offset
+        has_previous = true
+        if data_size > max_u64 - next_offset - 12u64 { break }
+        next_offset = next_offset + 12u64 + data_size
+    }
+
+    if !found_eof || addresses.len() <= 5u64 { return fail }
+
+    let ok: bool = true
+    let i: u64 = 0u64
+    while i < addresses.len() {
+        let abs_off: u64 = blocks_base + offsets[i]
+        let file_name: str = "${ext_wince_hex_upper(addresses[i])}.bin"
+        if !carve_slice(outdir, file_name, data, abs_off, sizes[i]) {
+            ok = false
+            break
+        }
+        i = i + 1u64
+    }
+
+    ExtrResult { success: ok, size: total_size, out_dir: outdir.clone(), do_not_recurse: false }
+}

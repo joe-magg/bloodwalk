@@ -1,0 +1,52 @@
+/// XZ: port of binwalk 3.1.0 signatures/xz.rs (+ structures/xz.rs).
+///
+/// Upstream 3.1.0 does not decode during signature validation:
+///   - parse_xz_header requires 12 bytes and checks only that
+///     crc32(flags bytes 6..8) == header_crc (u32 LE at 8..12); magic bytes
+///     and flags are never compared.
+///   - xz_stream_size scans data[offset+12..] for every "YZ" occurrence and
+///     takes the first one where footer_start = match_offset - 10 is
+///     non-negative, 4-byte aligned, has 12 bytes, and its CRC32 over
+///     footer[4..10] matches footer_crc (u32 LE at footer[0..4]). The
+///     reported size is 12 + footer_start + 12.
+///   - Description is always "XZ compressed data, total size: N bytes".
+namespace bloodwalk
+
+pub fn sig_xz_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("xz", [0xFDu8, 0x37u8, 0x7Au8, 0x58u8, 0x5Au8, 0x00u8]))
+    t
+}
+
+priv fn xz_stream_size(data: [u8], base: u64) -> Option<u64> {
+    // The footer magic ends the 12-byte footer, which is aligned to 4 bytes.
+    let from: u64 = base + 10u64
+    while find_from(data, from, b"YZ") is .Some(p) {
+        let footer: u64 = p - 10u64
+        if (footer - base) % 4u64 == 0u64 {
+            let .Some(stored) = get_u32le(data, footer) else { return .None }
+            if crc32(data, footer + 4u64, 6u64) == stored { return .Some(footer - base + 12u64) }
+        }
+        from = p + 1u64
+    }
+    .None
+}
+
+pub fn sig_xz_parse(data: [u8], off: u64) -> Option<Hit> {
+    if off >= data.len() { return .None }
+    if !has_bytes(data, off, 12u64) { return .None }
+    let .Some(stored_crc) = get_u32le(data, off + 8u64) else { return .None }
+    if crc32(data, off + 6u64, 2u64) != stored_crc { return .None }
+
+    let base: u64 = off + 12u64
+    if base >= data.len() { return .None }
+    let .Some(stream_data_size) = xz_stream_size(data, base) else { return .None }
+    let total: u64 = 12u64 + stream_data_size
+    .Some(Hit {
+        name: "xz",
+        offset: off,
+        size: total,
+        description: "XZ compressed data, total size: ${total} bytes",
+        confidence: CONF_HIGH,
+    })
+}

@@ -1,0 +1,46 @@
+/// sha256: port of binwalk signatures/hashes.rs (sha256_magic/sha256_parser).
+///
+/// Two 16-byte magic patterns (first four SHA-256 round constants): big and
+/// little endian. Reports size 16, confidence LOW (default), and endianness
+/// by comparison with the big-endian pattern.
+namespace bloodwalk
+
+priv fn sha256_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+pub fn sig_sha256_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("sha256", sha256_bytes([
+        0x42u8, 0x8au8, 0x2fu8, 0x98u8, 0x71u8, 0x37u8, 0x44u8, 0x91u8,
+        0xb5u8, 0xc0u8, 0xfbu8, 0xcfu8, 0xe9u8, 0xb5u8, 0xdbu8, 0xa5u8,
+    ])))
+    t.push(mk_magic("sha256", sha256_bytes([
+        0x98u8, 0x2fu8, 0x8au8, 0x42u8, 0x91u8, 0x44u8, 0x37u8, 0x71u8,
+        0xcfu8, 0xfbu8, 0xc0u8, 0xb5u8, 0xa5u8, 0xdbu8, 0xb5u8, 0xe9u8,
+    ])))
+    t
+}
+
+pub fn sig_sha256_parse(data: [u8], off: u64) -> Option<Hit> {
+    if !has_bytes(data, off, 16u64) { return .None }
+    let big: Vec<u8> = sha256_bytes([
+        0x42u8, 0x8au8, 0x2fu8, 0x98u8, 0x71u8, 0x37u8, 0x44u8, 0x91u8,
+        0xb5u8, 0xc0u8, 0xfbu8, 0xcfu8, 0xe9u8, 0xb5u8, 0xdbu8, 0xa5u8,
+    ])
+    let little: Vec<u8> = sha256_bytes([
+        0x98u8, 0x2fu8, 0x8au8, 0x42u8, 0x91u8, 0x44u8, 0x37u8, 0x71u8,
+        0xcfu8, 0xfbu8, 0xc0u8, 0xb5u8, 0xa5u8, 0xdbu8, 0xb5u8, 0xe9u8,
+    ])
+    let endian: str = "little"
+    if starts_with(data, off, big.view_of()) {
+        endian = "big"
+    } else if !starts_with(data, off, little.view_of()) {
+        return .None
+    }
+    .Some(Hit {
+        name: "sha256",
+        offset: off,
+        size: 16u64,
+        description: "SHA256 hash constants, ${endian} endian",
+        confidence: CONF_LOW,
+    })
+}

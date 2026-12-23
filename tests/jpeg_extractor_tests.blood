@@ -1,0 +1,130 @@
+/// Tests for the internal JPEG carve extractor (extractors/jpeg.blood),
+/// Binwalk v3.1.0 semantics: size = first FFD9 not followed by 0xFF.
+namespace bloodwalk
+
+priv fn xtjpeg_pair(mut v: Vec<u8>, a: u8, b: u8) {
+    v.push(a)
+    v.push(b)
+}
+
+/// SOI + APP0(len 16) + SOS(len 4) + 1 scan byte + EOI = 29 bytes.
+priv fn xtjpeg_body() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    xtjpeg_pair(mut v, 0xFFu8, 0xD8u8)
+    xtjpeg_pair(mut v, 0xFFu8, 0xE0u8)
+    xtjpeg_pair(mut v, 0x00u8, 0x10u8)
+    let i: u64 = 0u64
+    while i < 14u64 { v.push(0x41u8); i = i + 1u64 }
+    xtjpeg_pair(mut v, 0xFFu8, 0xDAu8)
+    xtjpeg_pair(mut v, 0x00u8, 0x04u8)
+    xtjpeg_pair(mut v, 0x01u8, 0x02u8)
+    v.push(0x55u8)
+    xtjpeg_pair(mut v, 0xFFu8, 0xD9u8)
+    v
+}
+
+priv fn xtjpeg_prefixed(prefix: u64, body: [u8]) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < prefix { v.push(0x77u8); i = i + 1u64 }
+    let j: u64 = 0u64
+    while j < body.len() { v.push(body[j]); j = j + 1u64 }
+    v
+}
+
+test "ext_jpeg dry-run reports FFD9 size and writes nothing" {
+    provide { std.sys.MemFs } {
+        let body: Vec<u8> = xtjpeg_body()
+        let buf: Vec<u8> = xtjpeg_prefixed(3u64, body.view_of())
+        let r: ExtrResult = ext_jpeg(buf.view_of(), 3u64, 29u64, "/out_jpeg", true)
+        assert r.success
+        assert r.size == body.len()
+        assert r.out_dir == "/out_jpeg"
+        assert r.do_not_recurse
+        let exists: bool = std.sys.Fs.exists("/out_jpeg/image.jpg")?
+        assert !exists
+    }
+}
+
+test "ext_jpeg dry=false writes image.jpg with exact source slice" {
+    provide { std.sys.MemFs } {
+        let body: Vec<u8> = xtjpeg_body()
+        let buf: Vec<u8> = xtjpeg_prefixed(3u64, body.view_of())
+        let r: ExtrResult = ext_jpeg(buf.view_of(), 3u64, 29u64, "/out_jpegw", false)
+        assert r.success
+        assert r.size == body.len()
+        let data: Vec<u8> = std.sys.Fs.read("/out_jpegw/image.jpg")?
+        assert data.len() == body.len()
+        let i: u64 = 0u64
+        while i < body.len() {
+            assert data[i] == buf[3u64 + i]
+            i = i + 1u64
+        }
+    }
+}
+
+test "ext_jpeg 3.1.0 semantics: skips FFD9 followed by FF, truncates at inner EOI" {
+    provide { std.sys.MemFs } {
+        // FFD9 followed by FF then a later FFD9 at EOF: skips first.
+        let v: Vec<u8> = Vec.new<u8>()
+        xtjpeg_pair(mut v, 0xFFu8, 0xD9u8)
+        v.push(0xFFu8)
+        xtjpeg_pair(mut v, 0xFFu8, 0xD9u8)
+        let r: ExtrResult = ext_jpeg(v.view_of(), 0u64, 0u64, "/out_jpegc", true)
+        assert r.success
+        assert r.size == 5u64
+
+        // Inner FFD9 followed by non-FF truncates at that point.
+        let inner: Vec<u8> = Vec.new<u8>()
+        xtjpeg_pair(mut inner, 0xFFu8, 0xD9u8)
+        inner.push(0x00u8)
+        xtjpeg_pair(mut inner, 0xFFu8, 0xD9u8)
+        let ir: ExtrResult = ext_jpeg(inner.view_of(), 0u64, 0u64, "/out_jpegc", true)
+        assert ir.success
+        assert ir.size == 2u64
+    }
+}
+
+test "ext_jpeg rejects no-EOI and garbage without writing" {
+    provide { std.sys.MemFs } {
+        let body: Vec<u8> = xtjpeg_body()
+        let cut: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < body.len() - 2u64 { cut.push(body[i]); i = i + 1u64 }
+        let bad: ExtrResult = ext_jpeg(cut.view_of(), 0u64, 0u64, "/out_jpege", true)
+        assert !bad.success
+        assert bad.size == 0u64
+        assert bad.do_not_recurse
+
+        let junk: Vec<u8> = Vec.new<u8>()
+        let k: u64 = 0u64
+        while k < 32u64 { junk.push(0x33u8); k = k + 1u64 }
+        let jr: ExtrResult = ext_jpeg(junk.view_of(), 0u64, 0u64, "/out_jpege", false)
+        assert !jr.success
+        let exists: bool = std.sys.Fs.exists("/out_jpege/image.jpg")?
+        assert !exists
+    }
+}
+
+test "ext_jpeg prefix truncations never trap" {
+    provide { std.sys.MemFs } {
+        let body: Vec<u8> = xtjpeg_body()
+        let buf: Vec<u8> = xtjpeg_prefixed(2u64, body.view_of())
+        let total: u64 = buf.len()
+        let n: u64 = 0u64
+        while n <= total {
+            let p: Vec<u8> = Vec.new<u8>()
+            let i: u64 = 0u64
+            while i < n { p.push(buf[i]); i = i + 1u64 }
+            let r: ExtrResult = ext_jpeg(p.view_of(), 2u64, 0u64, "/out_jpegp", true)
+            if n < 2u64 + body.len() {
+                assert !r.success
+            } else {
+                assert r.success
+                assert r.size == body.len()
+            }
+            n = n + 1u64
+        }
+        assert n == total + 1u64
+    }
+}

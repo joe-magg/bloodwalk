@@ -1,0 +1,161 @@
+/// Tests for entropy_png: PNG structure, chunk CRCs, dimensions, zlib stream
+/// and rendering on deterministic data / constant data (flat line).
+namespace bloodwalk
+
+priv fn ep_test_u32(png: [u8], off: u64) -> u64 {
+    match get_u32be(png, off) {
+        .Some(v) => v
+        .None => 0u64
+    }
+}
+
+/// Validate signature, chunk walk, IHDR fields, CRCs, single IDAT, IEND last,
+/// and (when `check_pixels` is true) the inflated RGB scanline stream.
+priv fn ep_test_valid_png(png: [u8], check_pixels: bool) -> bool {
+    if png.len < 8u64 { return false }
+    if png[0u64] != 137u8 || png[1u64] != 80u8 || png[2u64] != 78u8 || png[3u64] != 71u8 { return false }
+    if png[4u64] != 13u8 || png[5u64] != 10u8 || png[6u64] != 26u8 || png[7u64] != 10u8 { return false }
+
+    let pos: u64 = 8u64
+    let saw_ihdr: bool = false
+    let saw_idat: bool = false
+    let saw_iend: bool = false
+    let idat_off: u64 = 0u64
+    let idat_len: u64 = 0u64
+    while pos < png.len {
+        if !has_bytes(png, pos, 12u64) { return false }
+        let len: u64 = ep_test_u32(png, pos)
+        let ctype: u64 = ep_test_u32(png, pos + 4u64)
+        if len > png.len - pos - 12u64 { return false }
+        let stored_crc: u64 = ep_test_u32(png, pos + 8u64 + len)
+        let computed_crc: u64 = crc32(png, pos + 4u64, 4u64 + len)
+        if stored_crc != computed_crc { return false }
+
+        if ctype == 0x49484452u64 {
+            if saw_ihdr || len != 13u64 { return false }
+            saw_ihdr = true
+            if ep_test_u32(png, pos + 8u64) != 2048u64 { return false }
+            if ep_test_u32(png, pos + 12u64) != 1228u64 { return false }
+            if png[pos + 16u64] != 8u8 { return false }
+            if png[pos + 17u64] != 2u8 { return false }
+            if png[pos + 18u64] != 0u8 || png[pos + 19u64] != 0u8 || png[pos + 20u64] != 0u8 { return false }
+        } else if ctype == 0x49444154u64 {
+            if saw_iend || saw_idat { return false }
+            saw_idat = true
+            idat_off = pos + 8u64
+            idat_len = len
+            if idat_len == 0u64 { return false }
+        } else if ctype == 0x49454e44u64 {
+            if saw_iend || len != 0u64 { return false }
+            saw_iend = true
+        }
+        pos = pos + 12u64 + len
+    }
+    if pos != png.len { return false }
+    if !saw_ihdr || !saw_idat || !saw_iend { return false }
+    if !check_pixels { return true }
+
+    let idat: [u8] = png[idat_off..idat_off + idat_len]
+    let inflated: Vec<u8> = try {
+        std.compress.deflate.inflate_zlib(idat, std.compress.deflate.Options.default())?
+    } catch {
+        std.compress.deflate.Error.Malformed => Vec.new<u8>(),
+        std.compress.deflate.Error.Truncated => Vec.new<u8>(),
+        std.compress.deflate.Error.OutputTooLarge => Vec.new<u8>(),
+        std.compress.deflate.Error.ChecksumMismatch => Vec.new<u8>(),
+        std.compress.deflate.Error.BlockLimit => Vec.new<u8>(),
+        std.compress.deflate.Error.UnsupportedDictionary => Vec.new<u8>()
+    }
+    let stride: u64 = 1u64 + 2048u64 * 3u64
+    if inflated.len() != 1228u64 * stride { return false }
+    let y: u64 = 0u64
+    while y < 1228u64 {
+        if inflated[y * stride] != 0u8 { return false }
+        y = y + 1u64
+    }
+    true
+}
+
+/// RGB bytes of one inflated scanline pixel; false if out of range.
+priv fn ep_test_pixel(inflated: [u8], x: u64, y: u64) -> (u64, u64, u64) {
+    let stride: u64 = 1u64 + 2048u64 * 3u64
+    let base: u64 = y * stride + 1u64 + x * 3u64
+    (inflated[base].to_u64(), inflated[base + 1u64].to_u64(), inflated[base + 2u64].to_u64())
+}
+
+priv fn ep_test_data(n: u64) -> Vec<u8> {
+    let data: Vec<u8> = Vec.with_capacity<u8>(n)
+    let state: u64 = 123456789u64
+    let i: u64 = 0u64
+    while i < n {
+        state = (state * 1103515245u64 + 12345u64) & 4294967295u64
+        data.push(((state >> 16u64) & 255u64).to_u8())
+        i = i + 1u64
+    }
+    data
+}
+
+priv fn ep_test_const(n: u64, value: u8) -> Vec<u8> {
+    let data: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0u64
+    while i < n {
+        data.push(value)
+        i = i + 1u64
+    }
+    data
+}
+
+test "entropy_png writes deterministic 4KiB data as a valid 2048x1228 RGB PNG" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let data: Vec<u8> = ep_test_data(4096u64)
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bwalk-entropy-png")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path: str = "${std.r#test.TempDir.path(td)}/entropy.png"
+        assert entropy_png(data.view_of(), path.clone())
+        let png: Vec<u8> = std.sys.Fs.read(path)?
+        assert png.len() > 0u64
+        assert ep_test_valid_png(png.view_of(), true)
+    }
+}
+
+test "entropy_png renders constant data flat and empty data without trapping" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bwalk-entropy-png-const")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+
+        let zeros: Vec<u8> = ep_test_const(2048u64, 0u8)
+        let p0: str = "${root}/flat.png"
+        assert entropy_png(zeros.view_of(), p0.clone())
+        let flat: Vec<u8> = std.sys.Fs.read(p0)?
+        assert ep_test_valid_png(flat.view_of(), true)
+
+        let idat: [u8] = flat.view_of()
+        // Extract inflated stream again to check the flat line at y=0 maps to
+        // the plot bottom (1137) and the interior above it is black.
+        let first_idat_len: u64 = get_u32be(flat.view_of(), 33u64).unwrap_or(0u64)
+        let idat_start: u64 = 41u64
+        let zslice: [u8] = idat[idat_start..idat_start + first_idat_len]
+        let inflated: Vec<u8> = try {
+            std.compress.deflate.inflate_zlib(zslice, std.compress.deflate.Options.default())?
+        } catch {
+            std.compress.deflate.Error.Malformed => Vec.new<u8>(),
+        std.compress.deflate.Error.Truncated => Vec.new<u8>(),
+        std.compress.deflate.Error.OutputTooLarge => Vec.new<u8>(),
+        std.compress.deflate.Error.ChecksumMismatch => Vec.new<u8>(),
+        std.compress.deflate.Error.BlockLimit => Vec.new<u8>(),
+        std.compress.deflate.Error.UnsupportedDictionary => Vec.new<u8>()
+        }
+        assert inflated.len() == 1228u64 * (1u64 + 2048u64 * 3u64)
+        let (r0, g0, b0) = ep_test_pixel(inflated.view_of(), 100u64, 1137u64)
+        assert r0 == 255u64 && g0 == 255u64 && b0 == 0u64
+        let (r1, g1, b1) = ep_test_pixel(inflated.view_of(), 100u64, 500u64)
+        assert r1 + g1 + b1 == 0u64
+
+        let empty: Vec<u8> = Vec.new<u8>()
+        let pe: str = "${root}/empty.png"
+        assert entropy_png(empty.view_of(), pe.clone())
+        let e: Vec<u8> = std.sys.Fs.read(pe)?
+        assert ep_test_valid_png(e.view_of(), true)
+    }
+}

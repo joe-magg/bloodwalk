@@ -1,0 +1,144 @@
+/// Tests for the AES S-Box signature parser. The forward and inverse S-Box
+/// byte prefixes are computed from GF(2^8) inverse + affine transform rather
+/// than copied from the signature table.
+namespace bloodwalk
+
+priv fn t_sbox_gmul(a: u64, b: u64) -> u64 {
+    let r: u64 = 0
+    let x: u64 = a
+    let y: u64 = b
+    let i: u64 = 0
+    while i < 8u64 {
+        if (y & 1u64) != 0u64 { r = r ^ x }
+        let hi: u64 = x & 128u64
+        x = (x << 1u64) & 255u64
+        if hi != 0u64 { x = x ^ 0x1bu64 }
+        y = y >> 1u64
+        i = i + 1u64
+    }
+    r
+}
+
+priv fn t_sbox_rotl(x: u64, n: u64) -> u64 {
+    ((x << n) | (x >> (8u64 - n))) & 255u64
+}
+
+priv fn t_sbox_inv(a: u64) -> u64 {
+    if a == 0u64 { return 0u64 }
+    let r: u64 = 1
+    let b: u64 = a
+    let e: u64 = 254
+    while e > 0u64 {
+        if (e & 1u64) != 0u64 { r = t_sbox_gmul(r, b) }
+        b = t_sbox_gmul(b, b)
+        e = e >> 1u64
+    }
+    r
+}
+
+priv fn t_sbox_byte(x: u64) -> u64 {
+    let s: u64 = t_sbox_inv(x)
+    (s ^ t_sbox_rotl(s, 1u64) ^ t_sbox_rotl(s, 2u64)
+        ^ t_sbox_rotl(s, 3u64) ^ t_sbox_rotl(s, 4u64) ^ 0x63u64) & 255u64
+}
+
+priv fn t_sbox_inv_byte(y: u64) -> u64 {
+    let x: u64 = 0
+    while x < 256u64 {
+        if t_sbox_byte(x) == y { return x }
+        x = x + 1u64
+    }
+    0u64
+}
+
+priv fn t_sbox_fwd_prefix() -> Vec<u8> {
+    let p: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 8u64 { p.push(t_sbox_byte(i).to_u8()); i = i + 1u64 }
+    p
+}
+
+priv fn t_sbox_rev_prefix() -> Vec<u8> {
+    let p: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 8u64 { p.push(t_sbox_inv_byte(i).to_u8()); i = i + 1u64 }
+    p
+}
+
+priv fn t_sbox_fixture(off: u64, pat: Vec<u8>) -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < off { b.push(0x11u8); i = i + 1u64 }
+    for v in pat.view_of() { b.push(v) }
+    b
+}
+
+test "aes_sbox algorithm prefixes match registered magics" {
+    let ms: Vec<Magic> = sig_aes_sbox_magics()
+    assert ms.len() == 2u64
+    assert ms[0u64].name == "aes_sbox" && ms[1u64].name == "aes_sbox"
+    assert ms[0u64].pat.len() == 8u64 && ms[1u64].pat.len() == 8u64
+    let fwd: Vec<u8> = t_sbox_fwd_prefix()
+    let rev: Vec<u8> = t_sbox_rev_prefix()
+    assert starts_with(ms[0u64].pat.view_of(), 0u64, fwd.view_of())
+    assert starts_with(ms[1u64].pat.view_of(), 0u64, rev.view_of())
+    assert fwd[0u64] == 0x63u8 && fwd[1u64] == 0x7cu8
+    assert rev[0u64] == 0x52u8 && rev[1u64] == 0x09u8
+}
+
+test "aes_sbox forward and reverse prefixes parse at nonzero offset" {
+    let off: u64 = 5u64
+    let fb: Vec<u8> = t_sbox_fixture(off, t_sbox_fwd_prefix())
+    match sig_aes_sbox_parse(fb.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "aes_sbox"
+            assert h.offset == off
+            assert h.size == 0u64
+            assert h.confidence == CONF_LOW
+            assert h.description == "AES S-Box"
+        }
+        .None => assert false
+    }
+    let rb: Vec<u8> = t_sbox_fixture(off, t_sbox_rev_prefix())
+    match sig_aes_sbox_parse(rb.view_of(), off) {
+        .Some(h) => {
+            assert h.offset == off
+            assert h.size == 0u64
+            assert h.description == "AES S-Box"
+        }
+        .None => assert false
+    }
+}
+
+test "aes_sbox corrupt and garbage rejected" {
+    let off: u64 = 3u64
+    let b: Vec<u8> = t_sbox_fixture(off, t_sbox_fwd_prefix())
+    b[off + 7u64] = b[off + 7u64] ^ 1u8
+    assert sig_aes_sbox_parse(b.view_of(), off) is .None
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 32u64 { g.push(((i * 23u64 + 9u64) & 255u64).to_u8()); i = i + 1u64 }
+    assert sig_aes_sbox_parse(g.view_of(), 0u64) is .None
+    assert sig_aes_sbox_parse(g.view_of(), 20u64) is .None
+    let e: Vec<u8> = Vec.new<u8>()
+    assert sig_aes_sbox_parse(e.view_of(), 0u64) is .None
+}
+
+test "aes_sbox prefix loops never trap" {
+    let off: u64 = 3u64
+    let buf: Vec<u8> = t_sbox_fixture(off, t_sbox_fwd_prefix())
+    let all: [u8] = buf.view_of()
+    let n: u64 = all.len()
+    let len: u64 = 0
+    while len <= n {
+        let r: Option<Hit> = sig_aes_sbox_parse(all[0u64..len], off)
+        if len == n {
+            match r { .Some(h) => { assert h.size == 0u64 }, .None => { assert false } }
+        } else {
+            assert r is .None
+        }
+        assert sig_aes_sbox_parse(all[0u64..len], 0u64) is .None
+        len = len + 1u64
+    }
+    assert sig_aes_sbox_parse(all, 500u64) is .None
+}

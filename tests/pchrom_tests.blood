@@ -1,0 +1,173 @@
+/// Tests for the Intel PCH ROM (pchrom) signature parser.
+namespace bloodwalk
+
+priv fn t_pchrom_put_u16(mut b: Vec<u8>, off: u64, v: u64) {
+    b[off] = (v & 255u64).to_u8()
+    b[off + 1u64] = ((v >> 8u64) & 255u64).to_u8()
+}
+
+priv fn t_pchrom_put_u32(mut b: Vec<u8>, off: u64, v: u64) {
+    b[off] = (v & 255u64).to_u8()
+    b[off + 1u64] = ((v >> 8u64) & 255u64).to_u8()
+    b[off + 2u64] = ((v >> 16u64) & 255u64).to_u8()
+    b[off + 3u64] = ((v >> 24u64) & 255u64).to_u8()
+}
+
+priv fn t_pchrom_zeros(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < n {
+        out.push(0u8)
+        i = i + 1u64
+    }
+    out
+}
+
+/// Build a PCH ROM header at a prefix: five 32-bit region entries at
+/// relative 0..20 (entry 4 is the flmagic at +16), then flmap0 bytes at
+/// +20..+24. `r0..r3` fill entries 0..3.
+priv fn t_pchrom_make(prefix: u64, r0: u64, r1: u64, r2: u64, r3: u64,
+        fcba: u64, nc: u64, frba_nr: u64) -> Vec<u8> {
+    let total: u64 = prefix + 24u64
+    let b: Vec<u8> = t_pchrom_zeros(total)
+    let p: u64 = prefix
+    t_pchrom_put_u32(mut b, p, r0)
+    t_pchrom_put_u32(mut b, p + 4u64, r1)
+    t_pchrom_put_u32(mut b, p + 8u64, r2)
+    t_pchrom_put_u32(mut b, p + 12u64, r3)
+    // flmagic 0x0ff0a55a little-endian at +16.
+    b[p + 16u64] = 0x5au8
+    b[p + 17u64] = 0xa5u8
+    b[p + 18u64] = 0xf0u8
+    b[p + 19u64] = 0x0fu8
+    b[p + 20u64] = fcba.to_u8()
+    b[p + 21u64] = nc.to_u8()
+    t_pchrom_put_u16(mut b, p + 22u64, frba_nr)
+    b
+}
+
+priv fn t_pchrom_take(buf: [u8], n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < n && i < buf.len() {
+        out.push(buf[i])
+        i = i + 1u64
+    }
+    out
+}
+
+test "pchrom registration is 5a a5 f0 0f non-short at offset 0" {
+    let ms: Vec<Magic> = sig_pchrom_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "pchrom"
+    assert !m.short
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 4u64
+    assert m.pat[0u64] == 0x5au8
+    assert m.pat[1u64] == 0xa5u8
+    assert m.pat[2u64] == 0xf0u8
+    assert m.pat[3u64] == 0x0fu8
+}
+
+test "pchrom parses minimal valid header at nonzero offset" {
+    let buf: Vec<u8> = t_pchrom_make(0x100u64, 0u64, 0u64, 0u64, 0u64, 3u64, 0u64, 4u64)
+    // magic match is at start + 16 = 0x110.
+    match sig_pchrom_parse(buf.view_of(), 0x110u64) {
+        .Some(h) => {
+            assert h.name == "pchrom"
+            assert h.offset == 0x100u64
+            // flmagic at +16 as region entry 4 yields limit 0x1000000.
+            assert h.size == 16777232u64
+            assert h.confidence == CONF_LOW
+            assert h.description == "Intel serial flash for PCH ROM"
+        }
+        .None => assert false
+    }
+
+    // nc == 1 also accepted.
+    let nc1: Vec<u8> = t_pchrom_make(0x100u64, 0u64, 0u64, 0u64, 0u64, 3u64, 1u64, 4u64)
+    assert sig_pchrom_parse(nc1.view_of(), 0x110u64) is .Some { .. }
+}
+
+test "pchrom computes image size from largest region limit" {
+    // Entry 0 with high bits 0x1FFF0000 gives limit 0x2000000 (32 MiB),
+    // larger than the 16 MiB from the flmagic entry; base is 0.
+    let big: Vec<u8> = t_pchrom_make(0x80u64, 0x1fff0000u64, 0u64, 0u64, 0u64, 3u64, 0u64, 4u64)
+    match sig_pchrom_parse(big.view_of(), 0x80u64 + 16u64) {
+        .Some(h) => {
+            assert h.offset == 0x80u64
+            assert h.size == 16u64 + 33554432u64
+        }
+        .None => assert false
+    }
+
+    // A region value whose base exceeds limit wraps in release Rust and is
+    // still treated as nonzero size; must not trap.
+    let wrap: Vec<u8> = t_pchrom_make(0x80u64, 0x00001fffu64, 0u64, 0u64, 0u64, 3u64, 0u64, 4u64)
+    assert sig_pchrom_parse(wrap.view_of(), 0x80u64 + 16u64) is .Some { .. }
+}
+
+test "pchrom rejects invalid flmap fields and offsets" {
+    let bad_fcba: Vec<u8> = t_pchrom_make(0x100u64, 0u64, 0u64, 0u64, 0u64, 4u64, 0u64, 4u64)
+    assert sig_pchrom_parse(bad_fcba.view_of(), 0x110u64) is .None
+
+    let bad_nc: Vec<u8> = t_pchrom_make(0x100u64, 0u64, 0u64, 0u64, 0u64, 3u64, 2u64, 4u64)
+    assert sig_pchrom_parse(bad_nc.view_of(), 0x110u64) is .None
+
+    let bad_frba: Vec<u8> = t_pchrom_make(0x100u64, 0u64, 0u64, 0u64, 0u64, 3u64, 0u64, 5u64)
+    assert sig_pchrom_parse(bad_frba.view_of(), 0x110u64) is .None
+
+    // Offset < 16 cannot rewind to image start.
+    let buf: Vec<u8> = t_pchrom_make(0x100u64, 0u64, 0u64, 0u64, 0u64, 3u64, 0u64, 4u64)
+    assert sig_pchrom_parse(buf.view_of(), 0u64) is .None
+    assert sig_pchrom_parse(buf.view_of(), 15u64) is .None
+}
+
+test "pchrom rejects truncated header, garbage and huge offsets" {
+    let buf: Vec<u8> = t_pchrom_make(0x100u64, 0u64, 0u64, 0u64, 0u64, 3u64, 0u64, 4u64)
+    // Needs 8 bytes from magic offset (header ends at start+24).
+    let short: Vec<u8> = t_pchrom_take(buf.view_of(), 0x110u64 + 7u64)
+    assert sig_pchrom_parse(short.view_of(), 0x110u64) is .None
+
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_pchrom_parse(empty.view_of(), 0u64) is .None
+
+    let garbage: Vec<u8> = t_pchrom_zeros(300u64)
+    assert sig_pchrom_parse(garbage.view_of(), 0x110u64) is .None
+
+    let ones: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 300u64 {
+        ones.push(0xffu8)
+        i = i + 1u64
+    }
+    assert sig_pchrom_parse(ones.view_of(), 0x110u64) is .None
+
+    assert sig_pchrom_parse(buf.view_of(), buf.len()) is .None
+    assert sig_pchrom_parse(buf.view_of(), 18446744073709551615u64) is .None
+}
+
+test "pchrom every prefix length does not trap" {
+    let buf: Vec<u8> = t_pchrom_make(0x100u64, 0u64, 0u64, 0u64, 0u64, 3u64, 0u64, 4u64)
+    let n: u64 = buf.len()
+    let cut: u64 = 0u64
+    while cut < n {
+        let p: Vec<u8> = t_pchrom_take(buf.view_of(), cut)
+        match sig_pchrom_parse(p.view_of(), 0x110u64) {
+            .Some(h) => {
+                assert h.name == "pchrom"
+                assert h.offset == 0x100u64
+            }
+            .None => { }
+        }
+        cut = cut + 1u64
+    }
+    match sig_pchrom_parse(buf.view_of(), 0x110u64) {
+        .Some(h) => {
+            assert h.name == "pchrom"
+            assert h.size == 16777232u64
+        }
+        .None => assert false
+    }
+}

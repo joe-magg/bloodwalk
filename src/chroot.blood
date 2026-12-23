@@ -1,0 +1,112 @@
+/// Port of upstream's `Chroot`: every extractor write is confined under an
+/// output directory. Untrusted paths are clamped, not rejected: `..` cannot
+/// climb above the root, and an absolute path is taken relative to it.
+namespace bloodwalk
+
+/// Lexically resolve `rel` inside a root: drops empty components, and `..`
+/// stops at the root. `.` is kept, since it shows in symlink targets. The result has no leading slash; "" is the root.
+pub fn normalize_rel(rel: str) -> str {
+    let stack: Vec<str> = Vec.new<str>()
+    for p in rel.split("/") {
+        if p.len() == 0u64 { continue }
+        if p == ".." {
+            if stack.len() > 0u64 { stack.truncate(stack.len() - 1u64) }
+        } else {
+            stack.push(p.clone())
+        }
+    }
+    std.text.join(stack, "/")
+}
+
+/// Resolve untrusted `rel` to a path that is always inside `root`.
+pub fn safe_join(root: str, rel: str) -> str {
+    let norm: str = normalize_rel(rel)
+    let end: u64 = root.len()
+    while end > 0u64 && root.byte(end - 1u64) == 47u8 { end = end - 1u64 }
+    let base: str = root[0u64..end].clone()
+    if norm.len() == 0u64 { return if base.len() == 0u64 { "/" } else { base } }
+    "${base}/${norm}"
+}
+
+/// Create a directory (and any missing parents) under `root`.
+pub fn make_dir_under(root: str, rel: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(safe_join(root, rel))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn write_mode_under(root: str, rel: str, bytes: [u8], mode: u32) -> bool needs { std.sys.Fs } {
+    let path: str = safe_join(root, rel)
+    try {
+        // Like `Chroot::new`, the root itself is created on demand.
+        std.sys.Fs.make_dir_all(root)?
+        let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), std.sys.OpenHow.ReadWriteCreateNew, mode)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, bytes)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Create `root/rel` holding `bytes`. Like upstream's `create_file` this fails
+/// when the path already exists (even as a dangling symlink, so an archive
+/// cannot redirect a write) or its parent directory is missing.
+pub fn write_file_under(root: str, rel: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    write_mode_under(root, rel, bytes, 0x1B6u32)
+}
+
+/// Append to `root/rel`, creating it if needed. Refuses to follow a symlink,
+/// as upstream's `append_to_file` does.
+pub fn append_file_under(root: str, rel: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    let path: str = safe_join(root, rel)
+    let kind: Option<std.sys.FileKind> = try { .Some(std.sys.Fs.stat(path.clone())?.kind) } catch { std.sys.IoError { .. } => .None }
+    match kind {
+        .None => return write_file_under(root, rel, bytes),
+        .Some(k) => if !(k is std.sys.FileKind.File) { return false },
+    }
+    try {
+        let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, bytes)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// `write_file_under` plus upstream's `make_executable`, which only sets the
+/// world-executable bit (0644 becomes 0645).
+pub fn write_executable_under(root: str, rel: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    write_mode_under(root, rel, bytes, 0x1B7u32)
+}
+
+/// Port of `create_symlink`: link `root/rel` to `target`, rewritten as a
+/// relative path that stays inside the root (absolute targets are taken from
+/// the root).
+pub fn symlink_under(root: str, rel: str, target: str) -> bool needs { std.sys.Fs } {
+    let link: str = normalize_rel(rel)
+    let depth: u64 = link.split("/").len() - 1u64
+    let inside: str = if target.starts_with("/") { normalize_rel(target) } else { normalize_rel("${link}/../${target}") }
+    let up: str = if depth == 0u64 { "./" } else { repeat_text("../", depth) }
+    try {
+        std.sys.Fs.symlink("${up}${inside}", safe_join(root, link))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Carve `data[off .. off + size]` into `root/filename`; false when the range
+/// is out of bounds.
+pub fn carve_slice(root: str, filename: str, data: [u8], off: u64, size: u64) -> bool needs { std.sys.Fs } {
+    if off > data.len() || size > data.len() - off { return false }
+    write_file_under(root, filename, data[off..off + size])
+}
+
+/// Write a file the user named on the command line, replacing its contents in
+/// place. `Fs.write` renames a private temporary file over the target instead,
+/// which fails for devices such as /dev/stdout and leaves mode 0600.
+pub fn write_user_file(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    try {
+        let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), std.sys.OpenHow.Truncate, 0x1B6u32)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, bytes)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}

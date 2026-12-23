@@ -1,0 +1,109 @@
+/// cab: port of binwalk signatures/cab.rs (+ structures/cab.rs)
+///
+/// Magic is `MSCF\0\0\0\0` (the 4-byte CAB signature plus reserved1 == 0).
+/// The fixed 40-byte little-endian header is:
+///   0x00 magic u32          0x04 reserved1 u32 (must be 0)
+///   0x08 size u32           0x0C reserved2 u32 (must be 0)
+///   0x10 first_file_offset u32
+///   0x14 reserved3 u32 (must be 0)
+///   0x18 minor_version u8   0x19 major_version u8 (must be 1.3)
+///   0x1A folder_count u16   0x1C file_count u16
+///   0x1E flags u16          0x20 id u16
+///   0x22 set_number u16     0x24 extra_header_size u16
+///   0x26 cbCFFolder u8      0x27 cbCFData u8
+/// If flags & 4 and extra_header_size == 20, the 20-byte extra header at
+/// offset 40 is parsed (five little-endian u32s: unknown1, data_offset,
+/// data_size, unknown2, unknown3); data_offset must equal the main header
+/// `size` and data_size is added to total_size. Otherwise the size is the
+/// main header `size`. The parser requires total_size <= bytes available
+/// from the magic offset and reports total_size as the hit size. Confidence
+/// is CONF_MED, description follows signatures/cab.rs exactly.
+///
+/// No dry-run extraction: the Rust extractor invokes external `cabextract`.
+namespace bloodwalk
+
+priv fn sig_cab_magic_bytes() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    v.push(0x4du8) // 'M'
+    v.push(0x53u8) // 'S'
+    v.push(0x43u8) // 'C'
+    v.push(0x46u8) // 'F'
+    v.push(0x00u8)
+    v.push(0x00u8)
+    v.push(0x00u8)
+    v.push(0x00u8)
+    v
+}
+
+pub fn sig_cab_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("cab", sig_cab_magic_bytes()))
+    t
+}
+
+pub fn sig_cab_parse(data: [u8], off: u64) -> Option<Hit> {
+    // The Rust structure parser reads the magic field but does not compare it;
+    // the registry magic match is what selects this signature.
+    if !has_bytes(data, off, 40u64) { return .None }
+
+    let .Some(_magic) = get_u32le(data, off) else { return .None }
+    let .Some(reserved1) = get_u32le(data, off + 4u64) else { return .None }
+    let .Some(size) = get_u32le(data, off + 8u64) else { return .None }
+    let .Some(reserved2) = get_u32le(data, off + 12u64) else { return .None }
+    let .Some(_first_file_offset) = get_u32le(data, off + 16u64) else { return .None }
+    let .Some(reserved3) = get_u32le(data, off + 20u64) else { return .None }
+    let .Some(minor_version) = get_u8(data, off + 24u64) else { return .None }
+    let .Some(major_version) = get_u8(data, off + 25u64) else { return .None }
+    let .Some(folder_count) = get_u16le(data, off + 26u64) else { return .None }
+    let .Some(file_count) = get_u16le(data, off + 28u64) else { return .None }
+    let .Some(flags) = get_u16le(data, off + 30u64) else { return .None }
+    let .Some(_id) = get_u16le(data, off + 32u64) else { return .None }
+    let .Some(_set_number) = get_u16le(data, off + 34u64) else { return .None }
+    let .Some(extra_header_size) = get_u16le(data, off + 36u64) else { return .None }
+    let .Some(_cbcffolder) = get_u8(data, off + 38u64) else { return .None }
+    let .Some(_cbcfdata) = get_u8(data, off + 39u64) else { return .None }
+
+    // All reserved fields must be 0.
+    if reserved1 != 0u64 || reserved2 != 0u64 || reserved3 != 0u64 { return .None }
+
+    // CAB version must be 1.3.
+    if major_version.to_u64() != 1u64 || minor_version.to_u64() != 3u64 { return .None }
+
+    let header_size: u64 = 40u64
+    let total_size: u64 = size
+    let everything_ok: bool = false
+
+    // If the extra data flag is set and the extra header size is 20, parse
+    // the 20-byte extra header immediately after the fixed 40-byte header.
+    if (flags & 4u64) != 0u64 && extra_header_size == 20u64 {
+        if has_bytes(data, off + 40u64, 20u64) {
+            let .Some(_unknown1) = get_u32le(data, off + 40u64) else { return .None }
+            let .Some(data_offset) = get_u32le(data, off + 44u64) else { return .None }
+            let .Some(data_size) = get_u32le(data, off + 48u64) else { return .None }
+            let .Some(_unknown2) = get_u32le(data, off + 52u64) else { return .None }
+            let .Some(_unknown3) = get_u32le(data, off + 56u64) else { return .None }
+            // Extra data must come immediately after the data specified in
+            // the main CAB header.
+            if data_offset == size {
+                total_size = total_size + data_size
+                everything_ok = true
+            }
+        }
+    } else {
+        everything_ok = true
+    }
+
+    if !everything_ok { return .None }
+    if off > data.len() { return .None }
+    let available_data: u64 = data.len() - off
+    if total_size > available_data { return .None }
+
+    let description: str = "Microsoft Cabinet archive, file count: ${file_count}, folder count: ${folder_count}, header size: ${header_size}, total size: ${total_size} bytes"
+    .Some(Hit {
+        name: "cab",
+        offset: off,
+        size: total_size,
+        description: description,
+        confidence: CONF_MED,
+    })
+}

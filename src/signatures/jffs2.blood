@@ -1,0 +1,191 @@
+/// JFFS2: port of binwalk signatures/jffs2.rs + structures/jffs2.rs.
+///
+/// Magic patterns are the first 4 bytes of a directory/inode/cleanmarker
+/// node header in little or big endian (magic 0x1985 + node type 0xE001,
+/// 0xE002, 0x2003).
+///
+/// Validation mirrors the Rust parser:
+///   - the first node's 12-byte header at the match offset is parsed as a
+///     JFFS2 node header; little endian is tried first, then big endian when
+///     the LE magic is not 0x1985;
+///   - the node CRC is CRC-32 polynomial 0xEDB88320 with initial value 0 and
+///     no final XOR, matching `crc32_v2::crc32(0xFFFFFFFF, data) ^ 0xFFFFFFFF`;
+///     it covers the first 8 header bytes and must equal the u32 crc field;
+///   - the first node's size is rounded up to a 4-byte boundary and that
+///     absolute offset must be strictly less than the file length;
+///   - the parser then scans forward, byte by byte, for all occurrences of
+///     the first node's endianness magic bytes (LE 85 19 or BE 19 85),
+///     skipping matches that fall inside the already-known node span,
+///     stopping if the next match is more than MAX_PAGE_SIZE (0x10000)
+///     bytes past the current end, and stopping if a header would extend
+///     past EOF; each valid node header (magic + CRC) increments the node
+///     count and advances the end to header_start + roundup(node.size);
+///   - the image is accepted only when node_count > MIN_VALID_NODE_COUNT (2),
+///     i.e. at least 3 valid nodes including the first.
+///
+/// Size is the final computed end minus the first node offset. Description is
+/// "JFFS2 filesystem, <endian> endian, nodes: <n>, total size: <size> bytes".
+/// Confidence is HIGH. The parser checks the node magic itself through the
+/// header parser; no scanner-only magic is required.
+namespace bloodwalk
+
+priv fn jffs2_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+@derive(Copy)
+priv struct Jffs2Node {
+    size: u64
+    big: bool
+}
+
+pub fn sig_jffs2_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("jffs2", jffs2_bytes([0x19u8, 0x85u8, 0xe0u8, 0x01u8])))
+    t.push(mk_magic("jffs2", jffs2_bytes([0x19u8, 0x85u8, 0xe0u8, 0x02u8])))
+    t.push(mk_magic("jffs2", jffs2_bytes([0x19u8, 0x85u8, 0x20u8, 0x03u8])))
+    t.push(mk_magic("jffs2", jffs2_bytes([0x85u8, 0x19u8, 0x01u8, 0xe0u8])))
+    t.push(mk_magic("jffs2", jffs2_bytes([0x85u8, 0x19u8, 0x02u8, 0xe0u8])))
+    t.push(mk_magic("jffs2", jffs2_bytes([0x85u8, 0x19u8, 0x03u8, 0x20u8])))
+    t
+}
+
+/// Raw CRC-32 (IEEE polynomial, reflected 0xEDB88320), initial value 0,
+/// no final XOR. Matches crc32_v2::crc32(0xFFFFFFFF, d) ^ 0xFFFFFFFF.
+priv fn jffs2_node_crc(data: [u8], off: u64, n: u64) -> u64 {
+    if !has_bytes(data, off, n) { return 0u64 }
+    let crc: u64 = 0u64
+    let i: u64 = 0
+    while i < n {
+        crc = crc ^ data[off + i].to_u64()
+        let k: u64 = 0
+        while k < 8u64 {
+            if crc & 1u64 == 1u64 {
+                crc = (crc / 2u64) ^ 3988292384u64
+            } else {
+                crc = crc / 2u64
+            }
+            k = k + 1u64
+        }
+        i = i + 1u64
+    }
+    crc & 4294967295u64
+}
+
+/// Port of structures/jffs2.rs parse_jffs2_node_header.
+priv fn jffs2_parse_node(data: [u8], pos: u64) -> Option<Jffs2Node> {
+    if !has_bytes(data, pos, 12u64) { return .None }
+
+    // Try little endian first, then big endian when the u16 magic is wrong.
+    let big: bool = false
+    let .Some(magic_le) = get_u16le(data, pos) else { return .None }
+    if magic_le != 0x1985u64 {
+        big = true
+        let .Some(magic_be) = get_u16be(data, pos) else { return .None }
+        if magic_be != 0x1985u64 { return .None }
+    }
+
+    let size: u64 = 0u64
+    let stored_crc: u64 = 0u64
+    if big {
+        let .Some(sz) = get_u32be(data, pos + 4u64) else { return .None }
+        let .Some(crc) = get_u32be(data, pos + 8u64) else { return .None }
+        size = sz
+        stored_crc = crc
+    } else {
+        let .Some(sz) = get_u32le(data, pos + 4u64) else { return .None }
+        let .Some(crc) = get_u32le(data, pos + 8u64) else { return .None }
+        size = sz
+        stored_crc = crc
+    }
+
+    // The header CRC covers bytes 0..8 (magic, type, size).
+    let calc_crc: u64 = jffs2_node_crc(data, pos, 8u64)
+    if calc_crc != stored_crc { return .None }
+
+    .Some(Jffs2Node { size: size, big: big })
+}
+
+/// Round a node size up to a 4-byte boundary (Rust roundup()).
+priv fn jffs2_roundup(size: u64) -> Option<u64> {
+    let rem: u64 = size % 4u64
+    if rem == 0u64 { return .Some(size) }
+    let add: u64 = 4u64 - rem
+    if size > 18446744073709551615u64 - add { return .None }
+    .Some(size + add)
+}
+
+/// Port of signatures/jffs2.rs jffs2_parser.
+pub fn sig_jffs2_parse(data: [u8], off: u64) -> Option<Hit> {
+    let MAX_PAGE_SIZE: u64 = 0x10000u64
+    let MIN_VALID_NODE_COUNT: u64 = 2u64
+
+    if off >= data.len() { return .None }
+
+    // Parse the first node header to establish endianness and start offset.
+    let .Some(first) = jffs2_parse_node(data, off) else { return .None }
+    let .Some(first_rounded) = jffs2_roundup(first.size) else { return .None }
+    if off > 18446744073709551615u64 - first_rounded { return .None }
+    let jffs2_eof: u64 = off + first_rounded
+
+    // Rust: if jffs2_eof < file_data.len()
+    if !(jffs2_eof < data.len()) { return .None }
+
+    let grep_offset: u64 = jffs2_eof
+    let node_count: u64 = 1u64
+
+    // Search for subsequent nodes using the first node's endianness magic.
+    let magic: Vec<u8> = if first.big {
+        jffs2_bytes([0x19u8, 0x85u8])
+    } else {
+        jffs2_bytes([0x85u8, 0x19u8])
+    }
+
+    // Manual overlapping scan equivalent to AhoCorasick over
+    // &file_data[grep_offset..] with a single two-byte pattern.
+    let pos: u64 = grep_offset
+    let stop: bool = false
+    while !stop && pos + 2u64 <= data.len() {
+        if data[pos] == magic[0u64] && data[pos + 1u64] == magic[1u64] {
+            let header_start: u64 = pos
+            // Skip false positives inside an already valid node's data.
+            if header_start >= jffs2_eof {
+                // Quit when the next candidate is too far past the known end.
+                if header_start - jffs2_eof > MAX_PAGE_SIZE {
+                    stop = true
+                } else if !has_bytes(data, header_start, 12u64) {
+                    // Rust breaks when the 12-byte header slice is out of bounds.
+                    stop = true
+                } else {
+                    match jffs2_parse_node(data, header_start) {
+                        .Some(node) => match jffs2_roundup(node.size) {
+                            .Some(rounded) => {
+                                if header_start > 18446744073709551615u64 - rounded {
+                                    stop = true
+                                } else {
+                                    node_count = node_count + 1u64
+                                    jffs2_eof = header_start + rounded
+                                }
+                            }
+                            .None => {}
+                        },
+                        .None => {}
+                    }
+                }
+            }
+        }
+        pos = pos + 1u64
+    }
+
+    if node_count <= MIN_VALID_NODE_COUNT { return .None }
+    if jffs2_eof < off { return .None }
+    let size: u64 = jffs2_eof - off
+    let endianness: str = if first.big { "big" } else { "little" }
+    let desc: str = "JFFS2 filesystem, ${endianness} endian, nodes: ${node_count}, total size: ${size} bytes"
+
+    .Some(Hit {
+        name: "jffs2",
+        offset: off,
+        size: size,
+        description: desc,
+        confidence: CONF_HIGH,
+    })
+}

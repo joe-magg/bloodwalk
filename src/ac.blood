@@ -1,0 +1,186 @@
+/// Aho-Corasick multi-pattern byte search for bwalk's scan engine.
+/// Pure data structure + search helpers (no needs/fails).
+///
+/// Build an automaton once from the full `Magic` list with `ac_build`; short
+/// magics are skipped here (they only match at fixed offsets and are handled
+/// separately by `scan`). Pattern indices in results are positions in the
+/// original `magics` slice.
+namespace bloodwalk
+
+/// One outgoing goto edge in the trie.
+@derive(Copy)
+pub struct AcEdge {
+    b: u8
+    to: u64
+}
+
+/// Built automaton as a dense DFA: `next[state * 256 + byte]` is the following
+/// state, with failure links already folded in. `out[state]` lists the patterns
+/// ending there, longest first (own patterns, then those of the failure state),
+/// which is the order the Rust `aho-corasick` crate reports them.
+pub struct AcState {
+    next: Vec<u32>
+    accepts: Vec<bool>
+    out: Vec<Vec<u64>>
+    pat_len: Vec<u64>
+}
+
+priv fn ac_edge_find(edges: [AcEdge], b: u8) -> Option<u64> {
+    for e in edges {
+        if e.b == b {
+            return .Some(e.to)
+        }
+    }
+    .None
+}
+
+/// Build an Aho-Corasick automaton over all non-short `Magic` patterns.
+/// `pat_len[pi]` is the pattern length for original pattern index `pi`
+/// (0 for skipped/empty patterns).
+pub fn ac_build(magics: [Magic]) -> AcState {
+    let goto: Vec<Vec<AcEdge>> = Vec.new<Vec<AcEdge>>()
+    let flink: Vec<u64> = Vec.new<u64>()
+    let out: Vec<Vec<u64>> = Vec.new<Vec<u64>>()
+    let pat_len: Vec<u64> = Vec.new<u64>()
+    goto.push(Vec.new<AcEdge>())
+    flink.push(0u64)
+    out.push(Vec.new<u64>())
+    let n: u64 = magics.len()
+    let z: u64 = 0
+    while z < n {
+        pat_len.push(0u64)
+        z = z + 1u64
+    }
+
+    // Insert every non-short, non-empty pattern into the trie.
+    let pi: u64 = 0
+    while pi < n {
+        let m: Magic = magics[pi].clone()
+        if m.short {
+            pi = pi + 1u64
+            continue
+        }
+        let pat: [u8] = m.pat.view_of()
+        if pat.len() == 0u64 {
+            pi = pi + 1u64
+            continue
+        }
+        pat_len[pi] = pat.len()
+        let s: u64 = 0
+        let j: u64 = 0
+        while j < pat.len() {
+            let b: u8 = pat[j]
+            let found = ac_edge_find(goto[s].view_of(), b)
+            match found {
+                .Some(nx) => { s = nx }
+                .None => {
+                    let ns: u64 = goto.len()
+                    goto.push(Vec.new<AcEdge>())
+                    flink.push(0u64)
+                    out.push(Vec.new<u64>())
+                    goto[s].push(AcEdge { b: b, to: ns })
+                    s = ns
+                }
+            }
+            j = j + 1u64
+        }
+        out[s].push(pi)
+        pi = pi + 1u64
+    }
+
+    let nstates: u64 = goto.len()
+
+    // BFS failure links; merge failure-state outputs so each state's output
+    // list is complete.
+    let q: Vec<u64> = Vec.new<u64>()
+    let qh: u64 = 0
+    for e in goto[0].view_of() {
+        let root_child: u64 = e.to
+        flink[root_child] = 0u64
+        q.push(root_child)
+    }
+    while qh < q.len() {
+        let r: u64 = q[qh]
+        qh = qh + 1u64
+        for e in goto[r].view_of() {
+            let b: u8 = e.b
+            let u: u64 = e.to
+            let mut_f: u64 = flink[r]
+            let target = ac_edge_find(goto[mut_f].view_of(), b)
+            loop {
+                match target {
+                    .Some(t) => { flink[u] = t; break }
+                    .None => {
+                        if mut_f == 0u64 {
+                            flink[u] = 0u64
+                            break
+                        }
+                        mut_f = flink[mut_f]
+                    }
+                }
+                // Recompute target for the next failure state.
+                target = ac_edge_find(goto[mut_f].view_of(), b)
+            }
+            let extra: Vec<u64> = Vec.new<u64>()
+            for p in out[flink[u]].view_of() {
+                extra.push(p)
+            }
+            for p in extra.view_of() {
+                out[u].push(p)
+            }
+            q.push(u)
+        }
+    }
+
+    // Fold failure links into a dense table. `q` is in BFS order, so a state's
+    // failure row is always complete before the state itself is filled.
+    let next: Vec<u32> = Vec.with_capacity<u32>(nstates * 256u64)
+    let k: u64 = 0u64
+    while k < nstates * 256u64 { next.push(0u32); k = k + 1u64 }
+    for e in goto[0].view_of() { next[e.b.to_u64()] = e.to.to_u32() }
+    for st in q.view_of() {
+        let row: u64 = st * 256u64
+        let frow: u64 = flink[st] * 256u64
+        let c: u64 = 0u64
+        while c < 256u64 { next[row + c] = next[frow + c]; c = c + 1u64 }
+        for e in goto[st].view_of() { next[row + e.b.to_u64()] = e.to.to_u32() }
+    }
+    let accepts: Vec<bool> = Vec.with_capacity<bool>(nstates)
+    for o in out.view_of() { accepts.push(o.len() > 0u64) }
+
+    AcState { next: next, accepts: accepts, out: out, pat_len: pat_len }
+}
+
+/// Run the automaton from byte `from` in state `node` to the next byte where at
+/// least one pattern ends. Returns that byte's index and the state reached, or
+/// `(data.len(), node)` when the input is exhausted.
+pub fn ac_advance(data: [u8], ac: AcState, from: u64, node: u64) -> (u64, u64) {
+    let i: u64 = from
+    let s: u64 = node
+    let n: u64 = data.len()
+    let next: [u32] = ac.next.view_of()
+    while i < n {
+        s = next[s * 256u64 + data[i].to_u64()].to_u64()
+        // Accepting states are flagged in a table rather than by asking
+        // `out[s].len()`, which would chase a pointer for every input byte.
+        if ac.accepts[s] { return (i, s) }
+        i = i + 1u64
+    }
+    (n, s)
+}
+
+/// All overlapping matches at offsets >= `from` as (match_offset, pattern
+/// index), in discovery order: by match end, then as listed in `out`.
+pub fn ac_find_all(data: [u8], ac: AcState, from: u64) -> Vec<(u64, u64)> {
+    let res: Vec<(u64, u64)> = Vec.new<(u64, u64)>()
+    let i: u64 = from
+    let node: u64 = 0u64
+    while i < data.len() {
+        let (at, reached): (u64, u64) = ac_advance(data, ac, i, node)
+        if at >= data.len() { break }
+        node = reached
+        i = at + 1u64
+        for pi in ac.out[node].view_of() { res.push((i - ac.pat_len[pi], pi)) }
+    }
+    res
+}

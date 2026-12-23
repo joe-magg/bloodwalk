@@ -1,0 +1,338 @@
+/// Tests for signatures/android_sparse.blood (self-contained fixtures built
+/// from the Android sparse spec header/chunk layout).
+namespace bloodwalk
+
+priv fn ast_put_u16le(mut buf: Vec<u8>, at: u64, v: u64) {
+    buf[at] = (v % 256u64).to_u8()
+    buf[at + 1u64] = ((v / 256u64) % 256u64).to_u8()
+}
+
+priv fn ast_put_u32le(mut buf: Vec<u8>, at: u64, v: u64) {
+    buf[at] = (v % 256u64).to_u8()
+    buf[at + 1u64] = ((v / 256u64) % 256u64).to_u8()
+    buf[at + 2u64] = ((v / 65536u64) % 256u64).to_u8()
+    buf[at + 3u64] = ((v / 16777216u64) % 256u64).to_u8()
+}
+
+/// 28-byte sparse header at `off` preceded by 0xAA prefix bytes.
+priv fn ast_header(off: u64, block_size: u64, block_count: u64, total_chunks: u64) -> Vec<u8> {
+    let buf: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < off {
+        buf.push(0xAAu8)
+        i = i + 1u64
+    }
+    let z: u64 = 0
+    while z < 28u64 {
+        buf.push(0u8)
+        z = z + 1u64
+    }
+    ast_put_u32le(mut buf, off, 0xED26FF3Au64)
+    ast_put_u16le(mut buf, off + 4u64, 1u64)   // major
+    ast_put_u16le(mut buf, off + 6u64, 0u64)   // minor
+    ast_put_u16le(mut buf, off + 8u64, 28u64)  // header_size
+    ast_put_u16le(mut buf, off + 10u64, 12u64) // chunk_header_size
+    ast_put_u32le(mut buf, off + 12u64, block_size)
+    ast_put_u32le(mut buf, off + 16u64, block_count)
+    ast_put_u32le(mut buf, off + 20u64, total_chunks)
+    ast_put_u32le(mut buf, off + 24u64, 0u64)  // checksum unchecked
+    buf
+}
+
+priv fn ast_append_chunk(mut buf: Vec<u8>, chunk_type: u64, reserved: u64,
+        blocks: u64, total_size: u64) {
+    let base: u64 = buf.len()
+    let i: u64 = 0
+    while i < 12u64 {
+        buf.push(0u8)
+        i = i + 1u64
+    }
+    ast_put_u16le(mut buf, base, chunk_type)
+    ast_put_u16le(mut buf, base + 2u64, reserved)
+    ast_put_u32le(mut buf, base + 4u64, blocks)
+    ast_put_u32le(mut buf, base + 8u64, total_size)
+}
+
+priv fn ast_append_zeros(mut buf: Vec<u8>, n: u64) {
+    let i: u64 = 0
+    while i < n {
+        buf.push(0u8)
+        i = i + 1u64
+    }
+}
+
+/// Minimal valid sparse image: one DONT_CARE chunk (40 bytes total).
+priv fn ast_valid_dont_care(off: u64) -> Vec<u8> {
+    let buf: Vec<u8> = ast_header(off, 4u64, 1u64, 1u64)
+    ast_append_chunk(mut buf, 0xCAC3u64, 0u64, 1u64, 12u64)
+    buf
+}
+
+test "android_sparse registers 3A FF 26 ED magic" {
+    let ms: Vec<Magic> = sig_android_sparse_magics()
+    assert ms.len() == 1u64
+    assert ms[0u64].name == "android_sparse"
+    assert ms[0u64].short == false
+    assert ms[0u64].magic_offset == 0u64
+    assert ms[0u64].pat.len() == 4u64
+    assert ms[0u64].pat[0u64] == 0x3Au8 && ms[0u64].pat[1u64] == 0xFFu8
+    assert ms[0u64].pat[2u64] == 0x26u8 && ms[0u64].pat[3u64] == 0xEDu8
+}
+
+test "valid minimal sparse image at nonzero offset validates chunk walk" {
+    let off: u64 = 8u64
+    let buf: Vec<u8> = ast_valid_dont_care(off)
+    assert buf.len() == off + 40u64
+    match sig_android_sparse_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.name == "android_sparse"
+            assert h.offset == off
+            assert h.size == 40u64
+            assert h.confidence == CONF_HIGH
+            assert h.description == "Android sparse image, version 1.0, header size: 28, block size: 4, chunk count: 1, total size: 40 bytes"
+        }
+        .None => { assert false }
+    }
+}
+
+test "valid RAW, FILL and CRC chunks are accepted with expected sizes" {
+    // RAW: 2 blocks * 4 bytes = 8-byte payload; chunk total = 12 + 8 = 20.
+    let off: u64 = 5u64
+    let raw: Vec<u8> = ast_header(off, 4u64, 2u64, 1u64)
+    ast_append_chunk(mut raw, 0xCAC1u64, 0u64, 2u64, 20u64)
+    ast_append_zeros(mut raw, 8u64)
+    match sig_android_sparse_parse(raw.view_of(), off) {
+        .Some(h) => {
+            assert h.size == 48u64
+            assert h.description == "Android sparse image, version 1.0, header size: 28, block size: 4, chunk count: 1, total size: 48 bytes"
+        }
+        .None => { assert false }
+    }
+
+    // FILL: data_size must be 4; chunk total = 12 + 4 = 16.
+    let off2: u64 = 3u64
+    let fill: Vec<u8> = ast_header(off2, 8u64, 1u64, 1u64)
+    ast_append_chunk(mut fill, 0xCAC2u64, 0u64, 1u64, 16u64)
+    ast_append_zeros(mut fill, 4u64)
+    match sig_android_sparse_parse(fill.view_of(), off2) {
+        .Some(h) => {
+            assert h.size == 44u64
+            assert h.description == "Android sparse image, version 1.0, header size: 28, block size: 8, chunk count: 1, total size: 44 bytes"
+        }
+        .None => { assert false }
+    }
+
+    // CRC: data_size must be 4; chunk total = 12 + 4 = 16.
+    let off3: u64 = 7u64
+    let crc: Vec<u8> = ast_header(off3, 4u64, 0u64, 1u64)
+    ast_append_chunk(mut crc, 0xCAC4u64, 0u64, 0u64, 16u64)
+    ast_append_zeros(mut crc, 4u64)
+    match sig_android_sparse_parse(crc.view_of(), off3) {
+        .Some(h) => {
+            assert h.size == 44u64
+            assert h.description == "Android sparse image, version 1.0, header size: 28, block size: 4, chunk count: 1, total size: 44 bytes"
+        }
+        .None => { assert false }
+    }
+}
+
+test "sparse image with zero chunks succeeds with header-only size" {
+    let off: u64 = 6u64
+    let buf: Vec<u8> = ast_header(off, 4u64, 0u64, 0u64)
+    match sig_android_sparse_parse(buf.view_of(), off) {
+        .Some(h) => {
+            assert h.size == 28u64
+            assert h.confidence == CONF_HIGH
+            assert h.description == "Android sparse image, version 1.0, header size: 28, block size: 4, chunk count: 0, total size: 28 bytes"
+        }
+        .None => { assert false }
+    }
+}
+
+test "android_sparse rejects invalid headers" {
+    let off: u64 = 8u64
+
+    // Wrong magic.
+    let b: Vec<u8> = ast_valid_dont_care(off)
+    b[off] = 0x00u8
+    assert sig_android_sparse_parse(b.view_of(), off) is .None
+
+    // Version checks.
+    let bmaj: Vec<u8> = ast_valid_dont_care(off)
+    ast_put_u16le(mut bmaj, off + 4u64, 2u64)
+    assert sig_android_sparse_parse(bmaj.view_of(), off) is .None
+    let bmin: Vec<u8> = ast_valid_dont_care(off)
+    ast_put_u16le(mut bmin, off + 6u64, 1u64)
+    assert sig_android_sparse_parse(bmin.view_of(), off) is .None
+
+    // Header sizes.
+    let bhs: Vec<u8> = ast_valid_dont_care(off)
+    ast_put_u16le(mut bhs, off + 8u64, 27u64)
+    assert sig_android_sparse_parse(bhs.view_of(), off) is .None
+    let bch: Vec<u8> = ast_valid_dont_care(off)
+    ast_put_u16le(mut bch, off + 10u64, 11u64)
+    assert sig_android_sparse_parse(bch.view_of(), off) is .None
+
+    // Block size must be 4-byte aligned.
+    let bbs: Vec<u8> = ast_valid_dont_care(off)
+    ast_put_u32le(mut bbs, off + 12u64, 6u64)
+    assert sig_android_sparse_parse(bbs.view_of(), off) is .None
+
+    // Truncated header (27 bytes).
+    let full: Vec<u8> = ast_valid_dont_care(off)
+    let sub: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < off + 27u64 {
+        sub.push(full[i])
+        i = i + 1u64
+    }
+    assert sig_android_sparse_parse(sub.view_of(), off) is .None
+
+    // 3.1.0 has no cap on declared unsparsed size: a huge block_size and
+    // block_count with a matching single DONT_CARE chunk is accepted.
+    let huge: Vec<u8> = ast_header(off, 4294967292u64, 4294967292u64, 1u64)
+    ast_append_chunk(mut huge, 0xCAC3u64, 0u64, 1u64, 12u64)
+    match sig_android_sparse_parse(huge.view_of(), off) {
+        .Some(h) => {
+            assert h.size == 40u64
+            assert h.description == "Android sparse image, version 1.0, header size: 28, block size: 4294967292, chunk count: 1, total size: 40 bytes"
+        }
+        .None => assert false
+    }
+    let big: Vec<u8> = ast_header(off, 65536u64, 4294967295u64, 1u64)
+    ast_append_chunk(mut big, 0xCAC3u64, 0u64, 1u64, 12u64)
+    match sig_android_sparse_parse(big.view_of(), off) {
+        .Some(h) => {
+            assert h.size == 40u64
+            assert h.description == "Android sparse image, version 1.0, header size: 28, block size: 65536, chunk count: 1, total size: 40 bytes"
+        }
+        .None => assert false
+    }
+}
+
+test "android_sparse rejects malformed chunk headers and chunk-count mismatch" {
+    let off: u64 = 8u64
+
+    // Reserved field must be zero.
+    let b: Vec<u8> = ast_valid_dont_care(off)
+    ast_put_u16le(mut b, off + 28u64 + 2u64, 1u64)
+    assert sig_android_sparse_parse(b.view_of(), off) is .None
+
+    // Unknown chunk type.
+    let bt: Vec<u8> = ast_valid_dont_care(off)
+    ast_put_u16le(mut bt, off + 28u64, 0xCAC5u64)
+    assert sig_android_sparse_parse(bt.view_of(), off) is .None
+
+    // total_chunks mismatch (header says 2, only one valid chunk).
+    let mis: Vec<u8> = ast_header(off, 4u64, 1u64, 2u64)
+    ast_append_chunk(mut mis, 0xCAC3u64, 0u64, 1u64, 12u64)
+    assert sig_android_sparse_parse(mis.view_of(), off) is .None
+
+    // Truncated chunk header.
+    let trunc: Vec<u8> = ast_header(off, 4u64, 1u64, 1u64)
+    ast_append_zeros(mut trunc, 11u64)
+    assert sig_android_sparse_parse(trunc.view_of(), off) is .None
+}
+
+test "android_sparse 3.1.0 dry run ignores chunk payload rules" {
+    let off: u64 = 8u64
+
+    // total_size 11 is accepted by release Rust: header+data_size wraps and
+    // the walk advances by total_size (11), reporting size 39.
+    let bu: Vec<u8> = ast_valid_dont_care(off)
+    ast_put_u32le(mut bu, off + 28u64 + 8u64, 11u64)
+    match sig_android_sparse_parse(bu.view_of(), off) {
+        .Some(h) => {
+            assert h.size == 39u64
+            assert h.description == "Android sparse image, version 1.0, header size: 28, block size: 4, chunk count: 1, total size: 39 bytes"
+        }
+        .None => assert false
+    }
+    // total_size 0 advances by zero and reports header-only size 28.
+    let z: Vec<u8> = ast_valid_dont_care(off)
+    ast_put_u32le(mut z, off + 28u64 + 8u64, 0u64)
+    match sig_android_sparse_parse(z.view_of(), off) {
+        .Some(h) => assert h.size == 28u64,
+        .None => assert false,
+    }
+
+    // FILL with data_size 0 (total_size 12) is accepted.
+    let f0: Vec<u8> = ast_header(off, 4u64, 1u64, 1u64)
+    ast_append_chunk(mut f0, 0xCAC2u64, 0u64, 1u64, 12u64)
+    assert sig_android_sparse_parse(f0.view_of(), off) is .Some { .. }
+    // FILL with data_size 8 (total_size 20) is accepted.
+    let f8: Vec<u8> = ast_header(off, 4u64, 1u64, 1u64)
+    ast_append_chunk(mut f8, 0xCAC2u64, 0u64, 1u64, 20u64)
+    ast_append_zeros(mut f8, 8u64)
+    assert sig_android_sparse_parse(f8.view_of(), off) is .Some { .. }
+
+    // DONT_CARE with extra payload (data_size 4) is accepted.
+    let dc: Vec<u8> = ast_header(off, 4u64, 1u64, 1u64)
+    ast_append_chunk(mut dc, 0xCAC3u64, 0u64, 1u64, 16u64)
+    ast_append_zeros(mut dc, 4u64)
+    assert sig_android_sparse_parse(dc.view_of(), off) is .Some { .. }
+
+    // CRC with data_size 0 (total_size 12) is accepted.
+    let crc: Vec<u8> = ast_header(off, 4u64, 0u64, 1u64)
+    ast_append_chunk(mut crc, 0xCAC4u64, 0u64, 0u64, 12u64)
+    assert sig_android_sparse_parse(crc.view_of(), off) is .Some { .. }
+
+    // Chunk output_block_count exceeding header block_count is ignored.
+    let over: Vec<u8> = ast_header(off, 4u64, 1u64, 1u64)
+    ast_append_chunk(mut over, 0xCAC3u64, 0u64, 2u64, 12u64)
+    assert sig_android_sparse_parse(over.view_of(), off) is .Some { .. }
+
+    // RAW payload length is not compared with output_block_count*block_size.
+    let rawbad: Vec<u8> = ast_header(off, 4u64, 2u64, 1u64)
+    ast_append_chunk(mut rawbad, 0xCAC1u64, 0u64, 2u64, 16u64)
+    ast_append_zeros(mut rawbad, 4u64)
+    assert sig_android_sparse_parse(rawbad.view_of(), off) is .Some { .. }
+}
+
+test "android_sparse truncation prefixes and garbage never trap" {
+    let off: u64 = 8u64
+    let buf: Vec<u8> = ast_valid_dont_care(off)
+    let n: u64 = buf.len()
+    let i: u64 = 0
+    while i <= n {
+        let sub: Vec<u8> = Vec.new<u8>()
+        let j: u64 = 0
+        while j < i {
+            sub.push(buf[j])
+            j = j + 1u64
+        }
+        match sig_android_sparse_parse(sub.view_of(), off) {
+            .Some(h) => {
+                assert i == n
+                assert h.size == 40u64
+            }
+            .None => {}
+        }
+        assert sig_android_sparse_parse(sub.view_of(), 0u64) is .None
+        assert sig_android_sparse_parse(sub.view_of(), n + 100u64) is .None
+        i = i + 1u64
+    }
+
+    let plen: u64 = 0
+    while plen <= 32u64 {
+        let b: Vec<u8> = ast_valid_dont_care(plen)
+        match sig_android_sparse_parse(b.view_of(), plen) {
+            .Some(h) => {
+                assert h.offset == plen
+                assert h.size == 40u64
+            }
+            .None => { assert false }
+        }
+        plen = plen + 1u64
+    }
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0
+    while k < 128u64 {
+        g.push(((k * 37u64 + 11u64) % 256u64).to_u8())
+        k = k + 1u64
+    }
+    assert sig_android_sparse_parse(g.view_of(), 0u64) is .None
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_android_sparse_parse(empty.view_of(), 0u64) is .None
+}

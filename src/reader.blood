@@ -1,0 +1,192 @@
+/// Bounds-checked byte reader helpers shared by all signature parsers.
+/// Port of the Rust `structures::common::parse` integer types (u8/u16/u24/
+/// u32/u64, both endiannesses) plus CRC32/adler32 checksums. Every getter
+/// returns Option: None = out of bounds (parser rejects the candidate).
+namespace bloodwalk
+
+pub fn has_bytes(data: [u8], off: u64, n: u64) -> bool {
+    off <= data.len() && n <= data.len() - off
+}
+
+pub fn get_u8(data: [u8], off: u64) -> Option<u8> {
+    if off < data.len() { .Some(data[off]) } else { .None }
+}
+
+pub fn get_u16le(data: [u8], off: u64) -> Option<u64> {
+    if !has_bytes(data, off, 2) { return .None }
+    .Some(data[off].to_u64() + data[off + 1u64].to_u64() * 256u64)
+}
+
+pub fn get_u16be(data: [u8], off: u64) -> Option<u64> {
+    if !has_bytes(data, off, 2) { return .None }
+    .Some(data[off].to_u64() * 256u64 + data[off + 1u64].to_u64())
+}
+
+pub fn get_u24le(data: [u8], off: u64) -> Option<u64> {
+    if !has_bytes(data, off, 3) { return .None }
+    .Some(data[off].to_u64() + data[off + 1u64].to_u64() * 256u64
+        + data[off + 2u64].to_u64() * 65536u64)
+}
+
+pub fn get_u24be(data: [u8], off: u64) -> Option<u64> {
+    if !has_bytes(data, off, 3) { return .None }
+    .Some(data[off].to_u64() * 65536u64 + data[off + 1u64].to_u64() * 256u64
+        + data[off + 2u64].to_u64())
+}
+
+pub fn get_u32le(data: [u8], off: u64) -> Option<u64> {
+    if !has_bytes(data, off, 4) { return .None }
+    .Some(data[off].to_u64() + data[off + 1u64].to_u64() * 256u64
+        + data[off + 2u64].to_u64() * 65536u64
+        + data[off + 3u64].to_u64() * 16777216u64)
+}
+
+pub fn get_u32be(data: [u8], off: u64) -> Option<u64> {
+    if !has_bytes(data, off, 4) { return .None }
+    .Some(data[off].to_u64() * 16777216u64 + data[off + 1u64].to_u64() * 65536u64
+        + data[off + 2u64].to_u64() * 256u64 + data[off + 3u64].to_u64())
+}
+
+pub fn get_u64le(data: [u8], off: u64) -> Option<u64> {
+    if !has_bytes(data, off, 8) { return .None }
+    let v: u64 = 0
+    let i: u64 = 0
+    while i < 8u64 {
+        v = v + data[off + i].to_u64() * pow256(i)
+        i = i + 1u64
+    }
+    .Some(v)
+}
+
+pub fn get_u64be(data: [u8], off: u64) -> Option<u64> {
+    if !has_bytes(data, off, 8) { return .None }
+    let v: u64 = 0
+    let i: u64 = 0
+    while i < 8u64 {
+        v = v * 256u64 + data[off + i].to_u64()
+        i = i + 1u64
+    }
+    .Some(v)
+}
+
+priv fn pow256(i: u64) -> u64 {
+    let v: u64 = 1
+    let n: u64 = i
+    while n > 0u64 {
+        v = v * 256u64
+        n = n - 1u64
+    }
+    v
+}
+
+/// True if `pat` occurs at `off` (and fits entirely).
+pub fn starts_with(data: [u8], off: u64, pat: [u8]) -> bool {
+    has_bytes(data, off, pat.len()) && data[off..off + pat.len()] == pat
+}
+
+/// Offset of the first `pat` at or after `from`. Parsers that search forward
+/// must use this: rejected candidates repeat the search, so a byte-by-byte
+/// loop makes scanning a file full of them very slow.
+pub fn find_from(data: [u8], from: u64, pat: [u8]) -> Option<u64> {
+    if from >= data.len() || pat.len() == 0u64 || pat.len() > data.len() - from { return .None }
+    let at: u64 = std.bytes.find(data, from, data.len(), pat)
+    if at == data.len() { .None } else { .Some(at) }
+}
+
+/// Read a NUL-terminated string at `off`; stops at NUL, NUL is excluded.
+/// Non-UTF8 bytes terminate the string early (descriptions are display text).
+pub fn cstring(data: [u8], off: u64, max: u64) -> str {
+    if off >= data.len() { return "" }
+    let stop: u64 = if max < data.len() - off { off + max } else { data.len() }
+    let end: u64 = std.bytes.find_byte(data, off, stop, 0u8)
+    try { std.text.from_utf8_slice(data[off..end])? } catch { std.Malformed { .. } => "" }
+}
+
+/// CRC32 (IEEE, init 0 — matching Binwalk `common::crc32` which uses crc32_v2
+/// with initial value 0, i.e. standard zlib crc32 semantics on the bytes).
+pub fn crc32(data: [u8], off: u64, n: u64) -> u64 {
+    if !has_bytes(data, off, n) { return 0 }
+    let crc: u64 = 4294967295u64
+    let i: u64 = 0
+    while i < n {
+        crc = crc ^ data[off + i].to_u64()
+        let k: u64 = 0
+        while k < 8u64 {
+            if crc & 1u64 == 1u64 { crc = (crc / 2u64) ^ 3988292384u64 } else { crc = crc / 2u64 }
+            k = k + 1u64
+        }
+        i = i + 1u64
+    }
+    crc ^ 4294967295u64
+}
+
+/// Adler32 (mod 65521), matching the `adler32` crate semantics.
+pub fn adler32(data: [u8], off: u64, n: u64) -> u64 {
+    if !has_bytes(data, off, n) { return 1 }
+    let a: u64 = 1
+    let b: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        a = (a + data[off + i].to_u64()) % 65521u64
+        b = (b + a) % 65521u64
+        i = i + 1u64
+    }
+    b * 65536u64 + a
+}
+
+/// Format an epoch timestamp the way Binwalk's `epoch_to_string` does:
+/// `%Y-%m-%d %H:%M:%S` in UTC; empty string if out of representable range.
+pub fn epoch_str(epoch: u64) -> str {
+    if epoch > 253402300799u64 { return "" }
+    let days: u64 = epoch / 86400u64
+    let secs: u64 = epoch % 86400u64
+    let (y, m, d) = civil_from_days(days)
+    let hh: u64 = secs / 3600u64
+    let mm: u64 = (secs % 3600u64) / 60u64
+    let ss: u64 = secs % 60u64
+    "${pad4(y)}-${pad2(m)}-${pad2(d)} ${pad2(hh)}:${pad2(mm)}:${pad2(ss)}"
+}
+
+priv fn civil_from_days(z_in: u64) -> (u64, u64, u64) {
+    // Howard Hinnant's civil_from_days, shifted so day 0 = 1970-01-01.
+    let z: i64 = z_in.to_i64() + 719468i64
+    let era: i64 = if z >= 0i64 { z } else { z - 146096i64 } / 146097i64
+    let doe: i64 = z - era * 146097i64
+    let yoe: i64 = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
+    let y: i64 = yoe + era * 400i64
+    let doy: i64 = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+    let mp: i64 = (5i64 * doy + 2i64) / 153i64
+    let d: i64 = doy - (153i64 * mp + 2i64) / 5i64 + 1i64
+    let m: i64 = if mp < 10i64 { mp + 3i64 } else { mp - 9i64 }
+    let y_adj: i64 = if m <= 2i64 { y + 1i64 } else { y }
+    (y_adj.to_u64(), m.to_u64(), d.to_u64())
+}
+
+priv fn pad2(v: u64) -> str {
+    if v < 10u64 { "0${v}" } else { "${v}" }
+}
+
+priv fn pad4(v: u64) -> str {
+    if v < 10u64 { "000${v}" }
+    else if v < 100u64 { "00${v}" }
+    else if v < 1000u64 { "0${v}" }
+    else { "${v}" }
+}
+
+/// Rust `str::trim`: strips Unicode whitespace, where Blood's `.trim()` only
+/// strips ASCII.
+pub fn trim_unicode(s: str) -> str {
+    let start: u64 = 0u64
+    while start < s.len() {
+        let d = std.text.decode_char(s, start)
+        if !std.text.is_whitespace(d.c) { break }
+        start = start + d.len
+    }
+    let end: u64 = s.len()
+    while end > start {
+        let at: u64 = std.text.char_start_before(s, end)
+        if !std.text.is_whitespace(std.text.decode_char(s, at).c) { break }
+        end = at
+    }
+    s[start..end].clone()
+}

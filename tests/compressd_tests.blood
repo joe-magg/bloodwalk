@@ -1,0 +1,103 @@
+/// Tests for the compress'd signature parser (port of binwalk compressd.rs).
+namespace bloodwalk
+
+priv fn compressd_t_push(mut v: Vec<u8>, bytes: Vec<u8>) {
+    for b in bytes.view_of() {
+        v.push(b)
+    }
+}
+
+test "compressd: magic registers 1f 9d 90 as a short signature at offset 0" {
+    let ms: Vec<Magic> = sig_compressd_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "compressd"
+    assert m.short == true
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 3u64
+    assert m.pat[0u64] == 0x1fu8
+    assert m.pat[1u64] == 0x9du8
+    assert m.pat[2u64] == 0x90u8
+}
+
+test "compressd: valid magic at nonzero offset parses with size 0 and low confidence" {
+    let v: Vec<u8> = Vec.new<u8>()
+    compressd_t_push(mut v, [0x00u8, 0xffu8])
+    compressd_t_push(mut v, [0x1fu8, 0x9du8, 0x90u8])
+    compressd_t_push(mut v, [0x12u8, 0x34u8, 0x56u8])
+    let hit = sig_compressd_parse(v.view_of(), 2u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.name == "compressd"
+    assert h.offset == 2u64
+    assert h.size == 0u64
+    assert h.description == "compress'd data"
+    assert h.confidence == CONF_LOW
+}
+
+test "compressd: offset 0 raises confidence to medium" {
+    let v: Vec<u8> = Vec.new<u8>()
+    compressd_t_push(mut v, [0x1fu8, 0x9du8, 0x90u8])
+    let hit = sig_compressd_parse(v.view_of(), 0u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.offset == 0u64
+    assert h.size == 0u64
+    assert h.description == "compress'd data"
+    assert h.confidence == CONF_MED
+}
+
+test "compressd: Rust ignores all bytes, including non-magic direct calls" {
+    // Any trailing bytes (even garbage) are accepted: Rust never inspects them.
+    let v: Vec<u8> = Vec.new<u8>()
+    compressd_t_push(mut v, [0x1fu8, 0x9du8, 0x90u8])
+    compressd_t_push(mut v, [0x00u8, 0x00u8, 0xffu8, 0xffu8, 0x01u8])
+    let hit = sig_compressd_parse(v.view_of(), 0u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.confidence == CONF_MED
+
+    // Rust's parser never inspects the bytes or bounds: any direct call succeeds.
+    let bad: Vec<u8> = Vec.new<u8>()
+    compressd_t_push(mut bad, [0x1fu8, 0x9du8, 0x91u8])
+    let .Some(bh) = sig_compressd_parse(bad.view_of(), 0u64) else { assert false; return }
+    assert bh.confidence == CONF_MED
+
+    let short: Vec<u8> = Vec.new<u8>()
+    compressd_t_push(mut short, [0x1fu8, 0x9du8])
+    let .Some(sh) = sig_compressd_parse(short.view_of(), 0u64) else { assert false; return }
+    assert sh.confidence == CONF_MED
+
+    let empty: Vec<u8> = Vec.new<u8>()
+    let .Some(eh) = sig_compressd_parse(empty.view_of(), 0u64) else { assert false; return }
+    assert eh.confidence == CONF_MED
+    let .Some(oh) = sig_compressd_parse(empty.view_of(), 100u64) else { assert false; return }
+    assert oh.confidence == CONF_LOW
+    let .Some(fh) = sig_compressd_parse(v.view_of(), 0xffffffffffffffffu64) else { assert false; return }
+    assert fh.confidence == CONF_LOW
+}
+
+test "compressd: garbage and every prefix truncation never trap" {
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 32u64 {
+        g.push(((i * 37u64 + 11u64) % 256u64).to_u8())
+        i = i + 1u64
+    }
+    let .Some(gh0) = sig_compressd_parse(g.view_of(), 0u64) else { assert false; return }
+    assert gh0.confidence == CONF_MED
+    let .Some(gh5) = sig_compressd_parse(g.view_of(), 5u64) else { assert false; return }
+    assert gh5.confidence == CONF_LOW
+
+    let full: Vec<u8> = Vec.new<u8>()
+    compressd_t_push(mut full, [0xaa, 0xbb])
+    compressd_t_push(mut full, [0x1fu8, 0x9du8, 0x90u8])
+    compressd_t_push(mut full, [0x77u8, 0x88u8])
+    let n: u64 = 0
+    while n <= full.len() {
+        let slice = full.view_of()[0u64..n]
+        let r: Option<Hit> = sig_compressd_parse(slice, 2u64)
+        let .Some(h) = r else { assert false; return }
+        assert h.offset == 2u64
+        assert h.size == 0u64
+        assert h.confidence == CONF_LOW
+        n = n + 1u64
+    }
+}

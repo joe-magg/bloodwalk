@@ -1,0 +1,40 @@
+/// Shared types for bwalk: a port of Binwalk's `SignatureResult` and
+/// `Signature` definitions (src/signatures/common.rs).
+namespace bloodwalk
+
+pub const CONF_LOW: u64 = 0
+pub const CONF_MED: u64 = 128
+pub const CONF_HIGH: u64 = 250
+
+/// One validated signature hit. `size == 0` means "unknown; extends to the
+/// next medium+ hit or EOF" (filled in by the scan post-pass), matching
+/// Binwalk semantics.
+pub struct Hit {
+    name: str
+    offset: u64
+    size: u64
+    description: str
+    confidence: u64
+    /// Port of `extraction_declined`: the parser opts this hit out of `-e`
+    /// (typically because the hit *is* the whole file, so extracting it
+    /// would only produce a copy and recurse forever).
+    declined: bool = false
+}
+
+/// One magic byte pattern belonging to a named signature.
+/// `short` patterns only match at `magic_offset` from the start of file.
+pub struct Magic {
+    name: str
+    pat: Vec<u8>
+    short: bool
+    magic_offset: u64
+}
+
+/// Result of an extraction attempt (port of `ExtractionResult` fields
+/// that the CLI displays). `size` = total consumed size when known.
+pub struct ExtrResult {
+    success: bool
+    size: u64
+    out_dir: str
+    do_not_recurse: bool
+}

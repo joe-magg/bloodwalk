@@ -1,0 +1,116 @@
+/// CramFS: port of binwalk signatures/cramfs.rs and structures/cramfs.rs.
+/// The registered magic is the endian-agnostic 16-byte signature string
+/// "Compressed ROMFS" found at offset 16 in the 48-byte CramFS superblock.
+/// Rust parses flags, future, fsid/edition, block_count and file_count but
+/// only validates magic, size > 48, image bounds and the CRC (which lowers
+/// confidence rather than rejecting); flags/future/namesize are not checked.
+namespace bloodwalk
+
+@derive(Copy)
+priv struct CramfsHeader {
+    size: u64
+    checksum: u64
+    file_count: u64
+    big_endian: bool
+}
+
+priv fn cramfs_bytes_of(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+pub fn sig_cramfs_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("cramfs", cramfs_bytes_of([
+        0x43u8, 0x6fu8, 0x6du8, 0x70u8, 0x72u8, 0x65u8, 0x73u8, 0x73u8,
+        0x65u8, 0x64u8, 0x20u8, 0x52u8, 0x4fu8, 0x4du8, 0x46u8, 0x53u8,
+    ])))
+    t
+}
+
+/// Port of structures/cramfs.rs parse_cramfs_header.
+priv fn cramfs_parse_header(data: [u8], base: u64) -> Option<CramfsHeader> {
+    // 4+4+4+4+8+8+4+4+4+4 = 48 byte superblock structure.
+    if !has_bytes(data, base, 48u64) { return .None }
+
+    let .Some(magic_le) = get_u32le(data, base) else { return .None }
+    let big_endian: bool = false
+    if magic_le == 0x28cd3d45u64 {
+        big_endian = false
+    } else if magic_le == 0x453dcd28u64 {
+        big_endian = true
+    } else {
+        return .None
+    }
+
+    let size: u64 = 0
+    let checksum: u64 = 0
+    let file_count: u64 = 0
+    if big_endian {
+        let .Some(sz) = get_u32be(data, base + 4u64) else { return .None }
+        let .Some(crc) = get_u32be(data, base + 32u64) else { return .None }
+        let .Some(fc) = get_u32be(data, base + 44u64) else { return .None }
+        size = sz
+        checksum = crc
+        file_count = fc
+    } else {
+        let .Some(sz) = get_u32le(data, base + 4u64) else { return .None }
+        let .Some(crc) = get_u32le(data, base + 32u64) else { return .None }
+        let .Some(fc) = get_u32le(data, base + 44u64) else { return .None }
+        size = sz
+        checksum = crc
+        file_count = fc
+    }
+
+    // Reported image size must be larger than the superblock structure.
+    if size <= 48u64 { return .None }
+
+    .Some(CramfsHeader {
+        size: size,
+        checksum: checksum,
+        file_count: file_count,
+        big_endian: big_endian,
+    })
+}
+
+/// CRC32 of the CramFS image with the 4-byte checksum field (bytes 32..35)
+/// zeroed, matching the copy-and-NULL loop in the Rust parser.
+priv fn cramfs_image_crc32(data: [u8], base: u64, size: u64) -> u64 {
+    let img: Vec<u8> = Vec.with_capacity<u8>(size)
+    let i: u64 = 0
+    while i < size {
+        if i >= 32u64 && i < 36u64 {
+            img.push(0u8)
+        } else {
+            let .Some(b) = get_u8(data, base + i) else { return 0u64 }
+            img.push(b)
+        }
+        i = i + 1u64
+    }
+    crc32(img.view_of(), 0u64, size)
+}
+
+pub fn sig_cramfs_parse(data: [u8], off: u64) -> Option<Hit> {
+    // Magic string sits 16 bytes into the superblock.
+    if off < 16u64 { return .None }
+    let base: u64 = off - 16u64
+
+    let .Some(header) = cramfs_parse_header(data, base) else { return .None }
+    let size: u64 = header.size
+    if !has_bytes(data, base, size) { return .None }
+
+    let calc_crc: u64 = cramfs_image_crc32(data, base, size)
+    let crc_bad: bool = calc_crc != header.checksum
+    let endian: str = if header.big_endian { "big" } else { "little" }
+    let suffix: str = if crc_bad { " (checksum error)" } else { "" }
+    let confidence: u64 = if crc_bad { CONF_MED } else { CONF_HIGH }
+    let file_count: u64 = header.file_count
+
+    let desc: str = "CramFS filesystem, ${endian} endian, ${file_count} files, total size: ${size} bytes${suffix}"
+    .Some(Hit {
+        name: "cramfs",
+        offset: base,
+        size: size,
+        description: desc,
+        confidence: confidence,
+    })
+}

@@ -1,0 +1,89 @@
+/// APFS: port of binwalk signatures/apfs.rs (+ structures/apfs.rs).
+///
+/// Registration in Binwalk magic.rs: `apfs`, short=false, magic_offset=0,
+/// magic "NXSB" (which lives at +0x20 from the start of the APFS image).
+/// The scanner reports the magic match offset; the parser rewinds by 0x20.
+///
+/// Validation mirrors `parse_apfs_header` exactly:
+/// - The partial superblock (0x98 bytes starting at magic, i.e. 0xB8 bytes
+///   from the APFS start) must fit.
+/// - block_size != 0 and block_count != 0.
+/// - nx_features in {0,1,2,3}; nx_ro_compat_features == 0;
+///   nx_incompat_features in {0,1,2,3,0x100,0x101,0x102,0x103}.
+/// - nx_xp_test_type == 0.
+/// - ceil(nx_xp_max_file_systems / 512) in [1, 100] (equivalently the field
+///   is in [1, 51200]).
+/// No checksum is validated by Rust's parser.
+///
+/// Size is block_count * block_size (wrapping u64 multiply, so hostile values
+/// cannot trap). If that exceeds the available bytes from the APFS start by
+/// exactly one 512-byte MBR block, Rust subtracts the 512 bytes and appends
+/// " (truncated by 512 bytes)" to the description; otherwise the declared
+/// size is left unchanged. Description: "APple File System, block size: ...".
+/// Confidence: CONFIDENCE_MEDIUM.
+namespace bloodwalk
+
+priv fn sig_apfs_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+pub fn sig_apfs_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("apfs", sig_apfs_bytes([0x4eu8, 0x58u8, 0x53u8, 0x42u8])))
+    t
+}
+
+@overflow(wrap)
+priv fn sig_apfs_mul(a: u64, b: u64) -> u64 {
+    a * b
+}
+
+pub fn sig_apfs_parse(data: [u8], off: u64) -> Option<Hit> {
+    // Rust: if offset >= MAGIC_OFFSET { result.offset = offset - 0x20; ... }
+    if off < 0x20u64 { return .None }
+    if off > data.len() { return .None }
+    let start: u64 = off - 0x20u64
+
+    // Partial APFS header: fields from the magic at relative 0x20 through
+    // nx_xp_max_file_systems at relative 0xB4 (0x98 bytes from the magic).
+    if !has_bytes(data, off, 0x98u64) { return .None }
+
+    let .Some(block_size) = get_u32le(data, off + 4u64) else { return .None }
+    let .Some(block_count) = get_u64le(data, off + 8u64) else { return .None }
+    let .Some(nx_features) = get_u64le(data, off + 0x10u64) else { return .None }
+    let .Some(nx_ro_compat) = get_u64le(data, off + 0x18u64) else { return .None }
+    let .Some(nx_incompat) = get_u64le(data, off + 0x20u64) else { return .None }
+    let .Some(nx_xp_test_type) = get_u32le(data, off + 0x90u64) else { return .None }
+    let .Some(max_fs) = get_u32le(data, off + 0x94u64) else { return .None }
+
+    if block_size == 0u64 || block_count == 0u64 { return .None }
+    if nx_features > 3u64 { return .None }
+    if nx_ro_compat != 0u64 { return .None }
+    let incompat_ok: bool = nx_incompat == 0u64 || nx_incompat == 1u64
+        || nx_incompat == 2u64 || nx_incompat == 3u64
+        || nx_incompat == 0x100u64 || nx_incompat == 0x101u64
+        || nx_incompat == 0x102u64 || nx_incompat == 0x103u64
+    if !incompat_ok { return .None }
+    if nx_xp_test_type != 0u64 { return .None }
+
+    // Rust: ceil((max_file_systems as f32) / 512.0) in [1, 100].
+    if max_fs == 0u64 || max_fs > 51200u64 { return .None }
+
+    let size: u64 = sig_apfs_mul(block_size, block_count)
+    let available_data: u64 = data.len() - start
+    let trunc_msg: str = ""
+    if size > available_data {
+        let truncated_size: u64 = size - available_data
+        if truncated_size == 512u64 {
+            size = size - truncated_size
+            trunc_msg = " (truncated by 512 bytes)"
+        }
+    }
+
+    let desc: str = "APple File System, block size: ${block_size} bytes, block count: ${block_count}, total size: ${size} bytes${trunc_msg}"
+    .Some(Hit {
+        name: "apfs",
+        offset: start,
+        size: size,
+        description: desc,
+        confidence: CONF_MED,
+    })
+}

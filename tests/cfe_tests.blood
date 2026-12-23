@@ -1,0 +1,110 @@
+/// Tests for the CFE bootloader signature parser (signatures/cfe.blood).
+namespace bloodwalk
+
+priv fn cfe_t_buf(n: u64, fill: u8) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0
+    while i < n {
+        v.push(fill)
+        i = i + 1u64
+    }
+    v
+}
+
+priv fn cfe_t_magic() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let s: Vec<u8> = std.bytes.of_str("CFE1CFE1")
+    for b in s.view_of() { v.push(b) }
+    v
+}
+
+priv fn cfe_t_with_magic(prefix: u64) -> Vec<u8> {
+    let v: Vec<u8> = cfe_t_buf(prefix, 0xaau8)
+    for b in cfe_t_magic().view_of() { v.push(b) }
+    v
+}
+
+test "magics register CFE1CFE1 under name cfe" {
+    let ms: Vec<Magic> = sig_cfe_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0].clone()
+    assert m.name == "cfe"
+    assert !m.short
+    assert m.magic_offset == 0u64
+    let want: Vec<u8> = cfe_t_magic()
+    assert m.pat.len() == want.len()
+    let i: u64 = 0
+    while i < want.len() {
+        assert m.pat[i] == want[i]
+        i = i + 1u64
+    }
+}
+
+test "minimal CFE magic at nonzero offset reports magic-28 offset" {
+    let buf: Vec<u8> = cfe_t_with_magic(35u64)
+    match sig_cfe_parse(buf.view_of(), 35u64) {
+        .Some(h) => {
+            assert h.name == "cfe"
+            assert h.offset == 7u64
+            assert h.size == 0u64
+            assert h.description == "CFE bootloader"
+            assert h.confidence == CONF_LOW
+        }
+        .None => assert false
+    }
+}
+
+test "CFE magic at offset 28 reports offset 0 with medium confidence" {
+    let buf: Vec<u8> = cfe_t_with_magic(28u64)
+    match sig_cfe_parse(buf.view_of(), 28u64) {
+        .Some(h) => {
+            assert h.offset == 0u64
+            assert h.confidence == CONF_MED
+        }
+        .None => assert false
+    }
+    // Offsets below 28 are rejected.
+    assert sig_cfe_parse(buf.view_of(), 27u64) is .None
+}
+
+test "CFE bad magic, truncated, and garbage are rejected" {
+    let buf: Vec<u8> = cfe_t_with_magic(35u64)
+    let bad: Vec<u8> = buf.clone()
+    bad[35u64] = 0x44u8
+    assert sig_cfe_parse(bad.view_of(), 35u64) is .None
+
+    // Truncated magic.
+    let trunc: Vec<u8> = cfe_t_buf(35u64, 0u8)
+    let mt: Vec<u8> = cfe_t_magic()
+    let i: u64 = 0
+    while i < 4u64 {
+        trunc.push(mt[i])
+        i = i + 1u64
+    }
+    assert sig_cfe_parse(trunc.view_of(), 35u64) is .None
+
+    // Garbage of a plausible length.
+    let g: Vec<u8> = cfe_t_buf(80u64, 0x33u8)
+    assert sig_cfe_parse(g.view_of(), 40u64) is .None
+    assert sig_cfe_parse(g.view_of(), 1000u64) is .None
+}
+
+test "CFE prefix loop never traps" {
+    let full: Vec<u8> = cfe_t_with_magic(35u64)
+    let n: u64 = 0
+    while n <= full.len() {
+        let sub: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0
+        while i < n {
+            sub.push(full[i])
+            i = i + 1u64
+        }
+        let ok = match sig_cfe_parse(sub.view_of(), 35u64) {
+            .Some(h) => h.offset == 7u64 && h.size == 0u64,
+            .None => true,
+        }
+        assert ok
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}

@@ -1,0 +1,165 @@
+namespace bloodwalk
+
+priv fn iso_t_buf(n: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0
+    while i < n {
+        v.push(0u8)
+        i = i + 1u64
+    }
+    v
+}
+
+priv fn iso_t_put_u16le(mut v: Vec<u8>, off: u64, val: u64) {
+    v[off] = (val % 256u64).to_u8()
+    v[off + 1u64] = ((val / 256u64) % 256u64).to_u8()
+}
+
+priv fn iso_t_put_u32le(mut v: Vec<u8>, off: u64, val: u64) {
+    v[off] = (val % 256u64).to_u8()
+    v[off + 1u64] = ((val / 256u64) % 256u64).to_u8()
+    v[off + 2u64] = ((val / 65536u64) % 256u64).to_u8()
+    v[off + 3u64] = ((val / 16777216u64) % 256u64).to_u8()
+}
+
+/// Hand-built ISO at `base`: magic at base+32768, 68-byte partial volume
+/// descriptor at base+32840. Volume size 10 blocks * 2048 = 20480 bytes.
+priv fn iso_t_valid(base: u64) -> Vec<u8> {
+    let total_rel: u64 = 32908u64
+    let v: Vec<u8> = iso_t_buf(base + total_rel)
+    let i: u64 = 0
+    while i < base {
+        v[i] = 0xccu8
+        i = i + 1u64
+    }
+    let m: u64 = base + 32768u64
+    v[m] = 0x01u8
+    v[m + 1u64] = 0x43u8
+    v[m + 2u64] = 0x44u8
+    v[m + 3u64] = 0x30u8
+    v[m + 4u64] = 0x30u8
+    v[m + 5u64] = 0x31u8
+    v[m + 6u64] = 0x01u8
+    v[m + 7u64] = 0x00u8
+
+    let sb: u64 = base + 32840u64
+    // unused1..unused5 are zero.
+    iso_t_put_u32le(mut v, sb + 8u64, 10u64)
+    iso_t_put_u32le(mut v, sb + 12u64, 0x0a000000u64)
+    iso_t_put_u16le(mut v, sb + 48u64, 1u64)
+    iso_t_put_u16le(mut v, sb + 50u64, 0x0100u64)
+    iso_t_put_u16le(mut v, sb + 52u64, 1u64)
+    iso_t_put_u16le(mut v, sb + 54u64, 0x0100u64)
+    iso_t_put_u16le(mut v, sb + 56u64, 2048u64)
+    iso_t_put_u16le(mut v, sb + 58u64, 8u64)
+    iso_t_put_u32le(mut v, sb + 60u64, 8u64)
+    iso_t_put_u32le(mut v, sb + 64u64, 0x08000000u64)
+    v
+}
+
+test "iso9660 magic registration is non-short 8-byte pattern" {
+    let ms = sig_iso9660_magics()
+    assert ms.len() == 1u64
+    assert ms[0].name == "iso9660"
+    assert ms[0].short == false
+    assert ms[0].magic_offset == 0u64
+    assert ms[0].pat.len() == 8u64
+    assert ms[0].pat[0] == 0x01u8
+    assert ms[0].pat[1] == 0x43u8
+    assert ms[0].pat[6] == 0x01u8
+    assert ms[0].pat[7] == 0x00u8
+}
+
+test "iso9660 minimal valid volume at nonzero offset" {
+    let base: u64 = 3u64
+    let v: Vec<u8> = iso_t_valid(base)
+    let magic_off: u64 = base + 32768u64
+    match sig_iso9660_parse(v.view_of(), magic_off) {
+        .Some(h) => {
+            assert h.name == "iso9660"
+            assert h.offset == base
+            assert h.size == 20480u64
+            assert h.description == "ISO9660 primary volume, total size: 20480 bytes"
+            assert h.confidence == CONF_HIGH
+        }
+        .None => { assert false }
+    }
+}
+
+test "iso9660 rejects bad offsets, nonzero unused fields and mismatched pairs" {
+    let base: u64 = 3u64
+    let magic_off: u64 = base + 32768u64
+    let sb: u64 = base + 32840u64
+
+    // Magic offset below 32768 cannot map to an image start.
+    let v0: Vec<u8> = iso_t_valid(base)
+    assert sig_iso9660_parse(v0.view_of(), 32767u64) is .None
+    assert sig_iso9660_parse(v0.view_of(), 0u64) is .None
+
+    // Nonzero unused u64 field.
+    let v1: Vec<u8> = iso_t_valid(base)
+    iso_t_put_u32le(mut v1, sb, 1u64)
+    assert sig_iso9660_parse(v1.view_of(), magic_off) is .None
+
+    // Volume size LSB/MSB disagreement.
+    let v2: Vec<u8> = iso_t_valid(base)
+    iso_t_put_u32le(mut v2, sb + 8u64, 11u64)
+    assert sig_iso9660_parse(v2.view_of(), magic_off) is .None
+
+    // Set size MSB disagreement.
+    let v3: Vec<u8> = iso_t_valid(base)
+    iso_t_put_u16le(mut v3, sb + 50u64, 0x0200u64)
+    assert sig_iso9660_parse(v3.view_of(), magic_off) is .None
+
+    // Sequence number MSB disagreement.
+    let v4: Vec<u8> = iso_t_valid(base)
+    iso_t_put_u16le(mut v4, sb + 54u64, 0x0200u64)
+    assert sig_iso9660_parse(v4.view_of(), magic_off) is .None
+
+    // Block size MSB disagreement.
+    let v5: Vec<u8> = iso_t_valid(base)
+    iso_t_put_u16le(mut v5, sb + 58u64, 16u64)
+    assert sig_iso9660_parse(v5.view_of(), magic_off) is .None
+
+    // Path table size MSB disagreement.
+    let v6: Vec<u8> = iso_t_valid(base)
+    iso_t_put_u32le(mut v6, sb + 64u64, 0x09000000u64)
+    assert sig_iso9660_parse(v6.view_of(), magic_off) is .None
+
+    // Truncated descriptor (one byte short).
+    let v7: Vec<u8> = iso_t_valid(base)
+    let full: u64 = v7.len()
+    assert sig_iso9660_parse(v7.view_of()[0u64..full - 1u64], magic_off) is .None
+}
+
+test "iso9660 every truncated prefix returns None without trapping" {
+    let base: u64 = 3u64
+    let v: Vec<u8> = iso_t_valid(base)
+    let magic_off: u64 = base + 32768u64
+    let full: u64 = v.len()
+    let k: u64 = 0
+    while k < full {
+        let sub = v.view_of()[0u64..k]
+        match sig_iso9660_parse(sub, magic_off) {
+            .Some(_) => { assert false }
+            .None => {}
+        }
+        k = k + 1u64
+    }
+    match sig_iso9660_parse(v.view_of(), magic_off) {
+        .Some(h) => { assert h.size == 20480u64 }
+        .None => { assert false }
+    }
+}
+
+test "iso9660 garbage bytes never trap" {
+    let g: Vec<u8> = iso_t_buf(33000u64)
+    let i: u64 = 0
+    while i < 33000u64 {
+        g[i] = 0xffu8
+        i = i + 1u64
+    }
+    assert sig_iso9660_parse(g.view_of(), 32772u64) is .None
+    assert sig_iso9660_parse(g.view_of(), 0u64) is .None
+    assert sig_iso9660_parse(g.view_of(), 50000u64) is .None
+}

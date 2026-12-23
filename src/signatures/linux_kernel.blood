@@ -1,0 +1,92 @@
+/// linux_kernel: port of binwalk signatures/linux.rs
+/// (linux_kernel_version_magic + linux_kernel_version_parser +
+/// has_linux_symbol_table).
+///
+/// Fidelity notes:
+/// - Requires file size > 100 KiB (strictly greater than 102400), a NUL-
+///   terminated UTF-8 version string > 75 bytes containing "gcc " and "@",
+///   ending in '\n', with '.' at byte offset 15 and at byte 17
+///   (relative to the magic match).
+/// - Symbol table detection replicates the Rust Aho-Corasick search for the
+///   single 21-byte pattern NUL '0' NUL '1' ... NUL '9' NUL using a direct
+///   overlapping byte scan over the whole file (same overlap semantics as
+///   AhoCorasick::find_overlapping_iter). Present iff exactly one match.
+/// - If a symbol table is present the hit is reported at offset 0 with
+///   size = whole file (for vmlinux-to-elf); otherwise at the magic offset
+///   with size = version string length. Description matches Rust:
+///   "<trimmed version>, has symbol table: <true|false>".
+/// - Parser also verifies the 14-byte "Linux version " magic at `off`
+///   (Rust relies on the scanner's magic match).
+namespace bloodwalk
+
+priv fn linux_kernel_bytes(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+pub fn sig_linux_kernel_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("linux_kernel", linux_kernel_bytes([
+        0x4cu8, 0x69u8, 0x6eu8, 0x75u8, 0x78u8, 0x20u8,
+        0x76u8, 0x65u8, 0x72u8, 0x73u8, 0x69u8, 0x6fu8, 0x6eu8, 0x20u8,
+    ])))
+    t
+}
+
+/// Rust has_linux_symbol_table: count overlapping occurrences of
+/// NUL '0' NUL '1' ... NUL '9' NUL (21 bytes); true iff exactly one.
+priv fn linux_kernel_has_symtab(data: [u8]) -> bool {
+    let pat: Vec<u8> = Vec.new<u8>()
+    let d: u64 = 0x30u64 // '0'
+    while d <= 0x39u64 { // '9'
+        pat.push(0x00u8)
+        pat.push(d.to_u8())
+        d = d + 1u64
+    }
+    pat.push(0x00u8)
+
+    let .Some(first) = find_from(data, 0u64, pat.view_of()) else { return false }
+    find_from(data, first + 1u64, pat.view_of()) is .None
+}
+
+pub fn sig_linux_kernel_parse(data: [u8], off: u64) -> Option<Hit> {
+    // Sanity check file size; eliminates small text files matching the magic.
+    let file_size: u64 = data.len()
+    if file_size <= 102400u64 { return .None }
+
+    // Verify the registered magic is present at off.
+    let magic: Vec<u8> = std.bytes.of_str("Linux version ")
+    if !starts_with(data, off, magic.view_of()) { return .None }
+
+    // NUL-terminated UTF-8 version string from off to end of file.
+    let version: str = cstring(data, off, data.len() - off)
+    if version.len() <= 75u64 { return .None }
+    if !version.contains("gcc ") { return .None }
+    if !version.contains("@") { return .None }
+    if !version.ends_with("\n") { return .None }
+    if version.byte(15u64) != 0x2eu8 { return .None }
+    if version.byte(17u64) != 0x2eu8 { return .None }
+
+    let symtab_present: bool = linux_kernel_has_symtab(data)
+    let sym: str = if symtab_present { "true" } else { "false" }
+    let trimmed: str = trim_unicode(version)
+    let desc: str = "${trimmed}, has symbol table: ${sym}"
+
+    if symtab_present {
+        .Some(Hit {
+            name: "linux_kernel",
+            offset: 0u64,
+            size: file_size,
+            description: desc,
+            confidence: CONF_LOW,
+        })
+    } else {
+        .Some(Hit {
+            name: "linux_kernel",
+            offset: off,
+            size: version.len(),
+            description: desc,
+            confidence: CONF_LOW,
+            declined: true,
+        })
+    }
+}

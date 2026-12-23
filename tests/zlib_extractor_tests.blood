@@ -1,0 +1,90 @@
+/// Tests for the internal zlib extractor.
+namespace bloodwalk
+
+/// Prefix (3 bytes) + zlib stream of "hi":
+///   78 9c (header), stored deflate block "hi" (7 bytes),
+///   Adler-32 big-endian 0x013B00D2 (4 bytes). Total zlib size = 13.
+priv fn extz_fixture() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let bytes: [u8; 16] = [
+        0x00, 0xff, 0xaa,
+        0x78, 0x9c,
+        0x01, 0x02, 0x00, 0xfd, 0xff, 0x68, 0x69,
+        0x01, 0x3b, 0x00, 0xd2,
+    ]
+    for b in bytes { v.push(b) }
+    v
+}
+
+test "ext_zlib dry-run validates and reports zlib stream size without writing" {
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = extz_fixture()
+        let r: ExtrResult = ext_zlib(buf.view_of(), 3u64, 13u64, "/out", true)
+        assert r.success
+        assert r.size == 13u64
+        assert r.out_dir == "/out"
+        assert !r.do_not_recurse
+        assert !(std.sys.Fs.exists("/out/decompressed.bin")?)
+    }
+}
+
+test "ext_zlib dry=false writes decompressed.bin under outdir" {
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = extz_fixture()
+        let r: ExtrResult = ext_zlib(buf.view_of(), 3u64, 13u64, "/out", false)
+        assert r.success
+        assert r.size == 13u64
+        let data: Vec<u8> = std.sys.Fs.read("/out/decompressed.bin")?
+        assert data.len() == 2u64
+        assert data[0u64] == 0x68u8
+        assert data[1u64] == 0x69u8
+    }
+}
+
+test "ext_zlib size 0 uses the remainder of data and ignores trailing bytes" {
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = extz_fixture()
+        buf.push(0x99u8)
+        let r: ExtrResult = ext_zlib(buf.view_of(), 3u64, 0u64, "/out", true)
+        assert r.success
+        assert r.size == 13u64
+        assert !(std.sys.Fs.exists("/out/decompressed.bin")?)
+    }
+}
+
+test "ext_zlib ignores header/Adler-32 and rejects garbage/truncation" {
+    provide { std.sys.MemFs } {
+        let junk: Vec<u8> = [0x00u8, 0x11u8, 0x22u8, 0x33u8]
+        let jr: ExtrResult = ext_zlib(junk.view_of(), 0u64, 4u64, "/out", true)
+        assert !jr.success
+        assert jr.size == 0u64
+
+        // Bad Adler-32 (last byte flipped): Rust's zlib extractor never
+        // reads or checks the trailing checksum, so extraction succeeds.
+        let bad_adler: Vec<u8> = extz_fixture()
+        bad_adler[15u64] = 0xd3u8
+        let ar: ExtrResult = ext_zlib(bad_adler.view_of(), 3u64, 13u64, "/out", true)
+        assert ar.success
+        assert ar.size == 13u64
+
+        // Wrong 2-byte zlib header: Rust's extractor skips the header unread.
+        let bad_hdr: Vec<u8> = extz_fixture()
+        bad_hdr[4u64] = 0x01u8
+        let hr: ExtrResult = ext_zlib(bad_hdr.view_of(), 3u64, 13u64, "/out", true)
+        assert hr.success
+        assert hr.size == 13u64
+
+        // Truncation loop: every prefix must fail or parse, never trap.
+        let full: Vec<u8> = extz_fixture()
+        let n: u64 = full.len()
+        let i: u64 = 0u64
+        while i <= n {
+            let cut: Vec<u8> = full.slice(0u64, i)
+            let r: ExtrResult = ext_zlib(cut.view_of(), 0u64, 0u64, "/out", true)
+            if i < 16u64 {
+                assert !r.success
+            }
+            i = i + 1u64
+        }
+    }
+}

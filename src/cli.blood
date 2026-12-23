@@ -1,0 +1,169 @@
+/// Command line parsing: the v3.1.0 `cliparser.rs` options with the clap
+/// conventions they rely on (`-eM`, `-t4`, `--log=F`, `--`, no repeats).
+///
+/// Additions over 3.1.0, all long-only so they cannot clash with it:
+/// `--carve`, `--png FILE` and `--stdin`.
+namespace bloodwalk
+
+pub const VERSION: str = "bloodwalk 0.1.0"
+
+pub const HELP: str = "Analyzes data for embedded file types (Binwalk v3.1.0 in Blood)\n\nUsage: bloodwalk [OPTIONS] [FILE_NAME]\n\nArguments:\n  [FILE_NAME]  Path to the file to analyze\n\nOptions:\n  -L, --list                   List supported signatures and extractors\n  -q, --quiet                  Suppress output to stdout\n  -v, --verbose                During recursive extraction display *all* results\n  -e, --extract                Automatically extract known file types\n  -M, --matryoshka             Recursively scan extracted files\n  -a, --search-all             Search for all signatures at all offsets\n  -E, --entropy                Plot the entropy of the specified file\n  -l, --log <LOG>              Log JSON results to a file ('-' for stdout)\n  -t, --threads <THREADS>      Manually specify the number of threads to use\n  -x, --exclude <EXCLUDE>...   Do not scan for these signatures\n  -y, --include <INCLUDE>...   Only scan for these signatures\n  -C, --directory <DIRECTORY>  Extract files/folders to a custom directory [default: extractions]\n      --carve                  Carve known and unknown blocks to <FILE>_<offset>_<name>.raw\n      --png <FILE>             Entropy graph path [default: <FILE_NAME>.png]\n      --stdin                  Read the data to analyze from standard input\n  -h, --help                   Print help\n  -V, --version                Print version\n"
+
+pub struct Options {
+    quiet: bool = false
+    verbose: bool = false
+    search_all: bool = false
+    entropy: bool = false
+    list: bool = false
+    carve: bool = false
+    extract: bool = false
+    matryoshka: bool = false
+    /// 0 = pick automatically.
+    threads: u64 = 0u64
+    directory: str = "extractions"
+    use_stdin: bool = false
+    png_file: str = ""
+    log_file: str = ""
+    exclude: Vec<str> = Vec.new<str>()
+    include: Vec<str> = Vec.new<str>()
+    file_name: str = ""
+}
+
+/// Long name of a short option, or "" when there is none.
+priv fn long_name(short: u8) -> str {
+    match short {
+        'L' => "list", 'q' => "quiet", 'v' => "verbose", 'e' => "extract",
+        'M' => "matryoshka", 'a' => "search-all", 'E' => "entropy", 'l' => "log",
+        't' => "threads", 'x' => "exclude", 'y' => "include", 'C' => "directory",
+        'h' => "help", 'V' => "version",
+        _ => "",
+    }
+}
+
+priv fn takes_value(name: str) -> bool {
+    match name {
+        "log" | "threads" | "exclude" | "include" | "directory" | "png" => true,
+        _ => false,
+    }
+}
+
+priv fn takes_many(name: str) -> bool { name == "exclude" || name == "include" }
+
+priv fn push_split(mut into: Vec<str>, text: str) {
+    for part in text.split(",") {
+        if part.len() > 0u64 { into.push(part.clone()) }
+    }
+}
+
+/// Apply one option. Returns an error message, "" on success.
+priv fn apply_option(mut o: Options, name: str, values: [str]) -> str {
+    match name {
+        "list" => o.list = true,
+        "quiet" => o.quiet = true,
+        "verbose" => o.verbose = true,
+        "extract" => o.extract = true,
+        "matryoshka" => o.matryoshka = true,
+        "search-all" => o.search_all = true,
+        "entropy" => o.entropy = true,
+        "carve" => o.carve = true,
+        "stdin" => o.use_stdin = true,
+        "log" => o.log_file = values[0u64].clone(),
+        "png" => o.png_file = values[0u64].clone(),
+        "directory" => o.directory = values[0u64].clone(),
+        "exclude" => { for v in values { push_split(mut o.exclude, v) } },
+        "include" => { for v in values { push_split(mut o.include, v) } },
+        "threads" => {
+            let n: Option<u64> = try { .Some(std.num.parse_u64(values[0u64])?) } catch {
+                std.Malformed { .. } => .None,
+                std.Overflow { .. } => .None,
+            }
+            let .Some(count) = n else { return "error: invalid value '${values[0u64]}' for '--threads <THREADS>'" }
+            if count == 0u64 { return "error: No available worker threads!" }
+            o.threads = count
+        },
+        _ => return "error: unexpected argument '--${name}' found",
+    }
+    ""
+}
+
+/// Parse arguments (without the program name). `.Err("help")` and
+/// `.Err("version")` request those texts; any other error is a message.
+pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
+    let o: Options = Options {}
+    let seen: Set<str> = Set.new<str>()
+    let only_files: bool = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        i = i + 1u64
+        if only_files || a == "-" || !a.starts_with("-") {
+            if o.file_name.len() > 0u64 { return .Err("error: unexpected argument '${a}' found") }
+            o.file_name = a
+            continue
+        }
+        if a == "--" { only_files = true; continue }
+
+        // Split into option names plus the value attached to the last one.
+        let names: Vec<str> = Vec.new<str>()
+        let attached: Option<str> = .None
+        if a.starts_with("--") {
+            let body: str = a[2u64..]
+            let eq: u64 = body.find("=") ?? body.len()
+            names.push(body[0u64..eq].clone())
+            if eq < body.len() { attached = .Some(body[eq + 1u64..].clone()) }
+        } else {
+            let k: u64 = 1u64
+            while k < a.len() {
+                let name: str = long_name(a.byte(k))
+                if name.len() == 0u64 { return .Err("error: unexpected argument '${a}' found") }
+                k = k + 1u64
+                let valued: bool = takes_value(name)
+                names.push(name)
+                if valued && k < a.len() {
+                    if a.byte(k) == '=' { k = k + 1u64 }
+                    attached = .Some(a[k..].clone())
+                    break
+                }
+            }
+        }
+
+        for name in names.view_of() {
+            if name == "help" || name == "version" { return .Err(name.clone()) }
+            let values: Vec<str> = Vec.new<str>()
+            if takes_value(name) {
+                match attached {
+                    .Some(v) => values.push(v.clone()),
+                    .None => {
+                        // Like clap's `num_args = 1..`, --include/--exclude take
+                        // every argument up to the next option.
+                        while i < args.len() && !args[i].starts_with("-") && (values.len() == 0u64 || takes_many(name)) {
+                            values.push(args[i].clone())
+                            i = i + 1u64
+                        }
+                        // '-' (stdout) is a legal value for --log.
+                        if values.len() == 0u64 && i < args.len() && args[i] == "-" {
+                            values.push("-")
+                            i = i + 1u64
+                        }
+                    },
+                }
+                if values.len() == 0u64 { return .Err("error: a value is required for '--${name}' but none was supplied") }
+            } else if attached is .Some(_) {
+                return .Err("error: unexpected value for '--${name}'")
+            }
+            let problem: str = apply_option(mut o, name, values.view_of())
+            if problem.len() > 0u64 { return .Err(problem) }
+            if seen.contains(name) { return .Err("error: the argument '--${name}' cannot be used multiple times") }
+            seen.insert(name.clone())
+        }
+    }
+    if o.include.len() > 0u64 && o.exclude.len() > 0u64 {
+        return .Err("error: the argument '--include' cannot be used with '--exclude'")
+    }
+    if o.entropy && o.extract { return .Err("error: the argument '--entropy' cannot be used with '--extract'") }
+    if !o.list && !o.use_stdin && o.file_name.len() == 0u64 {
+        let hint: str = if o.include.len() + o.exclude.len() > 0u64 { " (--include/--exclude take every argument that follows; put the file first)" } else { "" }
+        return .Err("error: No target file name specified! Try --help.${hint}")
+    }
+    .Ok(o)
+}

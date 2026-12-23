@@ -1,0 +1,69 @@
+/// NTFS: port of binwalk signatures/ntfs.rs (+ structures/ntfs.rs).
+///
+/// Registration in Binwalk magic.rs: `ntfs`, short=false, magic_offset=0,
+/// magic "\xEB\x52\x90NTFS    " (11 bytes at the start of the NTFS boot
+/// sector). The parser does not rewind; hit offset == magic match offset.
+///
+/// Validation mirrors `parse_ntfs_header`:
+/// - The 48-byte boot-sector structure must fit at `off`.
+/// - The five unused/reserved fields must all be zero: unused1 (u16 @+14),
+///   unused2 (u24 @+16), unused3 (u16 @+19), unused4 (u16 @+22), and
+///   unused5 (u32 @+32). Other BPB fields (opcodes, magic, sectors_per_cluster,
+///   media_type, sectors_per_track, head_count, hidden_sector_count, unknown)
+///   are parsed but not validated by Rust.
+///
+/// Size: bytes_per_sector (u16 @+11) * (sector_count (u64 @+40) + 1); the +1
+/// accounts for the boot sector itself. Wrapping u64 arithmetic matches the
+/// release Rust build and cannot trap. The hit is accepted only when
+/// size > bytes_per_sector. Description: "NTFS partition, number of sectors:
+/// ..., bytes per sector: ..., total size: ... bytes".
+/// Confidence: CONFIDENCE_MEDIUM.
+namespace bloodwalk
+
+priv fn sig_ntfs_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+pub fn sig_ntfs_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("ntfs", sig_ntfs_bytes([
+        0xebu8, 0x52u8, 0x90u8, 0x4eu8, 0x54u8, 0x46u8, 0x53u8,
+        0x20u8, 0x20u8, 0x20u8, 0x20u8,
+    ])))
+    t
+}
+
+@overflow(wrap)
+priv fn sig_ntfs_total_size(sector_size: u64, sector_count: u64) -> u64 {
+    sector_size * (sector_count + 1u64)
+}
+
+pub fn sig_ntfs_parse(data: [u8], off: u64) -> Option<Hit> {
+    if off > data.len() { return .None }
+    if !has_bytes(data, off, 48u64) { return .None }
+
+    let .Some(bytes_per_sector) = get_u16le(data, off + 11u64) else { return .None }
+    let .Some(unused1) = get_u16le(data, off + 14u64) else { return .None }
+    let .Some(unused2) = get_u24le(data, off + 16u64) else { return .None }
+    let .Some(unused3) = get_u16le(data, off + 19u64) else { return .None }
+    let .Some(unused4) = get_u16le(data, off + 22u64) else { return .None }
+    let .Some(unused5) = get_u32le(data, off + 32u64) else { return .None }
+    let .Some(sector_count) = get_u64le(data, off + 40u64) else { return .None }
+
+    if unused1 != 0u64 || unused2 != 0u64 || unused3 != 0u64
+        || unused4 != 0u64 || unused5 != 0u64 {
+        return .None
+    }
+
+    let sector_size: u64 = bytes_per_sector
+    let size: u64 = sig_ntfs_total_size(sector_size, sector_count)
+    if size > sector_size {
+        let desc: str = "NTFS partition, number of sectors: ${sector_count}, bytes per sector: ${sector_size}, total size: ${size} bytes"
+        return .Some(Hit {
+            name: "ntfs",
+            offset: off,
+            size: size,
+            description: desc,
+            confidence: CONF_MED,
+        })
+    }
+    .None
+}

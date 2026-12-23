@@ -1,0 +1,428 @@
+/// Tests for the pure Blood bzip2 decoder (bzip2dec.blood).
+///
+/// Fixtures are real bzip2 streams generated with the system bzip2 1.0.8:
+///   hello       "hello\n" (42 bytes compressed)
+///   empty       empty input (14 bytes compressed)
+///   random1024  1024-byte LCG bytes (1350 bytes compressed, many selectors/groups)
+///   pattern2m   2,000,000 bytes of a 63-byte repeating ASCII line at -9
+///               (814 bytes compressed, crosses multiple 900k blocks)
+///   repetitive  100000 'A', 300 'B', 10 'C', 260 'D', 4 'E',
+///               100 x "hello world\n", 300 NULs (110 bytes compressed; RLE1/RLE2)
+///   zeros20m    20 MiB of zeros (49 bytes compressed; bomb guard fixture)
+namespace bloodwalk
+
+priv fn bzdt_from_hex(h: str) -> Vec<u8> {
+    std.text.from_hex(h) ?? Vec.new<u8>()
+}
+
+priv fn bzdt_hello() -> Vec<u8> { bzdt_from_hex("425a6831314159265359c1c080e2000001410000100244a00030cd00c3462997177245385090c1c080e2") }
+priv fn bzdt_empty() -> Vec<u8> { bzdt_from_hex("425a683117724538509000000000") }
+priv fn bzdt_random() -> Vec<u8> { bzdt_from_hex("425a68393141592653596a8175fa0001b0ffffffffffffefffffffffffffffffffffffffffffffffffffffffffffffffffffffc002b6d1dc5dbb4eee204da2308c8da9a69e89821801326001a08f534c2609813d2346418009898013010f5308c981a8d91313118348f41326daa31909b44c8f4c21a86d43626809b409369a9a3684d3d469e907a9a0f22621b4434d3234d3d464c4d323d469a0f53348d03d4d0c8c02623d13d4d3d46c4269a34dea468d3d4f247a23d953c9a8db546d264f48da6a6d4347e947a4c9800988cca0da224d193d4d190f5311faa683d4cd43d462640f4d4f50c993d1a6a36a31326d34868d3d0da9193f54fd434479353d1a3d53d264f408d3c918134683d4c8c4193d4f421a1ea0cca7a20c136a36a34646d47a9a19ea1081327a99a9b534c9a6d4c27a0d4c264da686809801a4d32604f49a60001a2600261a04c266a6133208c8c026d46984c11802626d03209800010f46a3234c3453abcd732ce925de59c8f972a688eedfca06b520ca49efd3a060cce4426df8b699f528e67d2700edc12eb18f1574cc40f0c3b50fe66c29c5d5ef2ea18fa8cad1ecc84490049e3dc0d17ea3ef4d6a3dd6e8f8b314775d9f858b9a4060b0424058417a66cbb30313344fb07375c219bff78f6a376c702006530e3039ca8f2ebfb84491df0df2d99efb32d17811f578e01889a56b57d8fbc40909a142a8dcf8dfa265a12c568510e59d473d4d7b6d00ce648a93814ee317d0611a1811a850f2012bc0db323acd6b8ab0c02ed2a4f2d2bb59e448327c296fee32fc48fcc4810a2d2b1c6614030e075e79718b368888ea43e7c2b78f017aab62d0e91ec05f310700cafca2a297365233b63eb2f0e0824fa011723d6140628ecea1ade50d37b2622c2ea9396276f47a5457ac3014a6ce4553c5b2634e51c4f4a6818c0b672f8b54026618a150619ed93d5fb17a41084a892c341c918f816432dcf9b902138b0f16d028a228d8bb38c911a88937d737c015444c43c464332c6130d85f00e268da22bf7b63fcea82681f7f07d68d6dbd4ce4dced8c762ba5e6a845529445edea7d7afc6f15c2f31d0b9177e12e49deeb1807c8d36a8e3ab87c569c20eb07919f7fea617d50d0f64e51c734d9a752f7863d9aa8ea291df0c70554b1985ef2dacb4601fd10447f07ffdba2027691dc82160f4ba2a30a3ae9b55b16927c9f146fb9488b990cd77c95c81fc2d05b665284850204962a2535c7ebad0003e3df09621f3726f67b4d6538aadf88e994c35dbac5916345570ae6381a084fd0d412d9047971e880fe93df1320dce1a111ec0bf949382efa5a3d48996b8544918ddc6ac3f9172ba5f75a8832ad9366f4e6156e23f419e0023f07c8317e06c768d2ea063ef53a4d568bc898c67434a505c15438787e9b400c74f47d6817bf36e8e3433a7e09b3278899e575d9fa94f88755441f6350d73679c86d323a86d9539a24c60ae5f2d4acc202f1937099dfc4aa8139c1860aaad8ec9455cbaaf0efe4491d089ad71678de72f709060217ff4727bfeeff1fe6e1e9c7d30761fb5cddaf26a2fb701202445fa9abde6c61811cca1f8de12da1dbd4c785b82d320b31b065b9f88b05222796b3d6e0491238d52e81a5766cee512674f99506df7408db066b0f908d51c14467d9fc1ae1fcc568eb7816a684fcd8de406b030fae1b5b8c89c9718b1a7f8d7866fc3123489b2ff56a61c00c4a655f69bac85e61b490e58ea81733b7f13fad92777629671452fa8bc3ab296cc101d754f3043a60df8537f9a193305bfef28b009e29d690757c187be1345bcf751a4070ff5ba690508bf8144e6f27e45224f2099fcd94f98023a2185ec4f8743237458e90ba3f096dd3233ae615947ef8bb9229c28483540bafd0") }
+priv fn bzdt_pattern() -> Vec<u8> { bzdt_from_hex("425a6839314159265359fa0b19aa0037cd4f8000107fe03ffffff03ffffff0400258000073000000000000000073000000000000000026aaa8000000000000d0001cc00000000000000072a2813091409e9890a04c5850263428131e1409910a04c9850265428132e1409990a04fe450267a2813411409a28a04d2450269a2813511409aa8a04d645026ba2813611409b28a04da45026da2813711409ba8a04de45026fa2813811409c28a04e2450271a2813911409ca8a04e6450273a28139e1409d10a04e985027542813ae1409d90a04ed85027742813be1409e10a04f185027942813ce1409821409e90a04f585026045027b22813dd1409f08a04f945027d22813ed1409f88a04fd45027f22813fcc50564994d640eb32900171b033e000041ff80ffffffc0ffffffc10009600001cc0000000000000001cc00000000000000009aaaa000000000d0000000730000000000000001ca8a04c2450261a28131114098a8a04c6450263a2813211409928a04ca450265a2813fa14099d0a04cf85026842813461409a50a04d385026a42813561409ad0a04d785026c42813661409b50a04db85026e42813751409bc8a04df45027022813851409c48a04e345027222813951409811409811409cc8a04e745027422813a51409d48a04eb45027622813b51409dc8a04ef45027822813c51409e48a04f345027a228136bd51409ed0a04f785027c42813e61409f50a04fb85027e42813f61409fd0a04ff314159265359729858e400a7704f8000107fe03ffffff03ffffff040021dc09023980000000000000003980000000000000001355540000068000000000029554000000001a0000003944a1610942c31285895142c58a2a630a2a638a2a640a2a648a2a650a2a658a2a7f0a2a670a2a678a2a680a2a688a2a690a2a698a2a6a0a2a6a8a2a6b0a2a6b8a2a601454d81454d91454da1454db1454c1b828a9bb522a6f0942e01285c2250b884a1718942e41285ca250b00942c1522a730a2a738a2a740a2a748a2a750a2a758a2a760a2a768a2a770a2a778a2a780a2a788a2a790a2a798a2a7a0a2a7a8a2a7b0a2a7b8a2a7c0a2a7c8a2a7d0a2a7d8a2a7e0a2a7e8a2a7f0942ff1772453850909dedaacf") }
+priv fn bzdt_repetitive() -> Vec<u8> { bzdt_from_hex("425a683931415926535905cd3754000130d580e11044203e000644908000082000705309a680d31029554fd46a30da537a275df137fcdf7c91688b3b718bc885c60511daedc62f16de6db38bdd9d11688bfe859e48b922d845d11688ba22fde442d67e8bb9229c284802e69baa00") }
+priv fn bzdt_zeros20m() -> Vec<u8> { bzdt_from_hex("425a6839314159265359e82cee1c00a0a0c800c00000020008200030cc0529a681204d841204f177245385090e82cee1c0") }
+
+priv fn bzdt_str(bytes: [u8]) -> str {
+    let s: str = try {
+        std.text.from_utf8_slice(bytes)?
+    } catch {
+        std.Malformed { .. } => "",
+    }
+    s
+}
+
+priv fn bzdt_lcg_step(x: u64) -> u64 {
+    (x * 1103515245u64 + 12345u64) & 0x7FFFFFFFu64
+}
+
+priv fn bzdt_with_wrap(prefix_len: u64, body: [u8], suffix_len: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < prefix_len {
+        v.push((0x30u64 + (i % 10u64)).to_u8())
+        i = i + 1u64
+    }
+    let j: u64 = 0u64
+    while j < body.len() {
+        v.push(body[j])
+        j = j + 1u64
+    }
+    let k: u64 = 0u64
+    while k < suffix_len {
+        v.push(0xEEu8)
+        k = k + 1u64
+    }
+    v
+}
+
+test "bzip2_decompress: hello stream exact output, consumed and count" {
+    let s: Vec<u8> = bzdt_hello()
+    let r: BzResult = bzip2_decompress(s.view_of(), 0u64, 100000u64)
+    assert r.ok
+    assert r.consumed == 42u64
+    assert r.out.len() == 6u64
+    assert bzdt_str(r.out.view_of()) == "hello\n"
+
+    let (ok, consumed, out_len) = bzip2_decompress_count(s.view_of(), 0u64, 100000u64)
+    assert ok
+    assert consumed == 42u64
+    assert out_len == 6u64
+}
+
+test "bzip2_decompress: empty stream success and exact consumed" {
+    let s: Vec<u8> = bzdt_empty()
+    let r: BzResult = bzip2_decompress(s.view_of(), 0u64, 0u64)
+    assert r.ok
+    assert r.out.len() == 0u64
+    assert r.consumed == 14u64
+    let (ok, consumed, out_len) = bzip2_decompress_count(s.view_of(), 0u64, 0u64)
+    assert ok
+    assert consumed == 14u64
+    assert out_len == 0u64
+}
+
+test "bzip2_decompress: all levels 1..9 decode the same small stream" {
+    let base: Vec<u8> = bzdt_hello()
+    let lvl: u8 = 0x31u8
+    while lvl <= 0x39u8 {
+        let s: Vec<u8> = base.clone()
+        s[3u64] = lvl
+        let r: BzResult = bzip2_decompress(s.view_of(), 0u64, 100000u64)
+        assert r.ok
+        assert r.consumed == 42u64
+        assert bzdt_str(r.out.view_of()) == "hello\n"
+        lvl = lvl + 1u8
+    }
+}
+
+test "bzip2_decompress: nonzero offset, trailing data and concatenated stream" {
+    let s: Vec<u8> = bzdt_hello()
+    let wrapped: Vec<u8> = bzdt_with_wrap(7u64, s.view_of(), 5u64)
+    let r: BzResult = bzip2_decompress(wrapped.view_of(), 7u64, 100000u64)
+    assert r.ok
+    assert r.consumed == 42u64
+    assert bzdt_str(r.out.view_of()) == "hello\n"
+
+    // At offset 0 the prefix is not a bzip2 header.
+    let bad: BzResult = bzip2_decompress(wrapped.view_of(), 0u64, 100000u64)
+    assert !bad.ok
+    assert bad.out.len() == 0u64
+    assert bad.consumed == 0u64
+
+    // Two concatenated streams: only the first is consumed/returned.
+    let cat: Vec<u8> = bzdt_with_wrap(0u64, s.view_of(), 0u64)
+    let j: u64 = 0u64
+    while j < s.len() {
+        cat.push(s[j])
+        j = j + 1u64
+    }
+    let r2: BzResult = bzip2_decompress(cat.view_of(), 0u64, 100000u64)
+    assert r2.ok
+    assert r2.consumed == 42u64
+    assert bzdt_str(r2.out.view_of()) == "hello\n"
+
+    // Empty stream at a nonzero offset with trailing bytes.
+    let e: Vec<u8> = bzdt_empty()
+    let ew: Vec<u8> = bzdt_with_wrap(3u64, e.view_of(), 4u64)
+    let er: BzResult = bzip2_decompress(ew.view_of(), 3u64, 0u64)
+    assert er.ok
+    assert er.consumed == 14u64
+    assert er.out.len() == 0u64
+}
+
+test "bzip2_decompress: hard output cap rejects before exceeding max_out" {
+    let s: Vec<u8> = bzdt_hello()
+    let exact: BzResult = bzip2_decompress(s.view_of(), 0u64, 6u64)
+    assert exact.ok
+    assert exact.out.len() == 6u64
+    assert exact.consumed == 42u64
+
+    let short: BzResult = bzip2_decompress(s.view_of(), 0u64, 5u64)
+    assert !short.ok
+    assert short.out.len() == 0u64
+    assert short.consumed == 0u64
+
+    let zero: BzResult = bzip2_decompress(s.view_of(), 0u64, 0u64)
+    assert !zero.ok
+    assert zero.out.len() == 0u64
+
+    let (ok, consumed, out_len) = bzip2_decompress_count(s.view_of(), 0u64, 5u64)
+    assert !ok
+    assert consumed == 0u64
+    assert out_len == 0u64
+}
+
+test "bzip2_decompress: random/incompressible 1 KiB matches LCG payload" {
+    let s: Vec<u8> = bzdt_random()
+    let r: BzResult = bzip2_decompress(s.view_of(), 0u64, 100000u64)
+    assert r.ok
+    assert r.consumed == 1350u64
+    assert r.out.len() == 1024u64
+    let x: u64 = 12345u64
+    let i: u64 = 0u64
+    while i < 1024u64 {
+        x = bzdt_lcg_step(x)
+        let b: u8 = ((x >> 16u64) & 0xFFu64).to_u8()
+        assert r.out[i] == b
+        i = i + 1u64
+    }
+
+    let (ok, consumed, out_len) = bzip2_decompress_count(s.view_of(), 0u64, 100000u64)
+    assert ok
+    assert consumed == 1350u64
+    assert out_len == 1024u64
+}
+
+test "bzip2_decompress: 2 MB patterned payload crosses blocks (level 9)" {
+    let s: Vec<u8> = bzdt_pattern()
+    let r: BzResult = bzip2_decompress(s.view_of(), 0u64, 3000000u64)
+    assert r.ok
+    assert r.consumed == 814u64
+    assert r.out.len() == 2000000u64
+    let pat: str = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\n"
+    assert pat.len() == 63u64
+    let i: u64 = 0u64
+    while i < r.out.len() {
+        assert r.out[i] == pat.byte(i % 63u64)
+        i = i + 1u64
+    }
+    let (ok, consumed, out_len) = bzip2_decompress_count(s.view_of(), 0u64, 3000000u64)
+    assert ok
+    assert consumed == 814u64
+    assert out_len == 2000000u64
+}
+
+test "bzip2_decompress: repetitive RLE1/RLE2 payload matches expected bytes" {
+    let s: Vec<u8> = bzdt_repetitive()
+    let r: BzResult = bzip2_decompress(s.view_of(), 0u64, 200000u64)
+    assert r.ok
+    assert r.consumed == 110u64
+    assert r.out.len() == 102074u64
+    let i: u64 = 0u64
+    while i < 100000u64 {
+        assert r.out[i] == 65u8
+        i = i + 1u64
+    }
+    while i < 100300u64 {
+        assert r.out[i] == 66u8
+        i = i + 1u64
+    }
+    while i < 100310u64 {
+        assert r.out[i] == 67u8
+        i = i + 1u64
+    }
+    while i < 100570u64 {
+        assert r.out[i] == 68u8
+        i = i + 1u64
+    }
+    while i < 100574u64 {
+        assert r.out[i] == 69u8
+        i = i + 1u64
+    }
+    let hw: str = "hello world\n"
+    let k: u64 = 0u64
+    while k < 100u64 {
+        let j: u64 = 0u64
+        while j < 12u64 {
+            assert r.out[i] == hw.byte(j)
+            i = i + 1u64
+            j = j + 1u64
+        }
+        k = k + 1u64
+    }
+    while i < 102074u64 {
+        assert r.out[i] == 0u8
+        i = i + 1u64
+    }
+    assert crc32(r.out.view_of(), 0u64, r.out.len()) == 3093369717u64
+
+    let (ok, consumed, out_len) = bzip2_decompress_count(s.view_of(), 0u64, 200000u64)
+    assert ok
+    assert consumed == 110u64
+    assert out_len == 102074u64
+}
+
+test "bzip2_decompress: 20 MiB zero bomb rejected by smaller max_out cap" {
+    let s: Vec<u8> = bzdt_zeros20m()
+    assert s.len() == 49u64
+    let r: BzResult = bzip2_decompress(s.view_of(), 0u64, 1048576u64)
+    assert !r.ok
+    assert r.out.len() == 0u64
+    assert r.consumed == 0u64
+
+    let (ok, consumed, out_len) = bzip2_decompress_count(s.view_of(), 0u64, 1048576u64)
+    assert !ok
+    assert consumed == 0u64
+    assert out_len == 0u64
+}
+
+test "bzip2_decompress: every truncated prefix fails cleanly" {
+    let full: Vec<u8> = bzdt_hello()
+    let n: u64 = 0u64
+    while n < 42u64 {
+        let cut: Vec<u8> = full.slice(0u64, n)
+        let r: BzResult = bzip2_decompress(cut.view_of(), 0u64, 100000u64)
+        assert !r.ok
+        assert r.out.len() == 0u64
+        assert r.consumed == 0u64
+        n = n + 1u64
+    }
+    let okr: BzResult = bzip2_decompress(full.view_of(), 0u64, 100000u64)
+    assert okr.ok
+
+    let e: Vec<u8> = bzdt_empty()
+    let en: u64 = 0u64
+    while en < 14u64 {
+        let cut: Vec<u8> = e.slice(0u64, en)
+        let r: BzResult = bzip2_decompress(cut.view_of(), 0u64, 0u64)
+        assert !r.ok
+        en = en + 1u64
+    }
+
+    // Sample truncations of the random/incompressible stream.
+    let rnd: Vec<u8> = bzdt_random()
+    let cuts: [u64; 6] = [0, 4, 100, 700, 1200, 1349]
+    for c in cuts {
+        let cut: Vec<u8> = rnd.slice(0u64, c)
+        let r: BzResult = bzip2_decompress(cut.view_of(), 0u64, 100000u64)
+        assert !r.ok
+    }
+}
+
+test "bzip2_decompress: corrupt magic, CRC, body, EOF and combined CRC rejected" {
+    let base: Vec<u8> = bzdt_hello()
+
+    let bad_hdr: Vec<u8> = base.clone()
+    bad_hdr[0u64] = bad_hdr[0u64] ^ 0x01u8
+    assert !bzip2_decompress(bad_hdr.view_of(), 0u64, 100000u64).ok
+
+    let bad_lvl0: Vec<u8> = base.clone()
+    bad_lvl0[3u64] = 0x30u8
+    assert !bzip2_decompress(bad_lvl0.view_of(), 0u64, 100000u64).ok
+
+    let bad_lvlcol: Vec<u8> = base.clone()
+    bad_lvlcol[3u64] = 0x3Au8
+    assert !bzip2_decompress(bad_lvlcol.view_of(), 0u64, 100000u64).ok
+
+    let bad_bmagic: Vec<u8> = base.clone()
+    bad_bmagic[4u64] = 0x30u8
+    assert !bzip2_decompress(bad_bmagic.view_of(), 0u64, 100000u64).ok
+
+    let bad_bcrc: Vec<u8> = base.clone()
+    bad_bcrc[10u64] = bad_bcrc[10u64] ^ 0x01u8
+    assert !bzip2_decompress(bad_bcrc.view_of(), 0u64, 100000u64).ok
+
+    // The deprecated randomised bit is decoded like libbzip2: hello's block
+    // has fewer than 618 inverse-BWT bytes, so the first random mask is zero.
+    let rand_ok: Vec<u8> = base.clone()
+    rand_ok[14u64] = rand_ok[14u64] | 0x80u8
+    let rr: BzResult = bzip2_decompress(rand_ok.view_of(), 0u64, 100000u64)
+    assert rr.ok
+    assert rr.consumed == 42u64
+    assert bzdt_str(rr.out.view_of()) == "hello\n"
+    let (rok, rcons, rlen) = bzip2_decompress_count(rand_ok.view_of(), 0u64, 100000u64)
+    assert rok
+    assert rcons == 42u64
+    assert rlen == 6u64
+
+    let bad_body: Vec<u8> = base.clone()
+    bad_body[22u64] = bad_body[22u64] ^ 0x40u8
+    assert !bzip2_decompress(bad_body.view_of(), 0u64, 100000u64).ok
+
+    let bad_eof: Vec<u8> = base.clone()
+    bad_eof[32u64] = bad_eof[32u64] ^ 0x01u8
+    assert !bzip2_decompress(bad_eof.view_of(), 0u64, 100000u64).ok
+
+    let bad_ccrc: Vec<u8> = base.clone()
+    bad_ccrc[38u64] = bad_ccrc[38u64] ^ 0x01u8
+    assert !bzip2_decompress(bad_ccrc.view_of(), 0u64, 100000u64).ok
+
+    // Trailing bytes after a valid stream are ignored.
+    let trailing: Vec<u8> = bzdt_with_wrap(0u64, base.view_of(), 9u64)
+    let tr: BzResult = bzip2_decompress(trailing.view_of(), 0u64, 100000u64)
+    assert tr.ok
+    assert tr.consumed == 42u64
+    assert bzdt_str(tr.out.view_of()) == "hello\n"
+}
+
+test "bzip2_decompress: single-bit mutations never trap and preserve API" {
+    let base: Vec<u8> = bzdt_hello()
+    let i: u64 = 0u64
+    while i < base.len() {
+        let k: u64 = 0u64
+        while k < 8u64 {
+            let m: Vec<u8> = base.clone()
+            m[i] = m[i] ^ ((1u64 << k).to_u8())
+            let r: BzResult = bzip2_decompress(m.view_of(), 0u64, 100000u64)
+            if !r.ok {
+                assert r.out.len() == 0u64
+                assert r.consumed == 0u64
+            } else {
+                assert r.consumed > 0u64
+                assert r.consumed <= m.len()
+                assert r.out.len() <= 100000u64
+            }
+            k = k + 1u64
+        }
+        assert k == 8u64
+        i = i + 1u64
+    }
+    assert i == base.len()
+}
+
+test "bzip2_decompress: garbage and out-of-bounds offsets rejected" {
+    let junk: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 64u64 {
+        junk.push(((i * 37u64 + 11u64) % 256u64).to_u8())
+        i = i + 1u64
+    }
+    assert !bzip2_decompress(junk.view_of(), 0u64, 100000u64).ok
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert !bzip2_decompress(empty.view_of(), 0u64, 0u64).ok
+    let s: Vec<u8> = bzdt_hello()
+    assert !bzip2_decompress(s.view_of(), 10u64, 100000u64).ok
+    assert !bzip2_decompress(s.view_of(), 42u64, 100000u64).ok
+    assert !bzip2_decompress(s.view_of(), 1000000u64, 100000u64).ok
+    assert !bzip2_decompress(s.view_of(), 0xFFFFFFFFFFFFFFFFu64, 100000u64).ok
+    let (ok, consumed, out_len) = bzip2_decompress_count(s.view_of(), 77u64, 100000u64)
+    assert !ok
+    assert consumed == 0u64
+    assert out_len == 0u64
+}
+
+/// Regression: a bit flip in the Huffman code-length table of the level-8
+/// stream produces a non-complete table that libbzip2 still decodes to the
+/// original payload. Found by oracle fuzzing (bzip2_level8 mutation at 34).
+test "bzip2_decompress matches libbzip2 permissive Huffman table decoding" {
+    let s: Vec<u8> = bzdt_from_hex("425a6838314159265359cb26ec090000035980001040000040020401002000221868100760c16177245385090cb26ec090")
+    let r: BzResult = bzip2_decompress(s.view_of(), 0u64, 100000u64)
+    assert r.ok
+    assert r.consumed == 49u64
+    assert r.out.len() == 8u64
+    assert bzdt_str(r.out.view_of()) == "level 8\n"
+    let (ok, consumed, out_len) = bzip2_decompress_count(s.view_of(), 0u64, 100000u64)
+    assert ok
+    assert consumed == 49u64
+    assert out_len == 8u64
+}
+
+/// Regression: oracle accepts this randomised block (bz47.bin mutation at 108)
+/// and extracts 50 zero bytes; libbzip2 applies BZ2_rNums XOR masks to the
+/// inverse-BWT bytes before RLE1.
+test "bzip2_decompress matches libbzip2 randomised block decoding" {
+    let s: Vec<u8> = bzdt_from_hex("425a6833314159265359783ee1f8800000500040000001200021008283177245385090783ee1f8")
+    let r: BzResult = bzip2_decompress(s.view_of(), 0u64, 100000u64)
+    assert r.ok
+    assert r.consumed == 39u64
+    assert r.out.len() == 50u64
+    let i: u64 = 0u64
+    while i < 50u64 {
+        assert r.out[i] == 0u8
+        i = i + 1u64
+    }
+    let (ok, consumed, out_len) = bzip2_decompress_count(s.view_of(), 0u64, 100000u64)
+    assert ok
+    assert consumed == 39u64
+    assert out_len == 50u64
+}

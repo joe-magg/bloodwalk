@@ -1,0 +1,65 @@
+/// Tests for the external tool runner (process.blood).
+namespace bloodwalk
+
+test "run_tool reports exit 0 for /bin/true" {
+    provide { std.sys.SystemProcess } {
+        let empty: Vec<u8> = Vec.new<u8>()
+        let r: ToolResult = run_tool(["/bin/true"], "", empty)
+        assert r.ran
+        assert r.code == 0u64
+        assert r.stdout.len() == 0u64
+    }
+}
+
+test "run_tool reports exit 1 for /bin/false" {
+    provide { std.sys.SystemProcess } {
+        let empty: Vec<u8> = Vec.new<u8>()
+        let r: ToolResult = run_tool(["/bin/false"], "", empty)
+        assert r.ran
+        assert r.code == 1u64
+        assert r.stdout.len() == 0u64
+    }
+}
+
+test "run_tool reports ran=false for a missing executable" {
+    provide { std.sys.SystemProcess } {
+        let empty: Vec<u8> = Vec.new<u8>()
+        let r: ToolResult = run_tool(["/definitely/not/a/real/tool-bloodwalk"], "", empty)
+        assert !r.ran
+        assert r.code == 0u64
+        assert r.stdout.len() == 0u64
+    }
+}
+
+test "run_tool captures stdout bytes and feeds stdin" {
+    provide { std.sys.SystemProcess } {
+        let empty: Vec<u8> = Vec.new<u8>()
+        let r: ToolResult = run_tool(["/bin/echo", "hello"], "", empty)
+        assert r.ran
+        assert r.code == 0u64
+        let out: str = try {
+            std.bytes.to_str(r.stdout.view_of())?
+        } catch {
+            std.Malformed { .. } => "",
+        }
+        assert out == "hello\n"
+
+        let input: Vec<u8> = [0x41u8, 0x42u8]
+        let cat: ToolResult = run_tool(["/bin/cat"], "", input)
+        assert cat.ran
+        assert cat.code == 0u64
+        assert cat.stdout.len() == 2u64
+        assert cat.stdout[0u64] == 0x41u8
+        assert cat.stdout[1u64] == 0x42u8
+    }
+}
+
+test "run_tool_discard drops stdout" {
+    provide { std.sys.SystemProcess } {
+        let empty: Vec<u8> = Vec.new<u8>()
+        let r: ToolResult = run_tool_discard(["/bin/echo", "hidden"], "", empty)
+        assert r.ran
+        assert r.code == 0u64
+        assert r.stdout.len() == 0u64
+    }
+}

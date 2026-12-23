@@ -1,0 +1,42 @@
+/// JPEG image: port of binwalk 3.1.0 signatures/jpeg.rs (+ extractors/jpeg.rs).
+/// There is no structures/jpeg.rs; validation and total-size calculation come
+/// entirely from get_jpeg_data_size() in the internal JPEG extractor, which
+/// searches (Aho-Corasick overlapping) for the first FFD9 not immediately
+/// followed by 0xFF. The parser does not re-check the magic bytes; the
+/// signature matcher does. Confidence MEDIUM; extraction is declined at
+/// offset 0.
+namespace bloodwalk
+
+pub fn sig_jpeg_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("jpeg", [
+        0xFFu8, 0xD8u8, 0xFFu8, 0xE0u8, 0x00u8, 0x10u8,
+        0x4Au8, 0x46u8, 0x49u8, 0x46u8, 0x00u8].to_vec()))
+    t
+}
+
+/// Port of 3.1.0 extractors/jpeg.rs get_jpeg_data_size():
+/// first FFD9 whose following byte is not 0xFF (or EOF), overlapping scan.
+priv fn jpeg_data_size(data: [u8], base: u64) -> Option<u64> {
+    let from: u64 = base
+    while find_from(data, from, b"\xFF\xD9") is .Some(at) {
+        let end: u64 = at + 2u64
+        if end >= data.len() || data[end] != 0xFFu8 { return .Some(end - base) }
+        from = at + 1u64
+    }
+    .None
+}
+
+pub fn sig_jpeg_parse(data: [u8], off: u64) -> Option<Hit> {
+    match jpeg_data_size(data, off) {
+        .None => .None,
+        .Some(size) => .Some(Hit {
+            name: "jpeg",
+            offset: off,
+            size: size,
+            description: "JPEG image, total size: ${size} bytes",
+            confidence: CONF_MED,
+            declined: off == 0u64,
+        }),
+    }
+}

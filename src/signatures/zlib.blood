@@ -1,0 +1,39 @@
+/// zlib: port of binwalk signatures/zlib.rs (+ extractors/zlib.rs dry run).
+///
+/// Magic table: 78 9C, 78 DA, 78 5E; registered short (magic_offset 0) in
+/// magic.rs. Like Rust's zlib_parser/zlib_decompress, the parser ignores the
+/// zlib header contents and the trailing Adler-32 value: it only dry-runs the
+/// raw DEFLATE stream at off + 2 with flate2/miniz_oxide semantics and
+/// requires a non-empty output. Total size = 2 + consumed deflate bytes + 4.
+namespace bloodwalk
+
+priv fn zlib_bytes_of(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+pub fn sig_zlib_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_short_magic("zlib", zlib_bytes_of([0x78u8, 0x9cu8]), 0u64))
+    t.push(mk_short_magic("zlib", zlib_bytes_of([0x78u8, 0xdau8]), 0u64))
+    t.push(mk_short_magic("zlib", zlib_bytes_of([0x78u8, 0x5eu8]), 0u64))
+    t
+}
+
+pub fn sig_zlib_parse(data: [u8], off: u64) -> Option<Hit> {
+    if off > data.len() || data.len() - off < 2u64 { return .None }
+    let deflate_start: u64 = off + 2u64
+    if deflate_start >= data.len() { return .None }
+
+    let inf: DfResult = deflate_inflate(data, deflate_start)
+    if !inf.ok || inf.out_len == 0u64 { return .None }
+
+    let consumed: u64 = inf.consumed
+    let total_size: u64 = 2u64 + consumed + 4u64
+    .Some(Hit {
+        name: "zlib",
+        offset: off,
+        size: total_size,
+        description: "Zlib compressed file, total size: ${total_size} bytes",
+        confidence: CONF_HIGH,
+    })
+}

@@ -1,0 +1,44 @@
+/// PackImg firmware header: port of binwalk signatures/packimg.rs
+/// (+ structures/packimg.rs).
+///
+/// Layout (little-endian u32s): magic_p1, magic_p2, magic_p3, padding1,
+/// data_size at bytes 16..20. The structure parser needs 20 bytes; the
+/// reported header size is the constant 32. The parser accepts only when
+/// available_data >= header_size (32) + data_size. Hit.size is the constant
+/// header size (32), NOT the total size -- matching Rust. No magic-field
+/// comparison is done in the structure parser (the magic table matched
+/// "--PaCkImGs--"). Confidence is the Rust default, CONF_LOW.
+namespace bloodwalk
+
+priv fn packimg_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+pub fn sig_packimg_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    // "--PaCkImGs--"
+    t.push(mk_magic("packimg", packimg_bytes([
+        0x2du8, 0x2du8, 0x50u8, 0x61u8, 0x43u8, 0x6bu8,
+        0x49u8, 0x6du8, 0x47u8, 0x73u8, 0x2du8, 0x2du8
+    ])))
+    t
+}
+
+pub fn sig_packimg_parse(data: [u8], off: u64) -> Option<Hit> {
+    let HEADER_SIZE: u64 = 32u64
+
+    if off > data.len() { return .None }
+    // Structure: 5 little-endian u32 fields = 20 bytes; data_size at +16.
+    if !has_bytes(data, off, 20u64) { return .None }
+    let .Some(data_size) = get_u32le(data, off + 16u64) else { return .None }
+
+    let available_data: u64 = data.len() - off
+    // Rust: available_data >= header_size + data_size (both small; no overflow).
+    if available_data < HEADER_SIZE + data_size { return .None }
+
+    .Some(Hit {
+        name: "packimg",
+        offset: off,
+        size: HEADER_SIZE,
+        description: "PackImg firmware header, header size: ${HEADER_SIZE} bytes, data size: ${data_size} bytes",
+        confidence: CONF_LOW,
+    })
+}

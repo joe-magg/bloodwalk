@@ -1,0 +1,164 @@
+/// RSA encrypted session key: port of binwalk signatures/rsa.rs.
+///
+/// Five key-size definitions with distinct magics. For the first matching
+/// magic (Rust breaks after the matching definition whether it validates or
+/// not):
+/// - the data must contain through terminator_offset (data_size =
+///   terminator_offset + 1), whose byte must be 0xD2;
+/// - big-endian u64 key ID at keyid_offset;
+/// - usage byte at usage_offset: 2 = encrypt only, 1 = sign and encrypt
+///   (sign implies encrypt); any other value is rejected;
+/// - 2 bytes at valid_offset must be either <first_byte> 0x00 or
+///   <first_byte - 1> followed by one of 0xFF..0xF9.
+/// Confidence CONFIDENCE_MEDIUM; size = data_size. Description includes bits,
+/// can sign/encrypt booleans and key ID formatted as {:#018X}.
+namespace bloodwalk
+
+priv struct RsaDef {
+    magic: Vec<u8>
+    key_size: u64
+    keyid_offset: u64
+    terminator_offset: u64
+    usage_offset: u64
+    valid_offset: u64
+    first_byte: u8
+}
+
+@derive(Copy)
+priv struct RsaInfo {
+    bits: u64
+    can_sign: bool
+    can_encrypt: bool
+    key_id: u64
+    data_size: u64
+}
+
+priv fn rsa_bytes(vals: Vec<u8>) -> Vec<u8> {
+    vals.clone()
+}
+
+priv fn rsa_defs() -> Vec<RsaDef> {
+    let d: Vec<RsaDef> = Vec.new<RsaDef>()
+    d.push(RsaDef {
+        magic: rsa_bytes([0x84u8, 0x8Cu8, 0x03u8]),
+        key_size: 1024u64,
+        keyid_offset: 3u64,
+        terminator_offset: 142u64,
+        usage_offset: 11u64,
+        valid_offset: 12u64,
+        first_byte: 0x04u8,
+    })
+    d.push(RsaDef {
+        magic: rsa_bytes([0x85u8, 0x01u8, 0x0Cu8, 0x03u8]),
+        key_size: 2048u64,
+        keyid_offset: 4u64,
+        terminator_offset: 271u64,
+        usage_offset: 12u64,
+        valid_offset: 13u64,
+        first_byte: 0x08u8,
+    })
+    d.push(RsaDef {
+        magic: rsa_bytes([0x85u8, 0x01u8, 0x8Cu8, 0x03u8]),
+        key_size: 3072u64,
+        keyid_offset: 4u64,
+        terminator_offset: 399u64,
+        usage_offset: 12u64,
+        valid_offset: 13u64,
+        first_byte: 0x0Cu8,
+    })
+    d.push(RsaDef {
+        magic: rsa_bytes([0x85u8, 0x02u8, 0x0Cu8, 0x03u8]),
+        key_size: 4096u64,
+        keyid_offset: 4u64,
+        terminator_offset: 527u64,
+        usage_offset: 12u64,
+        valid_offset: 13u64,
+        first_byte: 0x10u8,
+    })
+    d.push(RsaDef {
+        magic: rsa_bytes([0x85u8, 0x04u8, 0x0Cu8, 0x03u8]),
+        key_size: 8192u64,
+        keyid_offset: 4u64,
+        terminator_offset: 1039u64,
+        usage_offset: 12u64,
+        valid_offset: 13u64,
+        first_byte: 0x20u8,
+    })
+    d
+}
+
+pub fn sig_rsa_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    for d in rsa_defs().view_of() {
+        t.push(mk_magic("rsa", d.magic.clone()))
+    }
+    t
+}
+
+priv fn rsa_hex_nibble(n: u64) -> u8 {
+    if n < 10u64 { (48u64 + n).to_u8() } else { (55u64 + n).to_u8() }
+}
+
+/// Format like Rust "{:#018X}": "0x" + 16 uppercase zero-padded hex digits.
+priv fn rsa_keyid_hex(v: u64) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_byte(0x30u8)
+    out.push_byte(0x78u8)
+    let shift: u64 = 64u64
+    while shift > 0u64 {
+        shift = shift - 4u64
+        let nib: u64 = (v >> shift) & 15u64
+        out.push_byte(rsa_hex_nibble(nib))
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => "0x0" }
+}
+
+priv fn rsa_bool_str(b: bool) -> str {
+    if b { "true" } else { "false" }
+}
+
+priv fn rsa_key_parser(data: [u8], off: u64, d: RsaDef) -> Option<RsaInfo> {
+    let key_data_len: u64 = d.terminator_offset + 1u64
+    if !has_bytes(data, off, key_data_len) { return .None }
+    let term: u8 = data[off + d.terminator_offset]
+    if term != 0xD2u8 { return .None }
+
+    let .Some(key_id) = get_u64be(data, off + d.keyid_offset) else { return .None }
+    let .Some(usage) = get_u8(data, off + d.usage_offset) else { return .None }
+
+    let can_sign: bool = usage == 1u8
+    let can_encrypt0: bool = usage == 2u8
+    let can_encrypt: bool = can_encrypt0 || can_sign
+    if !can_sign && !can_encrypt { return .None }
+
+    let .Some(b0) = get_u8(data, off + d.valid_offset) else { return .None }
+    let .Some(b1) = get_u8(data, off + d.valid_offset + 1u64) else { return .None }
+    let ok_a: bool = b0 == d.first_byte && b1 == 0x00u8
+    let ok_b: bool = b0 == (d.first_byte - 1u8) && b1 >= 0xF9u8 && b1 <= 0xFFu8
+    if !(ok_a || ok_b) { return .None }
+
+    .Some(RsaInfo {
+        bits: d.key_size,
+        can_sign: can_sign,
+        can_encrypt: can_encrypt,
+        key_id: key_id,
+        data_size: key_data_len,
+    })
+}
+
+pub fn sig_rsa_parse(data: [u8], off: u64) -> Option<Hit> {
+    for d in rsa_defs().view_of() {
+        if !starts_with(data, off, d.magic.view_of()) { continue }
+        let info_opt = rsa_key_parser(data, off, d.clone())
+        let .Some(info) = info_opt else { return .None }
+        let description: str = "RSA encrypted session key, ${info.bits} bits, can sign: ${rsa_bool_str(info.can_sign)}, can encrypt: ${rsa_bool_str(info.can_encrypt)}, key ID: ${rsa_keyid_hex(info.key_id)}"
+        return .Some(Hit {
+            name: "rsa",
+            offset: off,
+            size: info.data_size,
+            description: description,
+            confidence: CONF_MED,
+        })
+    }
+    .None
+}

@@ -1,0 +1,242 @@
+/// UBI and UBIFS: port of binwalk signatures/ubi.rs + structures/ubi.rs.
+/// Both parsers are registered from upstream's signatures/ubi.rs module:
+///   - "ubi":   magic "UBI#\x01\x00\x00\x00" (8 bytes), EC header, description
+///              "UBI image";
+///   - "ubifs": magic 31 18 10 06 (4 bytes), superblock, description
+///              "UBIFS image" (UBI_FS_DESCRIPTION).
+///
+/// Validation mirrors the Rust parsers:
+///   - UBIFS superblock is a little-endian 128-byte structure (+3968 bytes of
+///     padding included in the CRC span, total 4096). Requires padding1 (+22
+///     u32) == 0, padding2 (+86 u16) == 0, node_type (+20 u8) == 6,
+///     group_type (+21 u8) <= 2, and the u32 header_crc (+4) to equal
+///     ubi_crc(bytes [8..4096]); ubi_crc is
+///     (!standard_crc32) & 0xFFFFFFFF, i.e. crc32 ^ 0xFFFFFFFF.
+///     Size = leb_count (+40 u32) * leb_size (+36 u32). Confidence HIGH.
+///   - UBI erase-count header is a big-endian 64-byte structure; requires all
+///     padding fields zero, data_offset (+20 u32) >= 64,
+///     volume_id_header_offset (+16 u32) >= 64, both absolute offsets < file
+///     length (strict), and header_crc (+60) equal to ubi_crc(bytes [0..60]).
+///   - UBI image size scans the slice starting at the EC header for every
+///     overlapping occurrence of "UBI!\x01", parses a 64-byte big-endian
+///     volume header at each, requiring padding1 (+16 u32), padding2 (+36
+///     u32), padding3 (+48 u64) and padding4 (+56 u32) all zero and
+///     header_crc (+60) == ubi_crc(bytes [0..60]). Each valid volume header
+///     increments block_count; the distance between consecutive valid volume
+///     headers is tallied, the most frequent distance is leb_size, and
+///     image_size = block_count * leb_size (requires both nonzero).
+///     Description: "UBI image, version: <version>, image size: <n> bytes".
+///     Confidence HIGH.
+///
+/// Deviations:
+///   - Ties for most-common LEB distance are broken deterministically by
+///     first-seen order; Rust iterates a HashMap (arbitrary tie order).
+///   - The EC/volume/superblock structure parsers in Rust rely on the scanner
+///     magic match; this port redundantly checks the registered magic bytes
+///     at the match offset, which cannot reject any scan-reachable input.
+namespace bloodwalk
+
+priv fn ubi_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+priv fn ubi_ec_magic_bytes() -> Vec<u8> {
+    ubi_bytes([0x55u8, 0x42u8, 0x49u8, 0x23u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8]) // "UBI#\x01\x00\x00\x00"
+}
+
+priv fn ubi_vol_magic_bytes() -> Vec<u8> {
+    ubi_bytes([0x55u8, 0x42u8, 0x49u8, 0x21u8, 0x01u8]) // "UBI!\x01"
+}
+
+priv fn ubi_fs_magic_bytes() -> Vec<u8> {
+    ubi_bytes([0x31u8, 0x18u8, 0x10u8, 0x06u8])
+}
+
+pub fn sig_ubi_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("ubi", ubi_ec_magic_bytes()))
+    t
+}
+
+pub fn sig_ubifs_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("ubifs", ubi_fs_magic_bytes()))
+    t
+}
+
+/// UBI checksum: (!crc32(data)) & 0xFFFFFFFF.
+priv fn ubi_crc(data: [u8], off: u64, n: u64) -> u64 {
+    crc32(data, off, n) ^ 4294967295u64
+}
+
+@derive(Copy)
+priv struct UbiEcHeader {
+    version: u64
+    data_offset: u64
+    volume_offset: u64
+}
+
+/// Port of structures/ubi.rs parse_ubi_ec_header.
+priv fn ubi_parse_ec_header(data: [u8], off: u64) -> Option<UbiEcHeader> {
+    if !starts_with(data, off, ubi_ec_magic_bytes().view_of()) { return .None }
+    if !has_bytes(data, off, 64u64) { return .None }
+
+    let .Some(version) = get_u8(data, off + 4u64) else { return .None }
+    let .Some(pad1a) = get_u8(data, off + 5u64) else { return .None }
+    let .Some(pad1b) = get_u8(data, off + 6u64) else { return .None }
+    let .Some(pad1c) = get_u8(data, off + 7u64) else { return .None }
+    let .Some(volume_offset) = get_u32be(data, off + 16u64) else { return .None }
+    let .Some(data_offset) = get_u32be(data, off + 20u64) else { return .None }
+    let .Some(pad2) = get_u64be(data, off + 28u64) else { return .None }
+    let .Some(pad3) = get_u64be(data, off + 36u64) else { return .None }
+    let .Some(pad4) = get_u64be(data, off + 44u64) else { return .None }
+    let .Some(pad5) = get_u64be(data, off + 52u64) else { return .None }
+    let .Some(stored_crc) = get_u32be(data, off + 60u64) else { return .None }
+
+    if pad1a != 0u64 || pad1b != 0u64 || pad1c != 0u64
+        || pad2 != 0u64 || pad3 != 0u64 || pad4 != 0u64 || pad5 != 0u64 {
+        return .None
+    }
+
+    // Offsets must lie beyond the 64-byte EC header.
+    if data_offset < 64u64 || volume_offset < 64u64 { return .None }
+
+    // CRC covers the first 60 bytes of the header.
+    let calc_crc: u64 = ubi_crc(data, off, 60u64)
+    if calc_crc != stored_crc { return .None }
+
+    .Some(UbiEcHeader {
+        version: version.to_u64(),
+        data_offset: data_offset,
+        volume_offset: volume_offset,
+    })
+}
+
+/// Port of structures/ubi.rs parse_ubi_volume_header (returns true on Ok).
+priv fn ubi_parse_volume_header(data: [u8], off: u64) -> bool {
+    if !starts_with(data, off, ubi_vol_magic_bytes().view_of()) { return false }
+    if !has_bytes(data, off, 64u64) { return false }
+
+    let .Some(pad1) = get_u32be(data, off + 16u64) else { return false }
+    let .Some(pad2) = get_u32be(data, off + 36u64) else { return false }
+    let .Some(pad3) = get_u64be(data, off + 48u64) else { return false }
+    let .Some(pad4) = get_u32be(data, off + 56u64) else { return false }
+    let .Some(stored_crc) = get_u32be(data, off + 60u64) else { return false }
+
+    if pad1 != 0u64 || pad2 != 0u64 || pad3 != 0u64 || pad4 != 0u64 {
+        return false
+    }
+    let calc_crc: u64 = ubi_crc(data, off, 60u64)
+    calc_crc == stored_crc
+}
+
+/// Port of signatures/ubi.rs get_ubi_image_size over data[off..].
+priv fn ubi_image_size(data: [u8], off: u64) -> Option<u64> {
+    let vol_magic: Vec<u8> = ubi_vol_magic_bytes()
+
+    let block_count: u64 = 0u64
+    let prev_vol_offset: u64 = 0u64
+    let best_leb_size: u64 = 0u64
+    let best_leb_count: u64 = 0u64
+    let cand_sizes: Vec<u64> = Vec.new<u64>()
+    let cand_counts: Vec<u64> = Vec.new<u64>()
+
+    // Overlapping scan for every "UBI!\x01" occurrence.
+    let from: u64 = off
+    while find_from(data, from, vol_magic.view_of()) is .Some(at) {
+        let pos: u64 = at - off
+        if ubi_parse_volume_header(data, off + pos) {
+            block_count = block_count + 1u64
+
+            // Distance between two consecutive valid volume headers.
+            if prev_vol_offset != 0u64 {
+                let this_leb: u64 = pos - prev_vol_offset
+                let found: bool = false
+                let j: u64 = 0u64
+                while j < cand_sizes.len() {
+                    if cand_sizes[j] == this_leb {
+                        cand_counts[j] = cand_counts[j] + 1u64
+                        found = true
+                        break
+                    }
+                    j = j + 1u64
+                }
+                if !found {
+                    cand_sizes.push(this_leb)
+                    cand_counts.push(1u64)
+                }
+            }
+            prev_vol_offset = pos
+        }
+        from = at + 1u64
+    }
+
+    // Pick the most common LEB size (strictly greater; first seen on ties).
+    let k: u64 = 0u64
+    while k < cand_sizes.len() {
+        if cand_counts[k] > best_leb_count {
+            best_leb_size = cand_sizes[k]
+            best_leb_count = cand_counts[k]
+        }
+        k = k + 1u64
+    }
+
+    if best_leb_size != 0u64 && block_count != 0u64 {
+        if block_count > 18446744073709551615u64 / best_leb_size { return .None }
+        return .Some(block_count * best_leb_size)
+    }
+    .None
+}
+
+/// Port of signatures/ubi.rs ubi_parser.
+pub fn sig_ubi_parse(data: [u8], off: u64) -> Option<Hit> {
+    if off >= data.len() { return .None }
+    let .Some(ec) = ubi_parse_ec_header(data, off) else { return .None }
+
+    let avail: u64 = data.len() - off
+    // Rust: file_data.len() > offset + data_offset (and same for volume).
+    if !(ec.data_offset < avail && ec.volume_offset < avail) { return .None }
+
+    let .Some(image_size) = ubi_image_size(data, off) else { return .None }
+    let desc: str = "UBI image, version: ${ec.version}, image size: ${image_size} bytes"
+    .Some(Hit {
+        name: "ubi",
+        offset: off,
+        size: image_size,
+        description: desc,
+        confidence: CONF_HIGH,
+    })
+}
+
+/// Port of signatures/ubi.rs ubifs_parser + structures/ubi.rs
+/// parse_ubi_superblock_header.
+pub fn sig_ubifs_parse(data: [u8], off: u64) -> Option<Hit> {
+    if off >= data.len() { return .None }
+    if !starts_with(data, off, ubi_fs_magic_bytes().view_of()) { return .None }
+    if !has_bytes(data, off, 128u64) { return .None }
+
+    let .Some(stored_crc) = get_u32le(data, off + 4u64) else { return .None }
+    let .Some(node_type) = get_u8(data, off + 20u64) else { return .None }
+    let .Some(group_type) = get_u8(data, off + 21u64) else { return .None }
+    let .Some(padding1) = get_u32le(data, off + 22u64) else { return .None }
+    let .Some(leb_size) = get_u32le(data, off + 36u64) else { return .None }
+    let .Some(leb_count) = get_u32le(data, off + 40u64) else { return .None }
+    let .Some(padding2) = get_u16le(data, off + 86u64) else { return .None }
+
+    if padding1 != 0u64 || padding2 != 0u64 { return .None }
+    if node_type != 6u64 { return .None }
+    if group_type > 2u64 { return .None }
+
+    // CRC covers bytes [8..4096) relative to the superblock magic.
+    if !has_bytes(data, off, 4096u64) { return .None }
+    let calc_crc: u64 = ubi_crc(data, off + 8u64, 4088u64)
+    if calc_crc != stored_crc { return .None }
+
+    let size: u64 = leb_count * leb_size
+    let desc: str = "UBIFS image, total size: ${size} bytes"
+    .Some(Hit {
+        name: "ubifs",
+        offset: off,
+        size: size,
+        description: desc,
+        confidence: CONF_HIGH,
+    })
+}

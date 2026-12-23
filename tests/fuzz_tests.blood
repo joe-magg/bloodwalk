@@ -1,0 +1,600 @@
+/// Seeded mutation fuzz tests for hostile-input safety.
+/// Each parser gets a minimal valid fixture (embedded inline, at a nonzero
+/// offset where applicable) and a seed-driven LCG applies bit flips,
+/// pseudo-random truncations, and pure random buffers with a planted magic
+/// pattern. Parsing and scanning any mutation must return without trapping.
+namespace bloodwalk
+
+priv struct FzCase {
+    name: str,
+    buf: Vec<u8>,
+    off: u64,
+    magic: Vec<u8>,
+}
+
+priv fn fz_next(s: u64) -> u64 {
+    s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+}
+
+priv fn fz_push_u16le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+}
+
+priv fn fz_push_u32le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+}
+
+priv fn fz_push_u32be(mut v: Vec<u8>, x: u64) {
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push((x % 256u64).to_u8())
+}
+
+priv fn fz_push_u64le(mut v: Vec<u8>, x: u64) {
+    fz_push_u32le(mut v, x % 4294967296u64)
+    fz_push_u32le(mut v, x / 4294967296u64)
+}
+
+priv fn fz_push_bytes(mut v: Vec<u8>, bytes: [u8]) {
+    let i: u64 = 0u64
+    while i < bytes.len() {
+        v.push(bytes[i])
+        i = i + 1u64
+    }
+}
+
+priv fn fz_zeros(mut v: Vec<u8>, n: u64) {
+    let i: u64 = 0u64
+    while i < n {
+        v.push(0u8)
+        i = i + 1u64
+    }
+}
+
+priv fn fz_put_bytes_str(mut v: Vec<u8>, off: u64, s: str) {
+    let i: u64 = 0u64
+    while i < s.len() {
+        v[off + i] = s.byte(i)
+        i = i + 1u64
+    }
+}
+
+priv fn fz_put_u32be(mut v: Vec<u8>, off: u64, x: u64) {
+    v[off] = ((x / 16777216u64) % 256u64).to_u8()
+    v[off + 1u64] = ((x / 65536u64) % 256u64).to_u8()
+    v[off + 2u64] = ((x / 256u64) % 256u64).to_u8()
+    v[off + 3u64] = (x % 256u64).to_u8()
+}
+
+priv fn fz_prefixed(prefix_len: u64, fill: u8, body: [u8]) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < prefix_len {
+        v.push(fill)
+        i = i + 1u64
+    }
+    let j: u64 = 0u64
+    while j < body.len() {
+        v.push(body[j])
+        j = j + 1u64
+    }
+    v
+}
+
+// ---- gzip ----
+priv fn fz_gzip_case() -> FzCase {
+    let buf: Vec<u8> = [
+        0x00u8, 0xffu8, 0xaau8,
+        0x1fu8, 0x8bu8, 0x08u8, 0x08u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8,
+        0x61u8, 0x62u8, 0x00u8,
+        0x01u8, 0x02u8, 0x00u8, 0xfdu8, 0xffu8, 0x68u8, 0x69u8,
+        0xacu8, 0x2au8, 0x93u8, 0xd8u8, 0x02u8, 0x00u8, 0x00u8, 0x00u8,
+    ]
+    let magic: Vec<u8> = [0x1fu8, 0x8bu8]
+    FzCase { name: "gzip", buf: buf, off: 3u64, magic: magic }
+}
+
+// ---- png ----
+priv fn fz_png_chunk(mut v: Vec<u8>, typ: [u8], payload: [u8]) {
+    fz_push_u32be(mut v, payload.len())
+    fz_push_bytes(mut v, typ)
+    fz_push_bytes(mut v, payload)
+    let crc_in: Vec<u8> = Vec.new<u8>()
+    fz_push_bytes(mut crc_in, typ)
+    fz_push_bytes(mut crc_in, payload)
+    fz_push_u32be(mut v, crc32(crc_in.view_of(), 0u64, crc_in.len()))
+}
+
+priv fn fz_png_case() -> FzCase {
+    let body: Vec<u8> = Vec.new<u8>()
+    fz_push_bytes(mut body, [0x89u8, 0x50u8, 0x4eu8, 0x47u8, 0x0du8, 0x0au8, 0x1au8, 0x0au8])
+    fz_png_chunk(mut body, [0x49u8, 0x48u8, 0x44u8, 0x52u8],
+        [0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8,
+         0x08u8, 0x02u8, 0x00u8, 0x00u8, 0x00u8])
+    fz_png_chunk(mut body, [0x49u8, 0x44u8, 0x41u8, 0x54u8],
+        [0x78u8, 0x9cu8, 0x03u8, 0x00u8])
+    let empty: Vec<u8> = Vec.new<u8>()
+    fz_png_chunk(mut body, [0x49u8, 0x45u8, 0x4eu8, 0x44u8], empty.view_of())
+    let buf: Vec<u8> = fz_prefixed(7u64, 0x55u8, body.view_of())
+    let magic: Vec<u8> = [
+        0x89u8, 0x50u8, 0x4eu8, 0x47u8, 0x0du8, 0x0au8, 0x1au8, 0x0au8,
+        0x00u8, 0x00u8, 0x00u8, 0x0du8, 0x49u8, 0x48u8, 0x44u8, 0x52u8,
+    ]
+    FzCase { name: "png", buf: buf, off: 7u64, magic: magic }
+}
+
+// ---- jpeg ----
+priv fn fz_jpeg_case() -> FzCase {
+    let body: Vec<u8> = Vec.new<u8>()
+    fz_push_bytes(mut body, [0xffu8, 0xd8u8])                    // SOI
+    fz_push_bytes(mut body, [0xffu8, 0xe0u8, 0x00u8, 0x10u8])    // APP0 len 16
+    fz_push_bytes(mut body, [0x4au8, 0x46u8, 0x49u8, 0x46u8, 0x00u8,
+        0x01u8, 0x01u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8])
+    fz_push_bytes(mut body, [0xffu8, 0xdau8, 0x00u8, 0x04u8, 0x01u8, 0x02u8]) // SOS
+    fz_push_bytes(mut body, [0x55u8, 0xffu8, 0xd9u8])            // scan + EOI
+    let buf: Vec<u8> = fz_prefixed(5u64, 0x99u8, body.view_of())
+    let magic: Vec<u8> = [
+        0xffu8, 0xd8u8, 0xffu8, 0xe0u8, 0x00u8, 0x10u8,
+        0x4au8, 0x46u8, 0x49u8, 0x46u8, 0x00u8,
+    ]
+    FzCase { name: "jpeg", buf: buf, off: 5u64, magic: magic }
+}
+
+// ---- zip ----
+priv fn fz_zip_local(name: [u8], payload: [u8]) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    fz_push_u32le(mut v, 0x04034b50u64)
+    fz_push_u16le(mut v, 20u64)
+    fz_push_u16le(mut v, 0u64)
+    fz_push_u16le(mut v, 0u64)
+    fz_push_u16le(mut v, 0u64)
+    fz_push_u16le(mut v, 0u64)
+    fz_push_u32le(mut v, 0u64)
+    fz_push_u32le(mut v, payload.len())
+    fz_push_u32le(mut v, payload.len())
+    fz_push_u16le(mut v, name.len())
+    fz_push_u16le(mut v, 0u64)
+    fz_push_bytes(mut v, name)
+    fz_push_bytes(mut v, payload)
+    v
+}
+
+priv fn fz_zip_central(name: [u8], payload_len: u64, local_off: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    fz_push_u32le(mut v, 0x02014b50u64)
+    fz_push_u16le(mut v, 20u64)
+    fz_push_u16le(mut v, 20u64)
+    fz_push_u16le(mut v, 0u64)
+    fz_push_u16le(mut v, 0u64)
+    fz_push_u16le(mut v, 0u64)
+    fz_push_u16le(mut v, 0u64)
+    fz_push_u32le(mut v, 0u64)
+    fz_push_u32le(mut v, payload_len)
+    fz_push_u32le(mut v, payload_len)
+    fz_push_u16le(mut v, name.len())
+    fz_push_u16le(mut v, 0u64)
+    fz_push_u16le(mut v, 0u64)
+    fz_push_u16le(mut v, 0u64)
+    fz_push_u16le(mut v, 0u64)
+    fz_push_u32le(mut v, 0u64)
+    fz_push_u32le(mut v, local_off)
+    fz_push_bytes(mut v, name)
+    v
+}
+
+priv fn fz_zip_eocd(entries: u64, cd_size: u64, cd_off: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    fz_push_u32le(mut v, 0x06054b50u64)
+    fz_push_u16le(mut v, 0u64)
+    fz_push_u16le(mut v, 0u64)
+    fz_push_u16le(mut v, entries)
+    fz_push_u16le(mut v, entries)
+    fz_push_u32le(mut v, cd_size)
+    fz_push_u32le(mut v, cd_off)
+    fz_push_u16le(mut v, 0u64)
+    v
+}
+
+priv fn fz_zip_case() -> FzCase {
+    let name: Vec<u8> = [0x61u8, 0x2eu8, 0x74u8, 0x78u8, 0x74u8]
+    let payload: Vec<u8> = [0x68u8, 0x65u8, 0x6cu8, 0x6cu8, 0x6fu8]
+    let local: Vec<u8> = fz_zip_local(name.view_of(), payload.view_of())
+    let cd: Vec<u8> = fz_zip_central(name.view_of(), payload.len(), 0u64)
+    let eocd: Vec<u8> = fz_zip_eocd(1u64, cd.len(), local.len())
+    let zip: Vec<u8> = Vec.new<u8>()
+    fz_push_bytes(mut zip, local.view_of())
+    fz_push_bytes(mut zip, cd.view_of())
+    fz_push_bytes(mut zip, eocd.view_of())
+    let buf: Vec<u8> = fz_prefixed(7u64, 0x55u8, zip.view_of())
+    let magic: Vec<u8> = [0x50u8, 0x4bu8, 0x03u8, 0x04u8]
+    FzCase { name: "zip", buf: buf, off: 7u64, magic: magic }
+}
+
+// ---- xz ----
+priv fn fz_xz_case() -> FzCase {
+    let body: Vec<u8> = [
+        0xFDu8, 0x37u8, 0x7Au8, 0x58u8, 0x5Au8, 0x00u8, 0x00u8, 0x01u8,
+        0x69u8, 0x22u8, 0xDEu8, 0x36u8, 0x04u8, 0xC0u8, 0x16u8, 0x12u8,
+        0x21u8, 0x01u8, 0x16u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0xA7u8, 0x51u8, 0x77u8, 0x9Eu8,
+        0x01u8, 0x00u8, 0x11u8, 0x62u8, 0x6Cu8, 0x6Fu8, 0x6Fu8, 0x64u8,
+        0x77u8, 0x61u8, 0x6Cu8, 0x6Bu8, 0x20u8, 0x78u8, 0x7Au8, 0x20u8,
+        0x74u8, 0x65u8, 0x73u8, 0x74u8, 0x0Au8, 0x00u8, 0x00u8, 0x00u8,
+        0xFDu8, 0xDEu8, 0x47u8, 0x1Fu8, 0x00u8, 0x01u8, 0x2Eu8, 0x12u8,
+        0x4Fu8, 0xCDu8, 0x38u8, 0xD8u8, 0x90u8, 0x42u8, 0x99u8, 0x0Du8,
+        0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x59u8, 0x5Au8,
+    ]
+    let buf: Vec<u8> = fz_prefixed(13u64, 0xCCu8, body.view_of())
+    let magic: Vec<u8> = [0xFDu8, 0x37u8, 0x7Au8, 0x58u8, 0x5Au8, 0x00u8]
+    FzCase { name: "xz", buf: buf, off: 13u64, magic: magic }
+}
+
+// ---- elf ----
+priv fn fz_elf_case() -> FzCase {
+    let body: Vec<u8> = [
+        0x7fu8, 0x45u8, 0x4cu8, 0x46u8,
+        0x02u8, 0x01u8, 0x01u8, 0x03u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x02u8, 0x00u8, 0x3eu8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x40u8, 0x00u8, 0x38u8, 0x00u8,
+        0x00u8, 0x00u8, 0x40u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+    ]
+    let buf: Vec<u8> = fz_prefixed(7u64, 0xAAu8, body.view_of())
+    let magic: Vec<u8> = [0x7fu8, 0x45u8, 0x4cu8, 0x46u8]
+    FzCase { name: "elf", buf: buf, off: 7u64, magic: magic }
+}
+
+// ---- squashfs (v4 little endian) ----
+priv fn fz_squashfs_case() -> FzCase {
+    let body: Vec<u8> = Vec.new<u8>()
+    fz_push_bytes(mut body, [0x68u8, 0x73u8, 0x71u8, 0x73u8]) // hsqs
+    fz_push_u32le(mut body, 42u64)          // inode_count
+    fz_push_u32le(mut body, 0x672699bfu64)  // mtime
+    fz_push_u32le(mut body, 131072u64)      // block_size
+    fz_push_u32le(mut body, 3u64)           // fragment_count
+    fz_push_u16le(mut body, 1u64)           // compression_id
+    fz_push_u16le(mut body, 17u64)          // block_log
+    fz_push_u16le(mut body, 0x00c0u64)      // flags
+    fz_push_u16le(mut body, 1u64)           // id_count
+    fz_push_u16le(mut body, 4u64)           // major_version
+    fz_push_u16le(mut body, 0u64)           // minor_version
+    fz_push_u64le(mut body, 0x20u64)        // root_inode_ref
+    fz_push_u64le(mut body, 300u64)         // image_size
+    fz_push_u64le(mut body, 200u64)         // uid_start
+    fz_zeros(mut body, 300u64 - 56u64)
+    let buf: Vec<u8> = fz_prefixed(9u64, 0x41u8, body.view_of())
+    let magic: Vec<u8> = [0x68u8, 0x73u8, 0x71u8, 0x73u8]
+    FzCase { name: "squashfs", buf: buf, off: 9u64, magic: magic }
+}
+
+// ---- tar ----
+priv fn fz_tar_checksum(mut h: Vec<u8>, off: u64, value: u64) {
+    let v: u64 = value
+    let i: u64 = 0u64
+    while i < 6u64 {
+        let digit: u64 = v % 8u64
+        let pos: u64 = 5u64 - i
+        h[off + pos] = (0x30u64 + digit).to_u8()
+        v = v / 8u64
+        i = i + 1u64
+    }
+    h[off + 6u64] = 0u8
+    h[off + 7u64] = 0x20u8
+}
+
+priv fn fz_tar_header() -> Vec<u8> {
+    let h: Vec<u8> = Vec.new<u8>()
+    fz_zeros(mut h, 512u64)
+    fz_put_bytes_str(mut h, 0u64, "file.txt")
+    fz_put_bytes_str(mut h, 100u64, "0000644")
+    fz_put_bytes_str(mut h, 108u64, "0000000")
+    fz_put_bytes_str(mut h, 116u64, "0000000")
+    fz_put_bytes_str(mut h, 124u64, "00000000004")
+    fz_put_bytes_str(mut h, 136u64, "00000000000")
+    fz_put_bytes_str(mut h, 257u64, "ustar")
+    fz_put_bytes_str(mut h, 263u64, "00")
+    let sum: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 512u64 {
+        if i >= 148u64 && i < 156u64 {
+            sum = sum + 0x20u64
+        } else {
+            sum = sum + h[i].to_u64()
+        }
+        i = i + 1u64
+    }
+    fz_tar_checksum(mut h, 148u64, sum)
+    h
+}
+
+priv fn fz_tar_case() -> FzCase {
+    let buf: Vec<u8> = fz_prefixed(7u64, 0xAAu8, Vec.new<u8>().view_of())
+    let header: Vec<u8> = fz_tar_header()
+    fz_push_bytes(mut buf, header.view_of())
+    let data: Vec<u8> = Vec.new<u8>()
+    fz_zeros(mut data, 512u64)
+    fz_put_bytes_str(mut data, 0u64, "ABCD")
+    fz_push_bytes(mut buf, data.view_of())
+    let end: Vec<u8> = Vec.new<u8>()
+    fz_zeros(mut end, 1024u64)
+    fz_push_bytes(mut buf, end.view_of())
+    let magic: Vec<u8> = [0x75u8, 0x73u8, 0x74u8, 0x61u8, 0x72u8, 0x00u8]
+    FzCase { name: "tarball", buf: buf, off: 7u64 + 257u64, magic: magic }
+}
+
+// ---- pe ----
+priv fn fz_pe_case() -> FzCase {
+    let v: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0u64
+    while k < 16u64 {
+        v.push(0xAAu8)
+        k = k + 1u64
+    }
+    let dos_start: u64 = v.len()
+    fz_push_u16le(mut v, 0x5A4Du64) // MZ
+    let i: u64 = 2u64
+    while i < 60u64 {
+        v.push(0u8)
+        i = i + 1u64
+    }
+    fz_push_u32le(mut v, 64u64) // e_lfanew
+    while v.len() < dos_start + 64u64 {
+        v.push(0u8)
+    }
+    let pe_start: u64 = dos_start + 64u64
+    while v.len() < pe_start {
+        v.push(0u8)
+    }
+    fz_push_u32le(mut v, 0x00004550u64) // PE\0\0
+    fz_push_u16le(mut v, 0x8664u64)     // machine x86-64
+    let j: u64 = 0u64
+    while j < 18u64 {
+        v.push(0u8)
+        j = j + 1u64
+    }
+    let magic: Vec<u8> = [
+        0x4du8, 0x5au8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+    ]
+    FzCase { name: "pe", buf: v, off: 16u64, magic: magic }
+}
+
+// ---- bzip2 ----
+priv fn fz_bzip2_case() -> FzCase {
+    // Real bzip2 stream ("hello\n", 42 bytes, system bzip2) — the parser now
+    // dry-run decodes, so a bare header is not a valid fixture.
+    let hdr: Vec<u8> = [0x42u8, 0x5au8, 0x68u8, 0x31u8, 0x31u8, 0x41u8, 0x59u8, 0x26u8, 0x53u8, 0x59u8, 0xc1u8, 0xc0u8, 0x80u8, 0xe2u8, 0x00u8, 0x00u8, 0x01u8, 0x41u8, 0x00u8, 0x00u8, 0x10u8, 0x02u8, 0x44u8, 0xa0u8, 0x00u8, 0x30u8, 0xcdu8, 0x00u8, 0xc3u8, 0x46u8, 0x29u8, 0x97u8, 0x17u8, 0x72u8, 0x45u8, 0x38u8, 0x50u8, 0x90u8, 0xc1u8, 0xc0u8, 0x80u8, 0xe2u8]
+    let buf: Vec<u8> = fz_prefixed(7u64, 0x55u8, hdr.view_of())
+    FzCase { name: "bzip2", buf: buf, off: 7u64, magic: hdr.clone() }
+}
+
+// ---- romfs ----
+priv fn fz_romfs_case() -> FzCase {
+    let base: u64 = 13u64
+    let image_size: u64 = 64u64
+    let v: Vec<u8> = Vec.new<u8>()
+    fz_zeros(mut v, base + image_size)
+    let i: u64 = 0u64
+    while i < base {
+        v[i] = 0x5Au8
+        i = i + 1u64
+    }
+    // magic "-rom1fs-"
+    let magic: Vec<u8> = [0x2du8, 0x72u8, 0x6fu8, 0x6du8, 0x31u8, 0x66u8, 0x73u8, 0x2du8]
+    let mi: u64 = 0u64
+    while mi < magic.len() {
+        v[base + mi] = magic[mi]
+        mi = mi + 1u64
+    }
+    fz_put_u32be(mut v, base + 8u64, image_size)
+    fz_put_bytes_str(mut v, base + 16u64, "vol")
+    // Root entry: next_header_offset raw = 2, name "x" at +16.
+    fz_put_u32be(mut v, base + 32u64, 2u64)
+    v[base + 48u64] = 0x78u8
+    // Word-sum checksum over the whole image.
+    let sum: u64 = 0u64
+    let j: u64 = 0u64
+    while j < image_size {
+        let idx: u64 = base + j
+        let w: u64 = v[idx].to_u64() * 16777216u64
+            + v[idx + 1u64].to_u64() * 65536u64
+            + v[idx + 2u64].to_u64() * 256u64
+            + v[idx + 3u64].to_u64()
+        sum = (sum + w) & 4294967295u64
+        j = j + 4u64
+    }
+    let check: u64 = (4294967296u64 - sum) & 4294967295u64
+    fz_put_u32be(mut v, base + 12u64, check)
+    FzCase { name: "romfs", buf: v, off: base, magic: magic }
+}
+
+// ---- uImage ----
+priv fn fz_uimage_case() -> FzCase {
+    let off: u64 = 16u64
+    let h: Vec<u8> = Vec.new<u8>()
+    fz_zeros(mut h, 64u64)
+    fz_put_u32be(mut h, 0u64, 0x27051956u64)  // magic
+    fz_put_u32be(mut h, 4u64, 0u64)           // header CRC placeholder
+    fz_put_u32be(mut h, 8u64, 1700000000u64)  // timestamp
+    fz_put_u32be(mut h, 12u64, 4u64)          // data size
+    fz_put_u32be(mut h, 16u64, 0xDEADBEEFu64) // load address
+    fz_put_u32be(mut h, 20u64, 0x1A2B3C4Du64) // entry point
+    let data: Vec<u8> = [0xDEu8, 0xADu8, 0xBEu8, 0xEFu8]
+    fz_put_u32be(mut h, 24u64, crc32(data.view_of(), 0u64, 4u64))
+    h[28u64] = 5u8 // Linux
+    h[29u64] = 2u8 // ARM
+    h[30u64] = 2u8 // OS Kernel Image
+    h[31u64] = 1u8 // gzip
+    fz_put_bytes_str(mut h, 32u64, "testimg")
+    fz_put_u32be(mut h, 4u64, crc32(h.view_of(), 0u64, 64u64))
+    let buf: Vec<u8> = Vec.new<u8>()
+    let p: u64 = 0u64
+    while p < off {
+        buf.push(0xAAu8)
+        p = p + 1u64
+    }
+    fz_push_bytes(mut buf, h.view_of())
+    fz_push_bytes(mut buf, data.view_of())
+    let magic: Vec<u8> = [0x27u8, 0x05u8, 0x19u8, 0x56u8]
+    FzCase { name: "uimage", buf: buf, off: off, magic: magic }
+}
+
+priv fn fz_fuzz(c: FzCase, seed: u64) {
+    let none: Vec<str> = Vec.new<str>()
+    let iters: u64 = 72u64
+    let i: u64 = 0u64
+    let state: u64 = seed ^ 0x9E3779B97F4A7C15u64
+    while i < iters {
+        state = fz_next(state)
+        let kind: u64 = state % 3u64
+        state = fz_next(state)
+        let m: Vec<u8> = Vec.new<u8>()
+        if kind == 0u64 {
+            // Byte flips at seed-derived positions.
+            fz_push_bytes(mut m, c.buf.view_of())
+            if m.len() > 0u64 {
+                state = fz_next(state)
+                let flips: u64 = 1u64 + (state % 4u64)
+                let f: u64 = 0u64
+                while f < flips {
+                    state = fz_next(state)
+                    let pos: u64 = state % m.len()
+                    state = fz_next(state)
+                    let bit: u8 = (1u64 << (state % 8u64)).to_u8()
+                    m[pos] = m[pos] ^ bit
+                    f = f + 1u64
+                }
+            }
+        } else if kind == 1u64 {
+            // Pseudo-random truncation length.
+            state = fz_next(state)
+            let cut: u64 = state % (c.buf.len() + 1u64)
+            let j: u64 = 0u64
+            while j < cut {
+                m.push(c.buf[j])
+                j = j + 1u64
+            }
+        } else {
+            // Pure random bytes with the parser's magic planted at c.off.
+            state = fz_next(state)
+            let extra: u64 = state % 40u64
+            let total: u64 = c.off + c.magic.len() + extra
+            let j: u64 = 0u64
+            while j < total {
+                state = fz_next(state)
+                m.push(((state >> 24u64) % 256u64).to_u8())
+                j = j + 1u64
+            }
+            let k: u64 = 0u64
+            while k < c.magic.len() {
+                if c.off + k < m.len() {
+                    m[c.off + k] = c.magic[k]
+                }
+                k = k + 1u64
+            }
+        }
+
+        // Any Option result is acceptable; passing without a trap is the assertion.
+        let _parsed: Option<Hit> = parse_sig(c.name, m.view_of(), c.off)
+        if i % 5u64 == 0u64 {
+            state = fz_next(state)
+            let o: u64 = state % (m.len() + 4u64)
+            let _parsed_at: Option<Hit> = parse_sig(c.name, m.view_of(), o)
+        }
+        if i % 8u64 == 0u64 {
+            let _h_safe: Vec<Hit> = scan(m.view_of(), none.view_of(), none.view_of(), false)
+            let _h_all: Vec<Hit> = scan(m.view_of(), none.view_of(), none.view_of(), true)
+        }
+        i = i + 1u64
+    }
+}
+
+test "fuzz mutation positions vary with seed" {
+    let len: u64 = 61u64
+    let a: u64 = fz_next(0u64 ^ 0x9E3779B97F4A7C15u64)
+    let b: u64 = fz_next(1u64 ^ 0x9E3779B97F4A7C15u64)
+    assert a % len != b % len
+    let c: u64 = fz_next(fz_next(fz_next(a)))
+    let d: u64 = fz_next(fz_next(fz_next(b)))
+    assert c % len != d % len
+}
+
+test "fuzz gzip parser and scanner never trap on seeded mutations" (seed: u64) {
+    let c: FzCase = fz_gzip_case()
+    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    fz_fuzz(c, seed)
+}
+
+test "fuzz png parser and scanner never trap on seeded mutations" (seed: u64) {
+    let c: FzCase = fz_png_case()
+    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    fz_fuzz(c, seed)
+}
+
+test "fuzz jpeg parser and scanner never trap on seeded mutations" (seed: u64) {
+    let c: FzCase = fz_jpeg_case()
+    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    fz_fuzz(c, seed)
+}
+
+test "fuzz zip parser and scanner never trap on seeded mutations" (seed: u64) {
+    let c: FzCase = fz_zip_case()
+    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    fz_fuzz(c, seed)
+}
+
+test "fuzz xz parser and scanner never trap on seeded mutations" (seed: u64) {
+    let c: FzCase = fz_xz_case()
+    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    fz_fuzz(c, seed)
+}
+
+test "fuzz elf parser and scanner never trap on seeded mutations" (seed: u64) {
+    let c: FzCase = fz_elf_case()
+    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    fz_fuzz(c, seed)
+}
+
+test "fuzz squashfs parser and scanner never trap on seeded mutations" (seed: u64) {
+    let c: FzCase = fz_squashfs_case()
+    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    fz_fuzz(c, seed)
+}
+
+test "fuzz tar parser and scanner never trap on seeded mutations" (seed: u64) {
+    let c: FzCase = fz_tar_case()
+    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    fz_fuzz(c, seed)
+}
+
+test "fuzz pe parser and scanner never trap on seeded mutations" (seed: u64) {
+    let c: FzCase = fz_pe_case()
+    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    fz_fuzz(c, seed)
+}
+
+test "fuzz bzip2 parser and scanner never trap on seeded mutations" (seed: u64) {
+    let c: FzCase = fz_bzip2_case()
+    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    fz_fuzz(c, seed)
+}
+
+test "fuzz romfs parser and scanner never trap on seeded mutations" (seed: u64) {
+    let c: FzCase = fz_romfs_case()
+    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    fz_fuzz(c, seed)
+}
+
+test "fuzz uimage parser and scanner never trap on seeded mutations" (seed: u64) {
+    let c: FzCase = fz_uimage_case()
+    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    fz_fuzz(c, seed)
+}

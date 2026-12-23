@@ -1,0 +1,286 @@
+/// Tests for the POSIX tar signature parser (signatures/tar.blood).
+namespace bloodwalk
+
+priv fn put_zeroes(mut h: Vec<u8>, n: u64) {
+    let i: u64 = 0
+    while i < n {
+        h.push(0u8)
+        i = i + 1u64
+    }
+}
+
+priv fn put_str(mut h: Vec<u8>, off: u64, s: str) {
+    let bytes: Vec<u8> = std.bytes.of_str(s)
+    let i: u64 = 0
+    while i < bytes.len() {
+        h[off + i] = bytes[i]
+        i = i + 1u64
+    }
+}
+
+priv fn append_bytes(mut dst: Vec<u8>, src: [u8]) {
+    let i: u64 = 0
+    while i < src.len() {
+        dst.push(src[i])
+        i = i + 1u64
+    }
+}
+
+priv fn prefix_of(src: [u8], n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < n && i < src.len() {
+        out.push(src[i])
+        i = i + 1u64
+    }
+    out
+}
+
+priv fn put_checksum(mut h: Vec<u8>, off: u64, value: u64) {
+    // Standard 8-byte tar checksum field: six octal digits, NUL, space.
+    let v: u64 = value
+    let i: u64 = 0
+    while i < 6u64 {
+        let digit: u64 = v % 8u64
+        let pos: u64 = 5u64 - i
+        h[off + pos] = (0x30u64 + digit).to_u8()
+        v = v / 8u64
+        i = i + 1u64
+    }
+    h[off + 6u64] = 0u8
+    h[off + 7u64] = 0x20u8
+}
+
+priv fn make_header(name: str, size_octal: str, corrupt_checksum: bool) -> Vec<u8> {
+    let h: Vec<u8> = Vec.new<u8>()
+    put_zeroes(mut h, 512u64)
+    put_str(mut h, 0u64, name)
+    put_str(mut h, 100u64, "0000644")      // mode
+    put_str(mut h, 108u64, "0000000")      // uid
+    put_str(mut h, 116u64, "0000000")      // gid
+    put_str(mut h, 124u64, size_octal)     // size, 11 ASCII octal bytes
+    put_str(mut h, 136u64, "00000000000")  // mtime
+    put_str(mut h, 257u64, "ustar")        // byte 262 stays NUL
+    put_str(mut h, 263u64, "00")           // version
+
+    let sum: u64 = 0
+    let i: u64 = 0
+    while i < 512u64 {
+        if i >= 148u64 && i < 156u64 {
+            sum = sum + 0x20u64
+        } else {
+            sum = sum + h[i].to_u64()
+        }
+        i = i + 1u64
+    }
+    if corrupt_checksum {
+        put_checksum(mut h, 148u64, sum + 1u64)
+    } else {
+        put_checksum(mut h, 148u64, sum)
+    }
+    h
+}
+
+/// Header (4 bytes data) + one data block + two zero end blocks, preceded
+/// by `prefix_len` non-tar filler bytes.
+priv fn build_archive(prefix_len: u64) -> Vec<u8> {
+    let a: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < prefix_len {
+        a.push(0xAAu8)
+        i = i + 1u64
+    }
+    let h: Vec<u8> = make_header("file.txt", "00000000004", false)
+    append_bytes(mut a, h.view_of())
+    let data: Vec<u8> = Vec.new<u8>()
+    put_zeroes(mut data, 512u64)
+    put_str(mut data, 0u64, "ABCD")
+    append_bytes(mut a, data.view_of())
+    let end: Vec<u8> = Vec.new<u8>()
+    put_zeroes(mut end, 1024u64)
+    append_bytes(mut a, end.view_of())
+    a
+}
+
+test "magics are registered as non-short patterns for registry tarball" {
+    let ms: Vec<Magic> = sig_tar_magics()
+    assert ms.len() == 2u64
+    let i: u64 = 0
+    while i < ms.len() {
+        let m: Magic = ms[i].clone()
+        assert m.name == "tarball"
+        assert m.short == false
+        assert m.magic_offset == 0u64
+        i = i + 1u64
+    }
+    assert ms[0].pat.len() == 6u64   // "ustar\0"
+    assert ms[1].pat.len() == 8u64   // "ustar  \0"
+}
+
+test "minimal archive at a nonzero offset parses with computed size" {
+    let prefix: u64 = 333u64
+    let a: Vec<u8> = build_archive(prefix)
+    match sig_tar_parse(a.view_of(), prefix + 257u64) {
+        .None => assert false
+        .Some(hit) => {
+            assert hit.name == "tarball"
+            assert hit.offset == prefix
+            assert hit.size == 1024u64
+            assert hit.description == "POSIX tar archive, file count: 1"
+            assert hit.confidence == CONF_MED
+        }
+    }
+}
+
+test "size field octal is parsed and rounded up to 512-byte blocks" {
+    let prefix: u64 = 7u64
+    let a: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < prefix {
+        a.push(0x55u8)
+        i = i + 1u64
+    }
+    // 00000001001 octal = 513 bytes -> 2 data blocks + 1 header block = 1536.
+    let h: Vec<u8> = make_header("big.bin", "00000001001", false)
+    append_bytes(mut a, h.view_of())
+    let data: Vec<u8> = Vec.new<u8>()
+    put_zeroes(mut data, 1024u64)
+    append_bytes(mut a, data.view_of())
+    let end: Vec<u8> = Vec.new<u8>()
+    put_zeroes(mut end, 1024u64)
+    append_bytes(mut a, end.view_of())
+    match sig_tar_parse(a.view_of(), prefix + 257u64) {
+        .None => assert false
+        .Some(hit) => {
+            assert hit.offset == prefix
+            assert hit.size == 1536u64
+            assert hit.description == "POSIX tar archive, file count: 1"
+        }
+    }
+}
+
+test "large entry size rounds through f32 like the Rust parser" {
+    // 00100000001 octal = 16777217. As f32 this rounds to 16777216, so
+    // ceil(16777216/512) = 32768 and the entry is 32769 blocks = 16777728.
+    // Integer ceiling would wrongly give 16778240.
+    let h: Vec<u8> = make_header("big.bin", "00100000001", false)
+    match sig_tar_parse(h.view_of(), 257u64) {
+        .None => assert false
+        .Some(hit) => {
+            assert hit.offset == 0u64
+            assert hit.size == 16777728u64
+            assert hit.description == "POSIX tar archive, file count: 1"
+        }
+    }
+}
+
+test "bad header checksum is rejected" {
+    let prefix: u64 = 5u64
+    let a: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < prefix {
+        a.push(0x11u8)
+        i = i + 1u64
+    }
+    let h: Vec<u8> = make_header("bad.txt", "00000000004", true)
+    append_bytes(mut a, h.view_of())
+    let data: Vec<u8> = Vec.new<u8>()
+    put_zeroes(mut data, 512u64)
+    append_bytes(mut a, data.view_of())
+    let end: Vec<u8> = Vec.new<u8>()
+    put_zeroes(mut end, 1024u64)
+    append_bytes(mut a, end.view_of())
+    match sig_tar_parse(a.view_of(), prefix + 257u64) {
+        .None => assert true
+        .Some(_) => assert false
+    }
+}
+
+test "walk accumulates multiple headers and reaches high confidence at ten" {
+    let prefix: u64 = 13u64
+    let a: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < prefix {
+        a.push(0x22u8)
+        i = i + 1u64
+    }
+    let n: u64 = 0
+    while n < 10u64 {
+        let h: Vec<u8> = make_header("empty", "00000000000", false)
+        append_bytes(mut a, h.view_of())
+        n = n + 1u64
+    }
+    let end: Vec<u8> = Vec.new<u8>()
+    put_zeroes(mut end, 1024u64)
+    append_bytes(mut a, end.view_of())
+    match sig_tar_parse(a.view_of(), prefix + 257u64) {
+        .None => assert false
+        .Some(hit) => {
+            assert hit.offset == prefix
+            assert hit.size == 5120u64
+            assert hit.description == "POSIX tar archive, file count: 10"
+            assert hit.confidence == CONF_HIGH
+        }
+    }
+}
+
+test "truncated header returns None" {
+    let prefix: u64 = 333u64
+    let a: Vec<u8> = build_archive(prefix)
+    let cut: Vec<u8> = prefix_of(a.view_of(), prefix + 500u64)
+    match sig_tar_parse(cut.view_of(), prefix + 257u64) {
+        .None => assert true
+        .Some(_) => assert false
+    }
+    let early: Vec<u8> = prefix_of(a.view_of(), prefix + 100u64)
+    match sig_tar_parse(early.view_of(), prefix + 257u64) {
+        .None => assert true
+        .Some(_) => assert false
+    }
+}
+
+test "garbage and underflowing offsets return None" {
+    let junk: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 600u64 {
+        junk.push(0xFFu8)
+        i = i + 1u64
+    }
+    match sig_tar_parse(junk.view_of(), 257u64) {
+        .None => assert true
+        .Some(_) => assert false
+    }
+    match sig_tar_parse(junk.view_of(), 100u64) {
+        .None => assert true
+        .Some(_) => assert false
+    }
+    match sig_tar_parse(junk.view_of(), 0u64) {
+        .None => assert true
+        .Some(_) => assert false
+    }
+}
+
+test "every truncation of the fixture returns None or the same valid hit" {
+    let prefix: u64 = 333u64
+    let a: Vec<u8> = build_archive(prefix)
+    let cut: u64 = 0
+    while cut <= a.len() {
+        let t: Vec<u8> = prefix_of(a.view_of(), cut)
+        match sig_tar_parse(t.view_of(), prefix + 257u64) {
+            .None => {
+                // Header block is not complete before prefix + 512.
+                assert cut < prefix + 512u64
+            }
+            .Some(hit) => {
+                assert cut >= prefix + 512u64
+                assert hit.name == "tarball"
+                assert hit.offset == prefix
+                assert hit.size == 1024u64
+                assert hit.description == "POSIX tar archive, file count: 1"
+                assert hit.confidence == CONF_MED
+            }
+        }
+        cut = cut + 1u64
+    }
+    assert cut == a.len() + 1u64
+}

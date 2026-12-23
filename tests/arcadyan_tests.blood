@@ -1,0 +1,159 @@
+/// Tests for the Arcadyan obfuscated LZMA signature parser.
+namespace bloodwalk
+
+priv fn arc_t_nibble(b: u8) -> u8 {
+    let x: u64 = b.to_u64()
+    (((x & 15u64) << 4u64) | ((x >> 4u64) & 15u64)).to_u8()
+}
+
+priv fn arc_t_zeros(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < n { out.push(0u8); i = i + 1u64 }
+    out
+}
+
+priv fn arc_t_prepend(v: [u8], n: u64, fill: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < n { out.push(fill); i = i + 1u64 }
+    for b in v { out.push(b) }
+    out
+}
+
+/// "hello lzma\n" LZMA-Alone stream (prop 0x5D, dict 0x00800000 -> raw magic
+/// 00 D5 08 00 at container offset 0x68).
+priv fn arc_t_stream() -> Vec<u8> {
+    std.text.from_hex("5d00008000ffffffffffffffff00341949ee8de9148a6aa5d5de70299ffffd994000") ?? Vec.new<u8>()
+}
+
+/// Build a container of `rel_len` bytes whose deobfuscated bytes are the given
+/// LZMA stream at offset 4 (padded with zeros).
+priv fn arc_t_make(rel_len: u64, stream: [u8]) -> Vec<u8> {
+    let d: Vec<u8> = arc_t_zeros(rel_len)
+    d[0u64] = 0x30u8
+    d[1u64] = 0x05u8
+    d[2u64] = 0x11u8
+    d[3u64] = 0x20u8
+    let i: u64 = 0u64
+    while i < stream.len() && 4u64 + i < rel_len {
+        d[4u64 + i] = stream[i]
+        i = i + 1u64
+    }
+
+    let f: Vec<u8> = Vec.new<u8>()
+    i = 0u64
+    while i < 4u64 { f.push(d[i]); i = i + 1u64 }
+    i = 104u64
+    while i < 136u64 { f.push(d[i]); i = i + 1u64 }
+    i = 36u64
+    while i < 104u64 { f.push(d[i]); i = i + 1u64 }
+    let k: u64 = 0u64
+    while k < 16u64 {
+        f.push(arc_t_nibble(d[4u64 + k * 2u64 + 1u64]))
+        f.push(arc_t_nibble(d[4u64 + k * 2u64]))
+        k = k + 1u64
+    }
+    i = 136u64
+    while i < rel_len { f.push(d[i]); i = i + 1u64 }
+    f
+}
+
+test "arcadyan registration is a normal magic pattern" {
+    let ms: Vec<Magic> = sig_arcadyan_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "arcadyan"
+    assert m.short == false
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 4u64
+    assert m.pat[0] == 0x00u8 && m.pat[1] == 0xd5u8
+    assert m.pat[2] == 0x08u8 && m.pat[3] == 0x00u8
+}
+
+test "arcadyan valid container at nonzero offset parses" {
+    let stream: Vec<u8> = arc_t_stream()
+    let rel: Vec<u8> = arc_t_make(0x200u64, stream.view_of())
+    assert rel.len() == 0x200u64
+    let base: u64 = 3u64
+    let magic_off: u64 = base + 0x68u64
+    let buf: Vec<u8> = arc_t_prepend(rel.view_of(), base, 0xeeu8)
+    assert buf[magic_off] == 0x00u8 && buf[magic_off + 1u64] == 0xd5u8
+    assert buf[magic_off + 2u64] == 0x08u8 && buf[magic_off + 3u64] == 0x00u8
+    let hit = sig_arcadyan_parse(buf.view_of(), magic_off)
+    let .Some(h) = hit else { assert false; return }
+    assert h.name == "arcadyan"
+    assert h.offset == base
+    assert h.size == 0u64
+    assert h.confidence == CONF_HIGH
+    assert h.description == "Arcadyan obfuscated LZMA"
+}
+
+test "arcadyan exact minimum size boundary is strict" {
+    let stream: Vec<u8> = arc_t_stream()
+    let base: u64 = 5u64
+    let magic_off: u64 = base + 0x68u64
+
+    let too_small: Vec<u8> = arc_t_make(0x100u64, stream.view_of())
+    let buf_small: Vec<u8> = arc_t_prepend(too_small.view_of(), base, 0x11u8)
+    assert sig_arcadyan_parse(buf_small.view_of(), magic_off) is .None
+
+    let just_ok: Vec<u8> = arc_t_make(0x101u64, stream.view_of())
+    let buf_ok: Vec<u8> = arc_t_prepend(just_ok.view_of(), base, 0x11u8)
+    assert sig_arcadyan_parse(buf_ok.view_of(), magic_off) is .Some(_)
+}
+
+test "arcadyan rejects bad offsets and invalid streams" {
+    let stream: Vec<u8> = arc_t_stream()
+    let rel: Vec<u8> = arc_t_make(0x200u64, stream.view_of())
+    let base: u64 = 4u64
+    let magic_off: u64 = base + 0x68u64
+    let buf: Vec<u8> = arc_t_prepend(rel.view_of(), base, 0x22u8)
+
+    assert sig_arcadyan_parse(buf.view_of(), 0u64) is .None
+    assert sig_arcadyan_parse(buf.view_of(), 0x67u64) is .None
+    assert sig_arcadyan_parse(buf.view_of(), buf.len() + 16u64) is .None
+
+    // Corrupt compressed payload; the magic still matches but decoding fails.
+    let bad_stream: Vec<u8> = stream.clone()
+    bad_stream[20u64] = bad_stream[20u64] ^ 0xFFu8
+    let bad_rel: Vec<u8> = arc_t_make(0x200u64, bad_stream.view_of())
+    let bad_buf: Vec<u8> = arc_t_prepend(bad_rel.view_of(), base, 0x22u8)
+    assert sig_arcadyan_parse(bad_buf.view_of(), magic_off) is .None
+
+    // Header only (no valid range-coded stream).
+    let short_stream: Vec<u8> = stream.slice(0u64, 14u64)
+    let short_rel: Vec<u8> = arc_t_make(0x200u64, short_stream.view_of())
+    let short_buf: Vec<u8> = arc_t_prepend(short_rel.view_of(), base, 0x22u8)
+    assert sig_arcadyan_parse(short_buf.view_of(), magic_off) is .None
+}
+
+test "arcadyan truncated prefixes never trap" {
+    let stream: Vec<u8> = arc_t_stream()
+    let rel: Vec<u8> = arc_t_make(0x200u64, stream.view_of())
+    let base: u64 = 3u64
+    let magic_off: u64 = base + 0x68u64
+    let buf: Vec<u8> = arc_t_prepend(rel.view_of(), base, 0xeeu8)
+    let all: [u8] = buf.view_of()
+    let n: u64 = 0u64
+    while n <= all.len() {
+        let r: Option<Hit> = sig_arcadyan_parse(all[0u64..n], magic_off)
+        if n < base + 0x101u64 {
+            assert r.is_none()
+        }
+        n = n + 1u64
+    }
+    assert n == all.len() + 1u64
+}
+
+test "arcadyan garbage returns none" {
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 0x200u64 {
+        g.push(((i * 71u64 + 13u64) & 255u64).to_u8())
+        i = i + 1u64
+    }
+    g[0x68u64] = 0x00u8; g[0x69u64] = 0xd5u8
+    g[0x6au64] = 0x08u8; g[0x6bu64] = 0x00u8
+    assert sig_arcadyan_parse(g.view_of(), 0x68u64) is .None
+}

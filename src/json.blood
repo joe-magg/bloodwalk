@@ -1,0 +1,69 @@
+/// JSON logging: port of `src/json.rs` and the serde shapes of
+/// `AnalysisResults`, `SignatureResult` and `ExtractionResult`.
+///
+/// Deviation: the log is written once as a valid JSON list. 3.1.0 opens the
+/// file in append mode and then tries to seek back over the closing bracket,
+/// which append mode ignores, so its log is malformed after the second entry.
+namespace bloodwalk
+
+/// Outcome for one hit. `attempted` is false when it has no extractor or its
+/// parser declined extraction. `size` is known only for internal extractors.
+pub struct HitExtraction {
+    attempted: bool
+    success: bool
+    output_dir: str
+    do_not_recurse: bool
+    extractor: str = ""
+    size: Option<u64> = .None
+}
+
+/// Signatures displayed for every file during recursive extraction.
+pub fn always_display(name: str) -> bool {
+    match name {
+        "linux_kernel" | "pem_public_key" | "pem_private_key" | "cfe" | "seama" | "wind_kernel" |
+        "vxworks_symtab" | "ecos" | "mbr" | "rsa" | "btrfs" => true,
+        _ => false,
+    }
+}
+
+/// Format 16 bytes as a version 4 UUID.
+pub fn uuid_text(raw: [u8]) -> str {
+    let out: str = ""
+    for i in 0u64..16u64 {
+        if i == 4u64 || i == 6u64 || i == 8u64 || i == 10u64 { out.push("-") }
+        let b: u64 = raw[i].to_u64()
+        if i == 6u64 { b = (b & 15u64) | 64u64 }
+        if i == 8u64 { b = (b & 63u64) | 128u64 }
+        out.push(std.text.fmt_hex_u64(b, 2u64))
+    }
+    out
+}
+
+pub fn json_quote(s: str) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    std.json.push_str(mut b, s)
+    b.into_str_lossy()
+}
+
+/// One `{"Analysis": ..}` log entry. `ids` holds one UUID per hit.
+pub fn analysis_json(file_path: str, hits: [Hit], extractions: [HitExtraction], ids: [str]) -> str {
+    let map: Vec<str> = Vec.new<str>()
+    let done: Vec<str> = Vec.new<str>()
+    for i in 0u64..hits.len() {
+        let h: Hit = hits[i].clone()
+        map.push("      {\n        \"offset\": ${h.offset},\n        \"id\": \"${ids[i]}\",\n        \"size\": ${h.size},\n        \"name\": ${json_quote(h.name)},\n        \"confidence\": ${h.confidence},\n        \"description\": ${json_quote(h.description)},\n        \"always_display\": ${always_display(h.name)},\n        \"extraction_declined\": ${h.declined}\n      }")
+        if i < extractions.len() && extractions[i].attempted {
+            let x: HitExtraction = extractions[i].clone()
+            let size: str = match x.size { .Some(n) => "${n}", .None => "null" }
+            done.push("      \"${ids[i]}\": {\n        \"size\": ${size},\n        \"success\": ${x.success},\n        \"extractor\": ${json_quote(x.extractor)},\n        \"do_not_recurse\": ${x.do_not_recurse},\n        \"output_directory\": ${json_quote(x.output_dir)}\n      }")
+        }
+    }
+    let map_text: str = if map.len() == 0u64 { "[]" } else { "[\n${std.text.join(map, ",\n")}\n    ]" }
+    let done_text: str = if done.len() == 0u64 { "{}" } else { "{\n${std.text.join(done, ",\n")}\n    }" }
+    "{\n  \"Analysis\": {\n    \"file_path\": ${json_quote(file_path)},\n    \"file_map\": ${map_text},\n    \"extractions\": ${done_text}\n  }\n}"
+}
+
+/// The complete log file for a run.
+pub fn json_log(entries: Vec<str>) -> str {
+    "[\n${std.text.join(entries, ",\n")}\n]"
+}

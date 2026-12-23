@@ -1,0 +1,95 @@
+/// Tests for the Autel obfuscated firmware signature parser.
+namespace bloodwalk
+
+priv fn t_autel_push_u32le(mut b: Vec<u8>, v: u64) {
+    b.push((v & 255u64).to_u8())
+    b.push(((v >> 8u64) & 255u64).to_u8())
+    b.push(((v >> 16u64) & 255u64).to_u8())
+    b.push(((v >> 24u64) & 255u64).to_u8())
+}
+
+priv fn t_autel_bytes(mut b: Vec<u8>, s: str) {
+    for x in std.bytes.of_str(s).view_of() { b.push(x) }
+}
+
+priv fn t_autel_prepend(v: [u8], n: u64, fill: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < n { out.push(fill); i = i + 1u64 }
+    for x in v { out.push(x) }
+    out
+}
+
+/// "ECC0101\0" + data_size u32 + header_size u32 + "Copyright Autel\0"
+/// + 5 data bytes = 37 bytes.
+priv fn t_autel_valid(header_size: u64, copyright: str) -> Vec<u8> {
+    let raw: Vec<u8> = Vec.new<u8>()
+    t_autel_bytes(mut raw, "ECC0101")
+    raw.push(0u8)
+    t_autel_push_u32le(mut raw, 5u64) // data_size
+    t_autel_push_u32le(mut raw, header_size)
+    t_autel_bytes(mut raw, copyright)
+    // Pad the copyright field to 16 bytes (NUL terminator when it fits).
+    while raw.len() < 32u64 { raw.push(0u8) }
+    let i: u64 = 0
+    while i < 5u64 { raw.push(0x61u8); i = i + 1u64 }
+    assert raw.len() == 37u64
+    raw
+}
+
+test "autel registration" {
+    let ms: Vec<Magic> = sig_autel_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "autel" && !m.short
+    assert m.pat.len() == 8u64 && m.pat[0] == 0x45u8 && m.pat[7] == 0u8
+}
+
+test "autel valid header at nonzero offset parses" {
+    let raw: Vec<u8> = t_autel_valid(32u64, "Copyright Autel")
+    let buf: Vec<u8> = t_autel_prepend(raw.view_of(), 4u64, 0xeeu8)
+    match sig_autel_parse(buf.view_of(), 4u64) {
+        .Some(h) => {
+            assert h.name == "autel"
+            assert h.offset == 4u64
+            assert h.size == 37u64
+            assert h.confidence == CONF_MED
+            assert h.description == "Autel obfuscated firmware, header size: 32 bytes, data size: 5, total size: 37"
+        }
+        .None => assert false
+    }
+}
+
+test "autel rejects wrong header size and wrong copyright" {
+    let bad_size: Vec<u8> = t_autel_valid(31u64, "Copyright Autel")
+    assert sig_autel_parse(bad_size.view_of(), 0u64) is .None
+    let bad_copy: Vec<u8> = t_autel_valid(32u64, "Copyright Autem")
+    assert sig_autel_parse(bad_copy.view_of(), 0u64) is .None
+    let bad_copy2: Vec<u8> = t_autel_valid(32u64, "Copyright AutelX")
+    assert sig_autel_parse(bad_copy2.view_of(), 0u64) is .None
+}
+
+test "autel truncated prefixes never trap" {
+    let raw: Vec<u8> = t_autel_valid(32u64, "Copyright Autel")
+    let buf: Vec<u8> = t_autel_prepend(raw.view_of(), 4u64, 0xaau8)
+    let all: [u8] = buf.view_of()
+    let n: u64 = 0
+    while n <= all.len() {
+        let r: Option<Hit> = sig_autel_parse(all[0u64..n], 4u64)
+        // The 32-byte header must be present; the 5 data bytes are not
+        // bounds-checked by the Rust parser, so longer prefixes parse.
+        if n < 36u64 { assert r is .None } else { assert r is .Some(_) }
+        n = n + 1u64
+    }
+}
+
+test "autel garbage returns none" {
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < 64u64 {
+        g.push(((i * 29u64 + 5u64) & 255u64).to_u8())
+        i = i + 1u64
+    }
+    assert sig_autel_parse(g.view_of(), 0u64) is .None
+    assert sig_autel_parse(g.view_of(), 4u64) is .None
+}

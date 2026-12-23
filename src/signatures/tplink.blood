@@ -1,0 +1,146 @@
+/// TP-Link firmware headers: port of binwalk signatures/tplink.rs
+/// (+ structures/tplink.rs). Both registry signatures live here, matching
+/// the Rust module: "tplink" and "tplink_rtos".
+///
+/// TP-Link ("tplink"):
+///   Magic is the 36-byte pattern at offset 0:
+///     01 00 00 00 "TP-LINK Technologies" 00 00 00 00 "ver. 1.0"
+///   Total header size is fixed at 0x200 (512) bytes. A 98-byte little-endian
+///   structure begins at offset 0x40:
+///     +0  product_id u32, +4 product_version u32, +8 reserved1 u32,
+///     +12 image_checksum_p1 u64, +20 image_checksum_p2 u64,
+///     +28 reserved2 u32, +32 kernel_checksum_p1 u64,
+///     +40 kernel_checksum_p2 u64, +48 reserved3 u32,
+///     +52 kernel_load_address u32, +56 kernel_entry_point u32,
+///     +60 image_length u32, +64 kernel_offset u32, +68 kernel_length u32,
+///     +72 rootfs_offset u32, +76 rootfs_length u32,
+///     +80 bootloader_offset u32, +84 bootloader_length u32,
+///     +88 fw_version_major u16, +90 fw_version_minor u16,
+///     +92 fw_version_patch u16, +94 reserved4 u32
+///   Validation: at least 0x200 bytes present and all four reserved fields
+///   are zero. Checksums are NOT verified. Size is 0x200; confidence MEDIUM.
+///
+/// TP-Link RTOS ("tplink_rtos"):
+///   Magic 00 14 2f c0 at the header start. A 32-byte big-endian structure:
+///     +0 magic1 u32, +4 unknown1 u64, +12 unknown2 u64, +20 magic2 u32,
+///     +24 data_size u32, +28 model_number u16, +30 hw_rev_major u8,
+///     +31 hw_rev_minor u8
+///   Validation: 32 bytes present and magic2 == 0x494d4730 ("IMG0").
+///   Reported header size is 0x94 (148), total size is data_size + 20, but the
+///   Hit.size stays 0 (Rust never sets result.size); confidence MEDIUM.
+namespace bloodwalk
+
+priv fn tplink_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+
+priv fn tplink_pattern() -> Vec<u8> {
+    tplink_bytes([
+        0x01u8, 0x00u8, 0x00u8, 0x00u8,
+        0x54u8, 0x50u8, 0x2du8, 0x4cu8, 0x49u8, 0x4eu8, 0x4bu8, 0x20u8,
+        0x54u8, 0x65u8, 0x63u8, 0x68u8, 0x6eu8, 0x6fu8, 0x6cu8, 0x6fu8,
+        0x67u8, 0x69u8, 0x65u8, 0x73u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x76u8, 0x65u8, 0x72u8, 0x2eu8, 0x20u8, 0x31u8, 0x2eu8, 0x30u8
+    ])
+}
+
+/// Uppercase hex digits (no prefix), matching Rust `{:X}` (zero -> "0").
+priv fn tplink_hex_digits(v: u64) -> str {
+    if v == 0u64 { return "0" }
+    let tmp: Vec<u8> = Vec.new<u8>()
+    let n: u64 = v
+    while n > 0u64 {
+        let d: u64 = n % 16u64
+        if d < 10u64 { tmp.push((48u64 + d).to_u8()) }
+        else { tmp.push((55u64 + d).to_u8()) }
+        n = n / 16u64
+    }
+    let out: str = ""
+    let i: u64 = tmp.len()
+    while i > 0u64 {
+        i = i - 1u64
+        out.push_byte(tmp[i])
+    }
+    out
+}
+
+/// Rust `{:#X}`: lowercase "0x" prefix, uppercase digits (zero -> "0x0").
+priv fn tplink_hex_0x(v: u64) -> str {
+    "0x${tplink_hex_digits(v)}"
+}
+
+pub fn sig_tplink_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("tplink", tplink_pattern()))
+    t
+}
+
+pub fn sig_tplink_parse(data: [u8], off: u64) -> Option<Hit> {
+    let HEADER_SIZE: u64 = 0x200u64
+    let STRUCTURE_OFFSET: u64 = 0x40u64
+
+    if !has_bytes(data, off, HEADER_SIZE) { return .None }
+    if !starts_with(data, off, tplink_pattern()) { return .None }
+
+    let base: u64 = off + STRUCTURE_OFFSET
+    let .Some(reserved1) = get_u32le(data, base + 8u64) else { return .None }
+    let .Some(reserved2) = get_u32le(data, base + 28u64) else { return .None }
+    let .Some(reserved3) = get_u32le(data, base + 48u64) else { return .None }
+    let .Some(reserved4) = get_u32le(data, base + 94u64) else { return .None }
+
+    if reserved1 != 0u64 || reserved2 != 0u64
+        || reserved3 != 0u64 || reserved4 != 0u64 {
+        return .None
+    }
+
+    let .Some(kernel_load_address) = get_u32le(data, base + 52u64) else {
+        return .None
+    }
+    let .Some(kernel_entry_point) = get_u32le(data, base + 56u64) else {
+        return .None
+    }
+
+    let desc: str = "TP-Link firmware header, kernel load address: ${tplink_hex_0x(kernel_load_address)}, kernel entry point: ${tplink_hex_0x(kernel_entry_point)}, header size: ${HEADER_SIZE} bytes"
+    .Some(Hit {
+        name: "tplink",
+        offset: off,
+        size: HEADER_SIZE,
+        description: desc,
+        confidence: CONF_MED,
+    })
+}
+
+pub fn sig_tplink_rtos_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("tplink_rtos", tplink_bytes([
+        0x00u8, 0x14u8, 0x2fu8, 0xc0u8
+    ])))
+    t
+}
+
+pub fn sig_tplink_rtos_parse(data: [u8], off: u64) -> Option<Hit> {
+    let HEADER_SIZE: u64 = 0x94u64
+    let TOTAL_SIZE_OFFSET: u64 = 20u64
+    let MAGIC2_VALUE: u64 = 0x494d4730u64
+
+    if !has_bytes(data, off, 32u64) { return .None }
+    if !starts_with(data, off, tplink_bytes([
+        0x00u8, 0x14u8, 0x2fu8, 0xc0u8
+    ])) { return .None }
+
+    let .Some(magic2) = get_u32be(data, off + 20u64) else { return .None }
+    if magic2 != MAGIC2_VALUE { return .None }
+    let .Some(data_size) = get_u32be(data, off + 24u64) else { return .None }
+    let .Some(model_number) = get_u16be(data, off + 28u64) else { return .None }
+    let .Some(hw_rev_major) = get_u8(data, off + 30u64) else { return .None }
+    let .Some(hw_rev_minor) = get_u8(data, off + 31u64) else { return .None }
+
+    let total_size: u64 = data_size + TOTAL_SIZE_OFFSET
+    let desc: str = "TP-Link RTOS firmware, model number: ${tplink_hex_digits(model_number)}, hardware version: ${tplink_hex_digits(hw_rev_major.to_u64())}.${tplink_hex_digits(hw_rev_minor.to_u64())}, header size: ${HEADER_SIZE} bytes, total size: ${total_size} bytes"
+    .Some(Hit {
+        name: "tplink_rtos",
+        offset: off,
+        size: 0u64,
+        description: desc,
+        confidence: CONF_MED,
+    })
+}

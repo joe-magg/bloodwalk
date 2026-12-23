@@ -1,0 +1,170 @@
+/// Tests for the LZMA signature parser (port of binwalk lzma.rs / structures/lzma.rs).
+namespace bloodwalk
+
+priv fn lzma_t_push_u64le(mut v: Vec<u8>, x: u64) {
+    let i: u64 = 0u64
+    while i < 8u64 {
+        v.push(((x >> (i * 8u64)) & 255u64).to_u8())
+        i = i + 1u64
+    }
+}
+
+priv fn lzma_t_header(prop: u8, dict_le: [u8], decompressed_size: u64) -> Vec<u8> {
+    let h: Vec<u8> = Vec.new<u8>()
+    h.push(prop)
+    for b in dict_le { h.push(b) }
+    lzma_t_push_u64le(mut h, decompressed_size)
+    h.push(0u8)
+    h
+}
+
+/// Complete LZMA-Alone stream of "hello lzma\n" (unknown size, 34 bytes).
+priv fn lzma_t_unknown_stream() -> Vec<u8> {
+    std.text.from_hex("5d00008000ffffffffffffffff00341949ee8de9148a6aa5d5de70299ffffd994000") ?? Vec.new<u8>()
+}
+
+/// Complete LZMA-Alone stream of 300 bytes with known size in the header.
+priv fn lzma_t_known_stream() -> Vec<u8> {
+    std.text.from_hex("5d000080002c0100000000000000359b8a430b4c3416a9ae82b3ccca9c46bb04e8114fe4f63a0a0f1ab59d23833bffff5acc0000") ?? Vec.new<u8>()
+}
+
+priv fn lzma_t_prepend(prefix_len: u64, body: [u8], suffix_len: u64, fill: u8) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < prefix_len { v.push(fill); i = i + 1u64 }
+    for b in body { v.push(b) }
+    let j: u64 = 0u64
+    while j < suffix_len { v.push(fill); j = j + 1u64 }
+    v
+}
+
+test "lzma: magic table registers 4 properties x 12 dictionary sizes = 48 patterns" {
+    let ms: Vec<Magic> = sig_lzma_magics()
+    assert ms.len() == 48u64
+    let props: [u8; 4] = [0x5Du8, 0x6Eu8, 0x6Du8, 0x6Cu8]
+    let dicts: [u64; 12] = [
+        0x10000000u64, 0x20000000u64, 0x01000000u64, 0x02000000u64,
+        0x04000000u64, 0x00800000u64, 0x00400000u64, 0x00200000u64,
+        0x00100000u64, 0x00080000u64, 0x00020000u64, 0x00010000u64,
+    ]
+    let idx: u64 = 0
+    for p in props {
+        for d in dicts {
+            let m: Magic = ms[idx].clone()
+            assert m.name == "lzma"
+            assert m.short == false
+            assert m.magic_offset == 0u64
+            assert m.pat.len() == 5u64
+            assert m.pat[0u64] == p
+            assert m.pat[1u64] == (d % 256u64).to_u8()
+            assert m.pat[2u64] == ((d / 256u64) % 256u64).to_u8()
+            assert m.pat[3u64] == ((d / 65536u64) % 256u64).to_u8()
+            assert m.pat[4u64] == ((d / 16777216u64) % 256u64).to_u8()
+            idx = idx + 1u64
+        }
+    }
+    assert idx == 48u64
+}
+
+test "lzma: valid unknown-size stream at nonzero offset reports consumed size and full description" {
+    let s: Vec<u8> = lzma_t_unknown_stream()
+    assert s.len() == 34u64
+    let buf: Vec<u8> = lzma_t_prepend(5u64, s.view_of(), 0u64, 0xAAu8)
+    let hit = sig_lzma_parse(buf.view_of(), 5u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.name == "lzma"
+    assert h.offset == 5u64
+    assert h.size == 34u64
+    assert h.description == "LZMA compressed data, properties: 0x5D, dictionary size: 8388608 bytes, compressed size: 34 bytes, uncompressed size: -1 bytes"
+    assert h.confidence == CONF_HIGH
+}
+
+test "lzma: known-size stream reports uncompressed size and ignores trailing data" {
+    let s: Vec<u8> = lzma_t_known_stream()
+    assert s.len() == 52u64
+    let buf: Vec<u8> = lzma_t_prepend(7u64, s.view_of(), 9u64, 0x55u8)
+    let hit = sig_lzma_parse(buf.view_of(), 7u64)
+    let .Some(h) = hit else { assert false; return }
+    assert h.size == 52u64
+    assert h.description == "LZMA compressed data, properties: 0x5D, dictionary size: 8388608 bytes, compressed size: 52 bytes, uncompressed size: 300 bytes"
+
+    // Patching the header back to unknown size is accepted (the stream has an
+    // end marker), and reports -1.
+    let u: Vec<u8> = s.clone()
+    let i: u64 = 0u64
+    while i < 8u64 { u[5u64 + i] = 0xFFu8; i = i + 1u64 }
+    let hit2 = sig_lzma_parse(u.view_of(), 0u64)
+    let .Some(h2) = hit2 else { assert false; return }
+    assert h2.size == 52u64
+    assert h2.description == "LZMA compressed data, properties: 0x5D, dictionary size: 8388608 bytes, compressed size: 52 bytes, uncompressed size: -1 bytes"
+}
+
+test "lzma: corrupt header fields, wrong known size and truncation are rejected" {
+    let s: Vec<u8> = lzma_t_unknown_stream()
+
+    let bad_null: Vec<u8> = s.clone()
+    bad_null[13u64] = 1u8
+    assert sig_lzma_parse(bad_null.view_of(), 0u64).is_none()
+
+    let bad_prop: Vec<u8> = s.clone()
+    bad_prop[0u64] = 0x5Eu8
+    assert sig_lzma_parse(bad_prop.view_of(), 0u64).is_none()
+
+    let bad_dict: Vec<u8> = s.clone()
+    bad_dict[1u64] = 0x34u8
+    bad_dict[2u64] = 0x12u8
+    assert sig_lzma_parse(bad_dict.view_of(), 0u64).is_none()
+
+    let small: Vec<u8> = lzma_t_header(0x5Du8, [0x00u8, 0x00u8, 0x80u8, 0x00u8], 255u64)
+    assert sig_lzma_parse(small.view_of(), 0u64).is_none()
+
+    let huge: Vec<u8> = lzma_t_header(0x5Du8, [0x00u8, 0x00u8, 0x80u8, 0x00u8], 0x100000000u64)
+    assert sig_lzma_parse(huge.view_of(), 0u64).is_none()
+
+    // Known size disagrees with the actual stream length.
+    let k: Vec<u8> = lzma_t_known_stream()
+    let bigger: Vec<u8> = k.clone()
+    bigger[5u64] = 0x3Cu8
+    assert sig_lzma_parse(bigger.view_of(), 0u64).is_none()
+    let smaller: Vec<u8> = k.clone()
+    smaller[5u64] = 0x24u8
+    assert sig_lzma_parse(smaller.view_of(), 0u64).is_none()
+
+    // Truncated header.
+    let short: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 13u64 { short.push(s[i]); i = i + 1u64 }
+    assert sig_lzma_parse(short.view_of(), 0u64).is_none()
+}
+
+test "lzma: header lookalike, prefix truncations and garbage never trap" {
+    let hdr: Vec<u8> = lzma_t_header(0x5Du8, [0x00u8, 0x00u8, 0x80u8, 0x00u8], 4096u64)
+    let fake: Vec<u8> = lzma_t_prepend(3u64, hdr.view_of(), 32u64, 0u8)
+    assert sig_lzma_parse(fake.view_of(), 3u64).is_none()
+
+    let s: Vec<u8> = lzma_t_unknown_stream()
+    let full: Vec<u8> = lzma_t_prepend(3u64, s.view_of(), 0u64, 0xAAu8)
+    let n: u64 = 0u64
+    while n <= full.len() {
+        let slice = full.view_of()[0u64..n]
+        let r: Option<Hit> = sig_lzma_parse(slice, 3u64)
+        if n < full.len() {
+            assert r.is_none()
+        } else {
+            let .Some(h) = r else { assert false; return }
+            assert h.size == 34u64
+        }
+        n = n + 1u64
+    }
+
+    let g: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 64u64 {
+        g.push(((i * 53u64 + 7u64) % 256u64).to_u8())
+        i = i + 1u64
+    }
+    assert sig_lzma_parse(g.view_of(), 0u64).is_none()
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_lzma_parse(empty.view_of(), 0u64).is_none()
+    assert sig_lzma_parse(s.view_of(), 0xffffffffffffffffu64).is_none()
+}

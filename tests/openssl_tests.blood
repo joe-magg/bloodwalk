@@ -1,0 +1,174 @@
+/// Tests for signatures/openssl.blood
+namespace bloodwalk
+
+priv fn openssl_t_push_str(mut out: Vec<u8>, s: str) {
+    let bs: Vec<u8> = std.bytes.of_str(s)
+    for b in bs.view_of() { out.push(b) }
+}
+
+priv fn openssl_t_push_bytes(mut out: Vec<u8>, bs: [u8]) {
+    for b in bs { out.push(b) }
+}
+
+/// Header = prefix + "Salted__" + `extra` (at least 4 bytes; 3.1.0 only
+/// parses 12 bytes total, so the salt comes from "ed__" + extra[0..4]).
+priv fn openssl_t_build(prefix: [u8], extra: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    openssl_t_push_bytes(mut out, prefix)
+    openssl_t_push_str(mut out, "Salted__")
+    openssl_t_push_bytes(mut out, extra)
+    out
+}
+
+test "openssl magic registry is Salted__ and not short" {
+    let ms: Vec<Magic> = sig_openssl_magics()
+    assert ms.len() == 1u64
+    let m: Magic = ms[0u64].clone()
+    assert m.name == "openssl"
+    assert m.short == false
+    assert m.magic_offset == 0u64
+    assert m.pat.len() == 8u64
+    let exp: Vec<u8> = std.bytes.of_str("Salted__")
+    let i: u64 = 0u64
+    while i < 8u64 {
+        assert m.pat[i] == exp[i]
+        i = i + 1u64
+    }
+}
+
+test "openssl 3.1.0 header parses salt from bytes 4..12 at nonzero offset" {
+    let buf: Vec<u8> = openssl_t_build([0x00u8, 0x01u8, 0x02u8, 0x03u8, 0x04u8],
+        [0x00u8, 0x00u8, 0x01u8, 0x02u8, 0x03u8, 0x04u8, 0x05u8, 0x06u8])
+    let r: Option<Hit> = sig_openssl_parse(buf.view_of(), 5u64)
+    let .Some(hit) = r else {
+        assert false
+        return
+    }
+    assert hit.name == "openssl"
+    assert hit.offset == 5u64
+    assert hit.size == 0u64
+    assert hit.confidence == CONF_LOW
+    // "Salted__"[4..8] is "ed__" = 0x65645F5F, then extra[0..4].
+    assert hit.description == "OpenSSL encryption, salt: 0x65645F5F00000102"
+}
+
+test "openssl at offset 0 raises confidence and formats the full u64 salt" {
+    let buf: Vec<u8> = openssl_t_build([],
+        [0x01u8, 0x02u8, 0x03u8, 0x04u8, 0x05u8, 0x06u8, 0x07u8, 0x08u8])
+    let r: Option<Hit> = sig_openssl_parse(buf.view_of(), 0u64)
+    let .Some(hit) = r else {
+        assert false
+        return
+    }
+    assert hit.name == "openssl"
+    assert hit.offset == 0u64
+    assert hit.size == 0u64
+    assert hit.confidence == CONF_MED
+    assert hit.description == "OpenSSL encryption, salt: 0x65645F5F01020304"
+
+    // Only the 12-byte structure is read; later salt bytes do not affect it.
+    let buf2: Vec<u8> = openssl_t_build([],
+        [0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0xabu8])
+    let r2: Option<Hit> = sig_openssl_parse(buf2.view_of(), 0u64)
+    let .Some(hit2) = r2 else {
+        assert false
+        return
+    }
+    assert hit2.description == "OpenSSL encryption, salt: 0x65645F5F00000000"
+}
+
+test "openssl accepts zero and printable salts (no salt validation in 3.1.0)" {
+    // Zero salt bytes are accepted; salt still starts with "ed__".
+    let zero: Vec<u8> = openssl_t_build([], [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8])
+    let r0: Option<Hit> = sig_openssl_parse(zero.view_of(), 0u64)
+    let .Some(h0) = r0 else {
+        assert false
+        return
+    }
+    assert h0.description == "OpenSSL encryption, salt: 0x65645F5F00000000"
+
+    // All-printable ASCII salt bytes are accepted too.
+    let ascii_salt: Vec<u8> = openssl_t_build([],
+        [0x41u8, 0x42u8, 0x43u8, 0x44u8, 0x45u8, 0x46u8, 0x47u8, 0x48u8])
+    let r1: Option<Hit> = sig_openssl_parse(ascii_salt.view_of(), 0u64)
+    let .Some(h1) = r1 else {
+        assert false
+        return
+    }
+    assert h1.description == "OpenSSL encryption, salt: 0x65645F5F41424344"
+
+    // Mix of NUL, newline, DEL and control bytes is accepted.
+    let mix: Vec<u8> = openssl_t_build([],
+        [0x00u8, 0x0au8, 0x7eu8, 0x7fu8, 0x00u8, 0x41u8, 0x7au8, 0x00u8])
+    assert sig_openssl_parse(mix.view_of(), 0u64).is_some()
+}
+
+test "openssl requires exactly 12 header bytes and magic" {
+    // Exactly 12 bytes (magic + 4) is enough.
+    let min: Vec<u8> = openssl_t_build([], [0x11u8, 0x22u8, 0x33u8, 0x44u8])
+    assert min.len() == 12u64
+    let r: Option<Hit> = sig_openssl_parse(min.view_of(), 0u64)
+    let .Some(hit) = r else {
+        assert false
+        return
+    }
+    assert hit.description == "OpenSSL encryption, salt: 0x65645F5F11223344"
+
+    // Embedded minimum header at offset 3.
+    let emb: Vec<u8> = openssl_t_build([0xaau8, 0xbbu8, 0xccu8],
+        [0x11u8, 0x22u8, 0x33u8, 0x44u8])
+    assert emb.len() == 15u64
+    let re: Option<Hit> = sig_openssl_parse(emb.view_of(), 3u64)
+    let .Some(he) = re else {
+        assert false
+        return
+    }
+    assert he.confidence == CONF_LOW
+    assert he.description == "OpenSSL encryption, salt: 0x65645F5F11223344"
+
+    // 11 bytes and magic-only are rejected.
+    let short11: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < 11u64 {
+        short11.push(min[i])
+        i = i + 1u64
+    }
+    assert sig_openssl_parse(short11.view_of(), 0u64).is_none()
+    let magic_only: Vec<u8> = std.bytes.of_str("Salted__")
+    assert sig_openssl_parse(magic_only.view_of(), 0u64).is_none()
+
+    // Garbage without magic, even with enough bytes, is rejected.
+    let junk: Vec<u8> = Vec.new<u8>()
+    openssl_t_push_bytes(mut junk, [0x53u8, 0x61u8, 0x6cu8, 0x74u8, 0x65u8, 0x64u8, 0x5fu8, 0x00u8, 0xffu8, 0x12u8, 0x34u8, 0x56u8])
+    assert sig_openssl_parse(junk.view_of(), 0u64).is_none()
+}
+
+test "every prefix truncation of the valid openssl fixture never traps" {
+    let full: Vec<u8> = openssl_t_build([0xaau8, 0xbbu8, 0xccu8],
+        [0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8, 0x66u8, 0x77u8, 0x88u8])
+    let complete_len: u64 = 3u64 + 12u64
+    let n: u64 = 0u64
+    while n < full.len() + 1u64 {
+        let p: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < n && i < full.len() {
+            p.push(full[i])
+            i = i + 1u64
+        }
+        let r: Option<Hit> = sig_openssl_parse(p.view_of(), 3u64)
+        if n < complete_len {
+            assert r.is_none()
+        } else {
+            match r {
+                .Some(hit) => {
+                    assert hit.name == "openssl"
+                    assert hit.size == 0u64
+                    assert hit.description == "OpenSSL encryption, salt: 0x65645F5F11223344"
+                }
+                .None => assert false,
+            }
+        }
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}

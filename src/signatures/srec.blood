@@ -1,0 +1,133 @@
+/// srecord / srecord_generic: port of binwalk signatures/srec.rs
+/// (+ extractors/srec.rs metadata).
+///
+/// Rust registers:
+///   - "srecord": non-short magic "S00600004844521B" (the S0 header with the
+///     hex string "HDR"), matched anywhere.
+///   - "srecord_generic": short magic "S0" at magic_offset 0; with -a it is
+///     searched everywhere like any other pattern.
+///
+/// Both use srec_parser, which performs no per-record validation at all. It
+/// searches the bytes from the match offset onward for the footer patterns
+/// "\nS9", "\nS8" or "\nS7" (Aho-Corasick, in start order). For each footer
+/// match it scans from just after the two footer characters for the first CR
+/// or LF:
+///   - LF ends a Unix footer; the LF is included in the reported size.
+///   - CR must be immediately followed by LF (Windows, both included). A CR
+///     at EOF or not followed by LF makes the parser return Err immediately,
+///     without trying later footer matches.
+///   - If no CR/LF occurs before EOF for a footer match, that match is
+///     abandoned and the search continues with later footer matches.
+/// The reported size runs from the match offset through the footer line
+/// ending; any trailing data is excluded. Description uses "Motorola S-record"
+/// even for srecord_generic. Confidence HIGH.
+namespace bloodwalk
+
+priv fn srec_magic_bytes() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    // ASCII "S00600004844521B"
+    v.push(0x53u8)
+    v.push(0x30u8)
+    v.push(0x30u8)
+    v.push(0x36u8)
+    v.push(0x30u8)
+    v.push(0x30u8)
+    v.push(0x30u8)
+    v.push(0x30u8)
+    v.push(0x34u8)
+    v.push(0x38u8)
+    v.push(0x34u8)
+    v.push(0x34u8)
+    v.push(0x35u8)
+    v.push(0x32u8)
+    v.push(0x31u8)
+    v.push(0x42u8)
+    v
+}
+
+pub fn sig_srec_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("srec", srec_magic_bytes()))
+    t
+}
+
+pub fn sig_srec_parse(data: [u8], off: u64) -> Option<Hit> {
+    let available: u64 = data.len()
+    let from: u64 = off
+    while find_from(data, from, b"\nS") is .Some(p) {
+        let is_footer: bool = p + 2u64 < available &&
+            (data[p + 2u64] == 55u8 || data[p + 2u64] == 56u8 || data[p + 2u64] == 57u8)
+        if is_footer {
+            // Scan after the two characters following the leading LF ("S7/8/9")
+            // for the line terminator.
+            let e: u64 = p + 3u64
+            let last: u64 = 0u64
+            let have_last: bool = false
+            while e < available {
+                if have_last && last >= e { break }
+                let b: u8 = data[e]
+                if b == 13u8 || b == 10u8 {
+                    let os_type: str = "Unix"
+                    if b == 13u8 {
+                        // Windows CRLF; a lone CR or CR at EOF is an immediate Err.
+                        os_type = "Windows"
+                        e = e + 1u64
+                        if e >= available { return .None }
+                        if data[e] != 10u8 { return .None }
+                    }
+                    // Include the final LF byte in the reported size.
+                    e = e + 1u64
+                    let total_size: u64 = e - off
+                    let description: str = "Motorola S-record, origin OS: ${os_type}, total size: ${total_size} bytes"
+                    return .Some(Hit {
+                        name: "srec",
+                        offset: off,
+                        size: total_size,
+                        description: description,
+                        confidence: CONF_HIGH,
+                    })
+                }
+                last = e
+                have_last = true
+                e = e + 1u64
+            }
+        }
+        from = p + 1u64
+    }
+    .None
+}
+
+/// Alias registration "srecord": same parser, registry name differs.
+pub fn sig_srecord_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_magic("srecord", srec_magic_bytes()))
+    t
+}
+
+pub fn sig_srecord_parse(data: [u8], off: u64) -> Option<Hit> {
+    match sig_srec_parse(data, off) {
+        .Some(h) => .Some(Hit { name: "srecord", offset: h.offset, size: h.size, description: h.description, confidence: h.confidence }),
+        .None => .None,
+    }
+}
+
+/// Alias registration "srecord_generic": short "S0" magic at offset 0.
+pub fn sig_srecord_generic_magics() -> Vec<Magic> {
+    let t: Vec<Magic> = Vec.new<Magic>()
+    t.push(mk_short_magic("srecord_generic", srec_short_magic_bytes(), 0))
+    t
+}
+
+pub fn sig_srecord_generic_parse(data: [u8], off: u64) -> Option<Hit> {
+    match sig_srec_parse(data, off) {
+        .Some(h) => .Some(Hit { name: "srecord_generic", offset: h.offset, size: h.size, description: h.description, confidence: h.confidence }),
+        .None => .None,
+    }
+}
+
+priv fn srec_short_magic_bytes() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    v.push(0x53u8)
+    v.push(0x30u8)
+    v
+}

@@ -1,0 +1,105 @@
+/// Tests for the internal pcap-ng carve extractor (extractors/pcap.blood).
+namespace bloodwalk
+
+priv fn xtpcap_u32le(mut b: Vec<u8>, at: u64, v: u64) {
+    b[at] = (v & 255u64).to_u8()
+    b[at + 1u64] = ((v >> 8u64) & 255u64).to_u8()
+    b[at + 2u64] = ((v >> 16u64) & 255u64).to_u8()
+    b[at + 3u64] = ((v >> 24u64) & 255u64).to_u8()
+}
+
+priv fn xtpcap_u32be(mut b: Vec<u8>, at: u64, v: u64) {
+    b[at] = ((v >> 24u64) & 255u64).to_u8()
+    b[at + 1u64] = ((v >> 16u64) & 255u64).to_u8()
+    b[at + 2u64] = ((v >> 8u64) & 255u64).to_u8()
+    b[at + 3u64] = (v & 255u64).to_u8()
+}
+
+/// Prefix + section header block (28 bytes) + interface description block
+/// (20 bytes) = prefix + 48 bytes. `big=false` little-endian, `big=true`
+/// big-endian (endian magic bytes 1A 2B 3C 4D -> read LE 0x4D3C2B1A).
+priv fn xtpcap_valid(prefix: u64, big: bool) -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    let n: u64 = 0u64
+    while n < prefix + 48u64 { b.push(0u8); n = n + 1u64 }
+    let base: u64 = prefix
+    let sec: u64 = base
+    let idb: u64 = base + 28u64
+    if big {
+        xtpcap_u32be(mut b, sec, 0x0A0D0D0Au64)
+        xtpcap_u32be(mut b, sec + 4u64, 28u64)
+        xtpcap_u32le(mut b, sec + 8u64, 0x4D3C2B1Au64)
+        xtpcap_u32be(mut b, sec + 24u64, 28u64)
+        xtpcap_u32be(mut b, idb, 1u64)
+        xtpcap_u32be(mut b, idb + 4u64, 20u64)
+        xtpcap_u32be(mut b, idb + 16u64, 20u64)
+    } else {
+        xtpcap_u32le(mut b, sec, 0x0A0D0D0Au64)
+        xtpcap_u32le(mut b, sec + 4u64, 28u64)
+        xtpcap_u32le(mut b, sec + 8u64, 0x1A2B3C4Du64)
+        xtpcap_u32le(mut b, sec + 24u64, 28u64)
+        xtpcap_u32le(mut b, idb, 1u64)
+        xtpcap_u32le(mut b, idb + 4u64, 20u64)
+        xtpcap_u32le(mut b, idb + 16u64, 20u64)
+    }
+    b
+}
+
+test "ext_pcap dry-run validates blocks and reports size without writing" {
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = xtpcap_valid(6u64, false)
+        let r: ExtrResult = ext_pcap(buf.view_of(), 6u64, 0u64, "/out_pcap", true)
+        assert r.success
+        assert r.size == 48u64
+        assert r.out_dir == "/out_pcap"
+        assert r.do_not_recurse
+        let exists: bool = std.sys.Fs.exists("/out_pcap/capture.pcapng")?
+        assert !exists
+    }
+}
+
+test "ext_pcap dry=false writes capture.pcapng with exact source slice" {
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = xtpcap_valid(6u64, false)
+        let r: ExtrResult = ext_pcap(buf.view_of(), 6u64, 0u64, "/out_pcapw", false)
+        assert r.success
+        assert r.size == 48u64
+        let data: Vec<u8> = std.sys.Fs.read("/out_pcapw/capture.pcapng")?
+        assert data.len() == 48u64
+        let i: u64 = 0u64
+        while i < 48u64 {
+            assert data[i] == buf[6u64 + i]
+            i = i + 1u64
+        }
+    }
+}
+
+test "ext_pcap supports big-endian sections and rejects incomplete/garbage input" {
+    provide { std.sys.MemFs } {
+        let big: Vec<u8> = xtpcap_valid(0u64, true)
+        let rb: ExtrResult = ext_pcap(big.view_of(), 0u64, 0u64, "/out_pcapb", true)
+        assert rb.success
+        assert rb.size == 48u64
+
+        // Only the section block (block_count = 1) must fail.
+        let only_section: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < 28u64 { only_section.push(big[i]); i = i + 1u64 }
+        let r1: ExtrResult = ext_pcap(only_section.view_of(), 0u64, 0u64, "/out_pcapf", false)
+        assert !r1.success
+
+        // Bad footer size on the second block leaves only one valid block.
+        let bad_footer: Vec<u8> = xtpcap_valid(0u64, false)
+        xtpcap_u32le(mut bad_footer, 44u64, 24u64)
+        let r2: ExtrResult = ext_pcap(bad_footer.view_of(), 0u64, 0u64, "/out_pcapf", true)
+        assert !r2.success
+
+        let junk: Vec<u8> = Vec.new<u8>()
+        let k: u64 = 0u64
+        while k < 64u64 { junk.push(0x41u8); k = k + 1u64 }
+        let r3: ExtrResult = ext_pcap(junk.view_of(), 0u64, 0u64, "/out_pcapf", true)
+        assert !r3.success
+        let exists: bool = std.sys.Fs.exists("/out_pcapf/capture.pcapng")?
+        assert !exists
+    }
+}

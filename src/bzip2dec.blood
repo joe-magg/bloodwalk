@@ -1,0 +1,1162 @@
+/// Pure-Blood bzip2 stream decompressor (BZh1..9, blocks, BWT, MTF, Huffman,
+/// RLE1, CRC32). Shared by signatures/bzip2.blood and extractors/bzip2.blood.
+///
+/// `bzip2_decompress(data, off, max_out)` returns the exact first stream's
+/// uncompressed bytes plus `consumed`, the number of compressed input bytes
+/// touched: the bit position of the end of the end-of-stream CRC rounded up to
+/// the next whole byte (matching libbzip2/bzip2-crate `total_in`). Trailing
+/// bytes after the stream are not consumed.
+///
+/// `bzip2_decompress_count(data, off, max_out)` runs the same core with output
+/// collection disabled and returns `(ok, consumed, out_len)`.
+///
+/// Hardening: every read is bounds-checked, all table sizes are capped by the
+/// stream's block size / alphabet / selector limits before allocation, and if
+/// decoded output would exceed `max_out` decompression fails (`ok = false`).
+/// On failure `out` is empty and `consumed` is 0. The deprecated "randomised"
+/// bit is decoded with libbzip2's BZ2_rNums XOR masks before RLE1.
+namespace bloodwalk
+
+pub struct BzResult {
+    ok: bool
+    out: Vec<u8>
+    consumed: u64
+}
+
+priv struct BzCore {
+    ok: bool
+    out: Vec<u8>
+    consumed: u64
+    out_len: u64
+}
+
+priv struct BzBits {
+    loaded: u64
+    buf: u64
+    live: u64
+    bad: bool
+}
+
+priv struct BzOut {
+    bytes: Vec<u8>
+    len: u64
+    collect: bool
+    max_out: u64
+    crc: u64
+    ok: bool
+    flushed: u64
+}
+
+priv struct BzFB {
+    pos: u64
+    buf: u64
+    live: u64
+    bad: bool
+}
+
+priv struct BzWork {
+    rev: Vec<u8>
+    lf: Vec<u32>
+}
+
+priv struct BzCrc {
+    t1: [u64; 256]
+    t2: [u64; 256]
+    t3: [u64; 256]
+    t4: [u64; 256]
+    t5: [u64; 256]
+    t6: [u64; 256]
+    t7: [u64; 256]
+}
+
+priv struct BzHuff {
+    min_len: Vec<u64>
+    limit: Vec<i64>
+    base: Vec<i64>
+    perm: Vec<u64>
+    fast: Vec<u16>
+}
+
+priv fn bz_work_new(block_max: u64) -> BzWork {
+    BzWork {
+        rev: Vec.with_capacity<u8>(block_max),
+        lf: Vec.with_capacity<u32>(block_max),
+    }
+}
+
+@overflow(wrap)
+priv fn bz_crc_new() -> BzCrc {
+    let t1: [u64; 256] = [0u64; 256]
+    let t2: [u64; 256] = [0u64; 256]
+    let t3: [u64; 256] = [0u64; 256]
+    let t4: [u64; 256] = [0u64; 256]
+    let t5: [u64; 256] = [0u64; 256]
+    let t6: [u64; 256] = [0u64; 256]
+    let t7: [u64; 256] = [0u64; 256]
+    let i: u64 = 0u64
+    while i < 256u64 {
+        let a1: u64 = ((BZ_CRC32_TABLE[i] << 8u64) & 0xffffffffu64) ^ BZ_CRC32_TABLE[(BZ_CRC32_TABLE[i] >> 24u64) & 0xffu64]
+        let a2: u64 = ((a1 << 8u64) & 0xffffffffu64) ^ BZ_CRC32_TABLE[(a1 >> 24u64) & 0xffu64]
+        let a3: u64 = ((a2 << 8u64) & 0xffffffffu64) ^ BZ_CRC32_TABLE[(a2 >> 24u64) & 0xffu64]
+        let a4: u64 = ((a3 << 8u64) & 0xffffffffu64) ^ BZ_CRC32_TABLE[(a3 >> 24u64) & 0xffu64]
+        let a5: u64 = ((a4 << 8u64) & 0xffffffffu64) ^ BZ_CRC32_TABLE[(a4 >> 24u64) & 0xffu64]
+        let a6: u64 = ((a5 << 8u64) & 0xffffffffu64) ^ BZ_CRC32_TABLE[(a5 >> 24u64) & 0xffu64]
+        let a7: u64 = ((a6 << 8u64) & 0xffffffffu64) ^ BZ_CRC32_TABLE[(a6 >> 24u64) & 0xffu64]
+        t1[i] = a1
+        t2[i] = a2
+        t3[i] = a3
+        t4[i] = a4
+        t5[i] = a5
+        t6[i] = a6
+        t7[i] = a7
+        i = i + 1u64
+    }
+    BzCrc { t1: t1, t2: t2, t3: t3, t4: t4, t5: t5, t6: t6, t7: t7 }
+}
+
+@overflow(wrap)
+priv fn bz_crc_update(crc_in: u64, buf: [u8], len: u64, c: BzCrc) -> u64 {
+    let crc: u64 = crc_in
+    let i: u64 = 0u64
+    while i + 8u64 <= len {
+        let b0: u64 = buf[i].to_u64()
+        let b1: u64 = buf[i + 1u64].to_u64()
+        let b2: u64 = buf[i + 2u64].to_u64()
+        let b3: u64 = buf[i + 3u64].to_u64()
+        let b4: u64 = buf[i + 4u64].to_u64()
+        let b5: u64 = buf[i + 5u64].to_u64()
+        let b6: u64 = buf[i + 6u64].to_u64()
+        let b7: u64 = buf[i + 7u64].to_u64()
+        crc = c.t7[((crc >> 24u64) ^ b0) & 0xffu64]
+            ^ c.t6[((crc >> 16u64) ^ b1) & 0xffu64]
+            ^ c.t5[((crc >> 8u64) ^ b2) & 0xffu64]
+            ^ c.t4[(crc ^ b3) & 0xffu64]
+            ^ c.t3[b4] ^ c.t2[b5] ^ c.t1[b6]
+            ^ BZ_CRC32_TABLE[b7]
+        i = i + 8u64
+    }
+    while i < len {
+        crc = ((crc << 8u64) & 0xffffffffu64)
+            ^ BZ_CRC32_TABLE[((crc >> 24u64) ^ buf[i].to_u64()) & 0xffu64]
+        i = i + 1u64
+    }
+    crc
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn bz_f_fill(data: [u8], base: u64, avail: u64, mut f: BzFB) {
+    if f.bad || f.live > 32u64 { return }
+    if f.pos + 8u64 <= avail {
+        let v: u64 = std.bytes.load_u64_be(data, base + f.pos)
+        let k: u64 = (64u64 - f.live) >> 3u64
+        let newv: u64 = if k == 8u64 { v } else { v >> (64u64 - (k << 3u64)) }
+        if f.live == 0u64 {
+            f.buf = newv
+        } else {
+            f.buf = (f.buf << (k << 3u64)) | newv
+        }
+        f.live = f.live + (k << 3u64)
+        f.pos = f.pos + k
+        return
+    }
+    while f.live <= 32u64 && f.pos < avail {
+        let b: u64 = data[base + f.pos].to_u64()
+        f.buf = (f.buf << 8u64) | b
+        f.live = f.live + 8u64
+        f.pos = f.pos + 1u64
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn bz_f_get(data: [u8], base: u64, avail: u64, mut f: BzFB, n: u64) -> u64 {
+    if f.bad || n == 0u64 { return 0u64 }
+    if n > 32u64 {
+        f.bad = true
+        return 0u64
+    }
+    if f.live < n {
+        bz_f_fill(data, base, avail, mut f)
+        if f.live < n {
+            f.bad = true
+            return 0u64
+        }
+    }
+    let val: u64 = (f.buf >> (f.live - n)) & ((1u64 << n) - 1u64)
+    f.live = f.live - n
+    if f.live == 0u64 {
+        f.buf = 0u64
+    } else {
+        f.buf = f.buf & ((1u64 << f.live) - 1u64)
+    }
+    val
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn bz_f_drop(mut f: BzFB, n: u64) {
+    f.live = f.live - n
+    if f.live == 0u64 {
+        f.buf = 0u64
+    } else {
+        f.buf = f.buf & ((1u64 << f.live) - 1u64)
+    }
+}
+
+@overflow(wrap)
+priv fn bz_sync_bits(mut br: BzBits, f: BzFB, data: [u8], base: u64) {
+    let c: u64 = f.pos * 8u64 - f.live
+    let loaded: u64 = (c + 7u64) / 8u64
+    let live: u64 = loaded * 8u64 - c
+    let buf: u64 = if live == 0u64 {
+        0u64
+    } else {
+        data[base + loaded - 1u64].to_u64() & ((1u64 << live) - 1u64)
+    }
+    br.loaded = loaded
+    br.live = live
+    br.buf = buf
+    br.bad = f.bad
+}
+
+/// MSB-first bit reader. Bytes are loaded lazily, so `loaded` at any time is
+/// exactly ceil(bits consumed / 8): the exact input bytes touched.
+priv fn bzip2dec_bits_get(data: [u8], base: u64, avail: u64, mut br: BzBits, n: u64) -> u64 {
+    if br.bad { return 0u64 }
+    if n == 0u64 { return 0u64 }
+    if n > 32u64 {
+        br.bad = true
+        return 0u64
+    }
+    while br.live < n {
+        if br.loaded >= avail {
+            br.bad = true
+            return 0u64
+        }
+        let b: u64 = data[base + br.loaded].to_u64()
+        br.loaded = br.loaded + 1u64
+        br.buf = (br.buf << 8u64) | b
+        br.live = br.live + 8u64
+    }
+    let shift: u64 = br.live - n
+    let mask: u64 = (1u64 << n) - 1u64
+    let val: u64 = (br.buf >> shift) & mask
+    br.live = shift
+    if shift == 0u64 {
+        br.buf = 0u64
+    } else {
+        br.buf = br.buf & ((1u64 << shift) - 1u64)
+    }
+    val
+}
+
+priv fn bzip2dec_get48(data: [u8], base: u64, avail: u64, mut br: BzBits) -> u64 {
+    let hi: u64 = bzip2dec_bits_get(data, base, avail, mut br, 24u64)
+    let lo: u64 = bzip2dec_bits_get(data, base, avail, mut br, 24u64)
+    if br.bad { return 0u64 }
+    (hi << 24u64) | lo
+}
+
+priv const BZ_CRC32_TABLE: [u64; 256] = [
+    0u64, 79764919u64, 159529838u64, 222504665u64, 319059676u64, 398814059u64, 445009330u64, 507990021u64,
+    638119352u64, 583659535u64, 797628118u64, 726387553u64, 890018660u64, 835552979u64, 1015980042u64, 944750013u64,
+    1276238704u64, 1221641927u64, 1167319070u64, 1095957929u64, 1595256236u64, 1540665371u64, 1452775106u64, 1381403509u64,
+    1780037320u64, 1859660671u64, 1671105958u64, 1733955601u64, 2031960084u64, 2111593891u64, 1889500026u64, 1952343757u64,
+    2552477408u64, 2632100695u64, 2443283854u64, 2506133561u64, 2334638140u64, 2414271883u64, 2191915858u64, 2254759653u64,
+    3190512472u64, 3135915759u64, 3081330742u64, 3009969537u64, 2905550212u64, 2850959411u64, 2762807018u64, 2691435357u64,
+    3560074640u64, 3505614887u64, 3719321342u64, 3648080713u64, 3342211916u64, 3287746299u64, 3467911202u64, 3396681109u64,
+    4063920168u64, 4143685023u64, 4223187782u64, 4286162673u64, 3779000052u64, 3858754371u64, 3904687514u64, 3967668269u64,
+    881225847u64, 809987520u64, 1023691545u64, 969234094u64, 662832811u64, 591600412u64, 771767749u64, 717299826u64,
+    311336399u64, 374308984u64, 453813921u64, 533576470u64, 25881363u64, 88864420u64, 134795389u64, 214552010u64,
+    2023205639u64, 2086057648u64, 1897238633u64, 1976864222u64, 1804852699u64, 1867694188u64, 1645340341u64, 1724971778u64,
+    1587496639u64, 1516133128u64, 1461550545u64, 1406951526u64, 1302016099u64, 1230646740u64, 1142491917u64, 1087903418u64,
+    2896545431u64, 2825181984u64, 2770861561u64, 2716262478u64, 3215044683u64, 3143675388u64, 3055782693u64, 3001194130u64,
+    2326604591u64, 2389456536u64, 2200899649u64, 2280525302u64, 2578013683u64, 2640855108u64, 2418763421u64, 2498394922u64,
+    3769900519u64, 3832873040u64, 3912640137u64, 3992402750u64, 4088425275u64, 4151408268u64, 4197601365u64, 4277358050u64,
+    3334271071u64, 3263032808u64, 3476998961u64, 3422541446u64, 3585640067u64, 3514407732u64, 3694837229u64, 3640369242u64,
+    1762451694u64, 1842216281u64, 1619975040u64, 1682949687u64, 2047383090u64, 2127137669u64, 1938468188u64, 2001449195u64,
+    1325665622u64, 1271206113u64, 1183200824u64, 1111960463u64, 1543535498u64, 1489069629u64, 1434599652u64, 1363369299u64,
+    622672798u64, 568075817u64, 748617968u64, 677256519u64, 907627842u64, 853037301u64, 1067152940u64, 995781531u64,
+    51762726u64, 131386257u64, 177728840u64, 240578815u64, 269590778u64, 349224269u64, 429104020u64, 491947555u64,
+    4046411278u64, 4126034873u64, 4172115296u64, 4234965207u64, 3794477266u64, 3874110821u64, 3953728444u64, 4016571915u64,
+    3609705398u64, 3555108353u64, 3735388376u64, 3664026991u64, 3290680682u64, 3236090077u64, 3449943556u64, 3378572211u64,
+    3174993278u64, 3120533705u64, 3032266256u64, 2961025959u64, 2923101090u64, 2868635157u64, 2813903052u64, 2742672763u64,
+    2604032198u64, 2683796849u64, 2461293480u64, 2524268063u64, 2284983834u64, 2364738477u64, 2175806836u64, 2238787779u64,
+    1569362073u64, 1498123566u64, 1409854455u64, 1355396672u64, 1317987909u64, 1246755826u64, 1192025387u64, 1137557660u64,
+    2072149281u64, 2135122070u64, 1912620623u64, 1992383480u64, 1753615357u64, 1816598090u64, 1627664531u64, 1707420964u64,
+    295390185u64, 358241886u64, 404320391u64, 483945776u64, 43990325u64, 106832002u64, 186451547u64, 266083308u64,
+    932423249u64, 861060070u64, 1041341759u64, 986742920u64, 613929101u64, 542559546u64, 756411363u64, 701822548u64,
+    3316196985u64, 3244833742u64, 3425377559u64, 3370778784u64, 3601682597u64, 3530312978u64, 3744426955u64, 3689838204u64,
+    3819031489u64, 3881883254u64, 3928223919u64, 4007849240u64, 4037393693u64, 4100235434u64, 4180117107u64, 4259748804u64,
+    2310601993u64, 2373574846u64, 2151335527u64, 2231098320u64, 2596047829u64, 2659030626u64, 2470359227u64, 2550115596u64,
+    2947551409u64, 2876312838u64, 2788305887u64, 2733848168u64, 3165939309u64, 3094707162u64, 3040238851u64, 2985771188u64,
+]
+
+/// Slow permissive Huffman decode using libbzip2's limit/base/perm tables.
+@overflow(wrap)
+priv fn bz_huff_slow(data: [u8], base: u64, avail: u64, mut f: BzFB,
+        h: BzHuff, group: u64) -> u64 {
+    if f.bad { return 0u64 }
+    let goff: u64 = group * 23u64
+    let zn: u64 = h.min_len[group]
+    let zstart: u64 = bz_f_get(data, base, avail, mut f, zn)
+    if f.bad { return 0u64 }
+    let z: i64 = zstart.to_i64()
+    let zpos: u64 = zn
+    let decoded: bool = false
+    while !decoded {
+        if zpos > 20u64 {
+            f.bad = true
+            return 0u64
+        }
+        if z <= h.limit[goff + zpos] {
+            decoded = true
+            break
+        }
+        zpos = zpos + 1u64
+        let bit: u64 = bz_f_get(data, base, avail, mut f, 1u64)
+        if f.bad { return 0u64 }
+        z = (z * 2i64) + bit.to_i64()
+    }
+    let idx: i64 = z - h.base[goff + zpos]
+    if idx < 0i64 || idx >= 258i64 {
+        f.bad = true
+        return 0u64
+    }
+    h.perm[group * 258u64 + idx.to_u64()]
+}
+
+/// Build libbzip2's limit/base/perm decode tables for every group.
+priv fn bzip2dec_build_tables(lengths: Vec<u64>, n_groups: u64, alpha: u64)
+        -> BzHuff {
+    let min_len: Vec<u64> = Vec.with_capacity<u64>(n_groups)
+    let limit: Vec<i64> = Vec.with_capacity<i64>(n_groups * 23u64)
+    let base: Vec<i64> = Vec.with_capacity<i64>(n_groups * 23u64)
+    let perm: Vec<u64> = Vec.with_capacity<u64>(n_groups * 258u64)
+    let fast: Vec<u16> = Vec.with_capacity<u16>(n_groups * 1024u64)
+
+    let g: u64 = 0u64
+    while g < n_groups {
+        let gi: u64 = g * alpha
+        let minv: u64 = 32u64
+        let maxv: u64 = 0u64
+        let i: u64 = 0u64
+        while i < alpha {
+            let ln: u64 = lengths[gi + i]
+            if ln > maxv { maxv = ln }
+            if ln < minv { minv = ln }
+            i = i + 1u64
+        }
+        min_len.push(minv)
+
+        let pg: Vec<u64> = Vec.with_capacity<u64>(258u64)
+        let pz: u64 = 0u64
+        while pz < 258u64 { pg.push(0u64); pz = pz + 1u64 }
+        let pp: u64 = 0u64
+        let lv: u64 = minv
+        while lv <= maxv {
+            let j: u64 = 0u64
+            while j < alpha {
+                if lengths[gi + j] == lv {
+                    pg[pp] = j
+                    pp = pp + 1u64
+                }
+                j = j + 1u64
+            }
+            lv = lv + 1u64
+        }
+
+        let bg: Vec<i64> = Vec.with_capacity<i64>(23u64)
+        let bz: u64 = 0u64
+        while bz < 23u64 { bg.push(0i64); bz = bz + 1u64 }
+        let bi: u64 = 0u64
+        while bi < alpha {
+            let idxb: u64 = lengths[gi + bi] + 1u64
+            bg[idxb] = bg[idxb] + 1i64
+            bi = bi + 1u64
+        }
+        let bp: u64 = 1u64
+        while bp < 23u64 {
+            bg[bp] = bg[bp] + bg[bp - 1u64]
+            bp = bp + 1u64
+        }
+
+        let lg: Vec<i64> = Vec.with_capacity<i64>(23u64)
+        let lz: u64 = 0u64
+        while lz < 23u64 { lg.push(0i64); lz = lz + 1u64 }
+        let vec: i64 = 0i64
+        let li: u64 = minv
+        while li <= maxv {
+            vec = vec + (bg[li + 1u64] - bg[li])
+            lg[li] = vec - 1i64
+            vec = vec * 2i64
+            li = li + 1u64
+        }
+        let ba: u64 = minv + 1u64
+        while ba <= maxv {
+            bg[ba] = ((lg[ba - 1u64] + 1i64) * 2i64) - bg[ba]
+            ba = ba + 1u64
+        }
+
+        let c1: u64 = 0u64
+        while c1 < 23u64 {
+            limit.push(lg[c1])
+            base.push(bg[c1])
+            c1 = c1 + 1u64
+        }
+        let c2: u64 = 0u64
+        while c2 < 258u64 {
+            perm.push(pg[c2])
+            c2 = c2 + 1u64
+        }
+        let pi: u64 = 0u64
+        while pi < 1024u64 {
+            let entry: u16 = 0u16
+            if minv <= 10u64 {
+                let z: i64 = (pi >> (10u64 - minv)).to_i64()
+                let zpos: u64 = minv
+                let resolved: bool = false
+                let over: bool = false
+                while !resolved && !over {
+                    if zpos > 20u64 { over = true; break }
+                    if z <= lg[zpos] { resolved = true; break }
+                    zpos = zpos + 1u64
+                    if zpos > 10u64 { over = true; break }
+                    let bit: i64 = ((pi >> (10u64 - zpos)) & 1u64).to_i64()
+                    z = (z * 2i64) + bit
+                }
+                if resolved {
+                    let idx: i64 = z - bg[zpos]
+                    if idx >= 0i64 && idx < 258i64 {
+                        let symv: u64 = pg[idx.to_u64()]
+                        entry = ((zpos.to_u16()) << 9u16) | symv.to_u16()
+                    }
+                }
+            }
+            fast.push(entry)
+            pi = pi + 1u64
+        }
+        g = g + 1u64
+    }
+    BzHuff { min_len: move min_len, limit: move limit, base: move base, perm: move perm, fast: move fast }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn bz_mtf_shift(mut m: [u8], idx: u64) requires idx < m.len() {
+    let e: u64 = idx
+    while e >= 8u64 {
+        let v: u64 = std.bytes.load_u64_le(m, e - 8u64)
+        std.bytes.store_u64_le_slice(mut m, e - 7u64, v)
+        e = e - 8u64
+    }
+    while e > 0u64 {
+        e = e - 1u64
+        m[e + 1u64] = m[e]
+    }
+}
+
+priv const BZ_RNUM: [u64; 512] = [
+    619u64, 720u64, 127u64, 481u64, 931u64, 816u64, 813u64, 233u64, 566u64, 247u64,
+    985u64, 724u64, 205u64, 454u64, 863u64, 491u64, 741u64, 242u64, 949u64, 214u64,
+    733u64, 859u64, 335u64, 708u64, 621u64, 574u64, 73u64, 654u64, 730u64, 472u64,
+    419u64, 436u64, 278u64, 496u64, 867u64, 210u64, 399u64, 680u64, 480u64, 51u64,
+    878u64, 465u64, 811u64, 169u64, 869u64, 675u64, 611u64, 697u64, 867u64, 561u64,
+    862u64, 687u64, 507u64, 283u64, 482u64, 129u64, 807u64, 591u64, 733u64, 623u64,
+    150u64, 238u64, 59u64, 379u64, 684u64, 877u64, 625u64, 169u64, 643u64, 105u64,
+    170u64, 607u64, 520u64, 932u64, 727u64, 476u64, 693u64, 425u64, 174u64, 647u64,
+    73u64, 122u64, 335u64, 530u64, 442u64, 853u64, 695u64, 249u64, 445u64, 515u64,
+    909u64, 545u64, 703u64, 919u64, 874u64, 474u64, 882u64, 500u64, 594u64, 612u64,
+    641u64, 801u64, 220u64, 162u64, 819u64, 984u64, 589u64, 513u64, 495u64, 799u64,
+    161u64, 604u64, 958u64, 533u64, 221u64, 400u64, 386u64, 867u64, 600u64, 782u64,
+    382u64, 596u64, 414u64, 171u64, 516u64, 375u64, 682u64, 485u64, 911u64, 276u64,
+    98u64, 553u64, 163u64, 354u64, 666u64, 933u64, 424u64, 341u64, 533u64, 870u64,
+    227u64, 730u64, 475u64, 186u64, 263u64, 647u64, 537u64, 686u64, 600u64, 224u64,
+    469u64, 68u64, 770u64, 919u64, 190u64, 373u64, 294u64, 822u64, 808u64, 206u64,
+    184u64, 943u64, 795u64, 384u64, 383u64, 461u64, 404u64, 758u64, 839u64, 887u64,
+    715u64, 67u64, 618u64, 276u64, 204u64, 918u64, 873u64, 777u64, 604u64, 560u64,
+    951u64, 160u64, 578u64, 722u64, 79u64, 804u64, 96u64, 409u64, 713u64, 940u64,
+    652u64, 934u64, 970u64, 447u64, 318u64, 353u64, 859u64, 672u64, 112u64, 785u64,
+    645u64, 863u64, 803u64, 350u64, 139u64, 93u64, 354u64, 99u64, 820u64, 908u64,
+    609u64, 772u64, 154u64, 274u64, 580u64, 184u64, 79u64, 626u64, 630u64, 742u64,
+    653u64, 282u64, 762u64, 623u64, 680u64, 81u64, 927u64, 626u64, 789u64, 125u64,
+    411u64, 521u64, 938u64, 300u64, 821u64, 78u64, 343u64, 175u64, 128u64, 250u64,
+    170u64, 774u64, 972u64, 275u64, 999u64, 639u64, 495u64, 78u64, 352u64, 126u64,
+    857u64, 956u64, 358u64, 619u64, 580u64, 124u64, 737u64, 594u64, 701u64, 612u64,
+    669u64, 112u64, 134u64, 694u64, 363u64, 992u64, 809u64, 743u64, 168u64, 974u64,
+    944u64, 375u64, 748u64, 52u64, 600u64, 747u64, 642u64, 182u64, 862u64, 81u64,
+    344u64, 805u64, 988u64, 739u64, 511u64, 655u64, 814u64, 334u64, 249u64, 515u64,
+    897u64, 955u64, 664u64, 981u64, 649u64, 113u64, 974u64, 459u64, 893u64, 228u64,
+    433u64, 837u64, 553u64, 268u64, 926u64, 240u64, 102u64, 654u64, 459u64, 51u64,
+    686u64, 754u64, 806u64, 760u64, 493u64, 403u64, 415u64, 394u64, 687u64, 700u64,
+    946u64, 670u64, 656u64, 610u64, 738u64, 392u64, 760u64, 799u64, 887u64, 653u64,
+    978u64, 321u64, 576u64, 617u64, 626u64, 502u64, 894u64, 679u64, 243u64, 440u64,
+    680u64, 879u64, 194u64, 572u64, 640u64, 724u64, 926u64, 56u64, 204u64, 700u64,
+    707u64, 151u64, 457u64, 449u64, 797u64, 195u64, 791u64, 558u64, 945u64, 679u64,
+    297u64, 59u64, 87u64, 824u64, 713u64, 663u64, 412u64, 693u64, 342u64, 606u64,
+    134u64, 108u64, 571u64, 364u64, 631u64, 212u64, 174u64, 643u64, 304u64, 329u64,
+    343u64, 97u64, 430u64, 751u64, 497u64, 314u64, 983u64, 374u64, 822u64, 928u64,
+    140u64, 206u64, 73u64, 263u64, 980u64, 736u64, 876u64, 478u64, 430u64, 305u64,
+    170u64, 514u64, 364u64, 692u64, 829u64, 82u64, 855u64, 953u64, 676u64, 246u64,
+    369u64, 970u64, 294u64, 750u64, 807u64, 827u64, 150u64, 790u64, 288u64, 923u64,
+    804u64, 378u64, 215u64, 828u64, 592u64, 281u64, 565u64, 555u64, 710u64, 82u64,
+    896u64, 831u64, 547u64, 261u64, 524u64, 462u64, 293u64, 465u64, 502u64, 56u64,
+    661u64, 821u64, 976u64, 991u64, 658u64, 869u64, 905u64, 758u64, 745u64, 193u64,
+    768u64, 550u64, 608u64, 933u64, 378u64, 286u64, 215u64, 979u64, 792u64, 961u64,
+    61u64, 688u64, 793u64, 644u64, 986u64, 403u64, 106u64, 366u64, 905u64, 644u64,
+    372u64, 567u64, 466u64, 434u64, 645u64, 210u64, 389u64, 550u64, 919u64, 135u64,
+    780u64, 773u64, 635u64, 389u64, 707u64, 100u64, 626u64, 958u64, 165u64, 504u64,
+    920u64, 176u64, 193u64, 713u64, 857u64, 265u64, 203u64, 50u64, 668u64, 108u64,
+    645u64, 990u64, 626u64, 197u64, 510u64, 357u64, 358u64, 850u64, 858u64, 364u64,
+    936u64, 638u64,
+]
+
+/// Decode a block whose leading magic (0x314159265359) has been consumed.
+/// Reads the block header, Huffman/MTF/RLE2 body and inverts BWT into
+/// `work.rev`, returning the stored block CRC.
+@overflow(wrap)
+priv fn bzip2dec_block(data: [u8], base: u64, avail: u64, mut br: BzBits,
+        block_max: u64, mut work: BzWork) -> Option<u64> {
+    if br.bad { return .None }
+    let stored_crc: u64 = bzip2dec_bits_get(data, base, avail, mut br, 32u64)
+    let randomised: u64 = bzip2dec_bits_get(data, base, avail, mut br, 1u64)
+    let orig_ptr: u64 = bzip2dec_bits_get(data, base, avail, mut br, 24u64)
+    if br.bad { return .None }
+    if orig_ptr > 10u64 + block_max { return .None }
+
+    let group_flags: Vec<u8> = Vec.with_capacity<u8>(16u64)
+    let gi: u64 = 0u64
+    while gi < 16u64 {
+        let gb: u64 = bzip2dec_bits_get(data, base, avail, mut br, 1u64)
+        if br.bad { return .None }
+        group_flags.push(gb.to_u8())
+        gi = gi + 1u64
+    }
+    let seq_to_unseq: [u8; 256] = [0u8; 256]
+    let n_in_use: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 16u64 {
+        if group_flags[i] != 0u8 {
+            let j: u64 = 0u64
+            while j < 16u64 {
+                let bb: u64 = bzip2dec_bits_get(data, base, avail, mut br, 1u64)
+                if br.bad { return .None }
+                if bb != 0u64 {
+                    if n_in_use >= 256u64 { return .None }
+                    seq_to_unseq[n_in_use] = (i * 16u64 + j).to_u8()
+                    n_in_use = n_in_use + 1u64
+                }
+                j = j + 1u64
+            }
+        }
+        i = i + 1u64
+    }
+    if n_in_use == 0u64 { return .None }
+
+    let n_groups: u64 = bzip2dec_bits_get(data, base, avail, mut br, 3u64)
+    if br.bad || n_groups < 2u64 || n_groups > 6u64 { return .None }
+    let n_selectors: u64 = bzip2dec_bits_get(data, base, avail, mut br, 15u64)
+    if br.bad || n_selectors < 1u64 { return .None }
+    let stored_selectors: u64 = if n_selectors > 18002u64 { 18002u64 } else { n_selectors }
+
+    let order: Vec<u64> = Vec.with_capacity<u64>(n_groups)
+    let og: u64 = 0u64
+    while og < n_groups {
+        order.push(og)
+        og = og + 1u64
+    }
+    let selectors: Vec<u8> = Vec.with_capacity<u8>(stored_selectors)
+    let s: u64 = 0u64
+    while s < n_selectors {
+        let idx: u64 = 0u64
+        let got_zero: bool = false
+        while !got_zero && !br.bad {
+            let bit: u64 = bzip2dec_bits_get(data, base, avail, mut br, 1u64)
+            if br.bad { break }
+            if bit == 0u64 {
+                got_zero = true
+            } else {
+                idx = idx + 1u64
+                if idx >= n_groups { br.bad = true; break }
+            }
+        }
+        if br.bad { return .None }
+        if s < stored_selectors {
+            let chosen: u64 = order[idx]
+            let k: u64 = idx
+            while k > 0u64 {
+                order[k] = order[k - 1u64]
+                k = k - 1u64
+            }
+            order[0] = chosen
+            selectors.push(chosen.to_u8())
+        }
+        s = s + 1u64
+    }
+
+    let alpha: u64 = n_in_use + 2u64
+    let lengths: Vec<u64> = Vec.with_capacity<u64>(n_groups * alpha)
+    let t: u64 = 0u64
+    while t < n_groups {
+        let curr: u64 = bzip2dec_bits_get(data, base, avail, mut br, 5u64)
+        if br.bad { return .None }
+        let li: u64 = 0u64
+        while li < alpha {
+            while !br.bad {
+                if curr < 1u64 || curr > 20u64 {
+                    br.bad = true
+                    break
+                }
+                let b1: u64 = bzip2dec_bits_get(data, base, avail, mut br, 1u64)
+                if br.bad { break }
+                if b1 == 0u64 { break }
+                let b2: u64 = bzip2dec_bits_get(data, base, avail, mut br, 1u64)
+                if br.bad { break }
+                if b2 == 0u64 {
+                    curr = curr + 1u64
+                } else {
+                    curr = curr - 1u64
+                }
+            }
+            if br.bad { return .None }
+            lengths.push(curr)
+            li = li + 1u64
+        }
+        t = t + 1u64
+    }
+
+    let huff: BzHuff = bzip2dec_build_tables(lengths, n_groups, alpha)
+
+    let mtf: [u8; 256] = [0u8; 256]
+    let mi: u64 = 0u64
+    while mi < n_in_use {
+        mtf[mi] = mi.to_u8()
+        mi = mi + 1u64
+    }
+
+    work.rev.clear()
+    let nblock: u64 = 0u64
+    let run: u64 = 0u64
+    let weight: u64 = 1u64
+    let sel_idx: u64 = 0u64
+    let group_pos: u64 = 0u64
+    let cur_group: u64 = 0u64
+    let f: BzFB = BzFB { pos: br.loaded, buf: br.buf, live: br.live, bad: br.bad }
+    let eob: bool = false
+    let fast_tab: [u16] = huff.fast.view_of()
+    while !eob && !f.bad {
+        if group_pos == 0u64 {
+            if sel_idx >= selectors.len() {
+                f.bad = true
+                break
+            }
+            let sel: u64 = selectors[sel_idx].to_u64()
+            sel_idx = sel_idx + 1u64
+            if sel >= n_groups {
+                f.bad = true
+                break
+            }
+            cur_group = sel
+            group_pos = 50u64
+        }
+        group_pos = group_pos - 1u64
+        bz_f_fill(data, base, avail, mut f)
+        let symv: u64 = if f.live >= 10u64 {
+            let idx10: u64 = (f.buf >> (f.live - 10u64)) & 1023u64
+            let e: u16 = fast_tab[cur_group * 1024u64 + idx10]
+            if e != 0u16 {
+                let cl: u64 = (e >> 9u16).to_u64()
+                let sy: u64 = (e & 511u16).to_u64()
+                bz_f_drop(mut f, cl)
+                sy
+            } else {
+                bz_huff_slow(data, base, avail, mut f, huff, cur_group)
+            }
+        } else {
+            bz_huff_slow(data, base, avail, mut f, huff, cur_group)
+        }
+        if f.bad { break }
+        if symv == 0u64 || symv == 1u64 {
+            let remaining: u64 = block_max - nblock
+            if run > remaining {
+                f.bad = true
+                break
+            }
+            let avail_run: u64 = remaining - run
+            if symv == 0u64 {
+                if weight > avail_run {
+                    f.bad = true
+                    break
+                }
+                run = run + weight
+            } else {
+                if weight > avail_run / 2u64 {
+                    f.bad = true
+                    break
+                }
+                run = run + weight * 2u64
+            }
+            if weight > 1800000000000000000u64 {
+                f.bad = true
+                break
+            }
+            weight = weight * 2u64
+        } else {
+            if run > 0u64 {
+                if run > block_max - nblock {
+                    f.bad = true
+                    break
+                }
+                let bval: u8 = mtf[0u64]
+                let new_n: u64 = nblock + run
+                work.rev.resize_u8(new_n, bval)
+                nblock = new_n
+                run = 0u64
+                weight = 1u64
+            }
+            if symv == n_in_use + 1u64 {
+                eob = true
+            } else {
+                if symv < 2u64 || symv > n_in_use {
+                    f.bad = true
+                    break
+                }
+                let idx: u64 = symv - 1u64
+                if idx >= n_in_use || idx >= 256u64 {
+                    f.bad = true
+                    break
+                }
+                let val: u8 = mtf[idx]
+                if idx > 0u64 {
+                    if idx == 1u64 {
+                        mtf[1u64] = mtf[0u64]
+                    } else if idx == 2u64 {
+                        mtf[2u64] = mtf[1u64]
+                        mtf[1u64] = mtf[0u64]
+                    } else {
+                        bz_mtf_shift(mut mtf[0u64..256u64], idx)
+                    }
+                    mtf[0u64] = val
+                }
+                if nblock >= block_max {
+                    f.bad = true
+                    break
+                }
+                work.rev.push(val)
+                nblock = nblock + 1u64
+            }
+        }
+    }
+    if f.bad { return .None }
+    if nblock == 0u64 || orig_ptr >= nblock { return .None }
+
+    // T vector / LF mapping packed as (position << 8) | byte.
+    let next: [u64; 256] = [0u64; 256]
+    let tt_view: [u8] = work.rev.view_of()
+    let nblk: u64 = tt_view.len()
+    if nblk != nblock { return .None }
+    let ti: u64 = 0u64
+    while ti < nblock {
+        let symv: u64 = tt_view[ti].to_u64()
+        next[symv] = next[symv] + 1u64
+        ti = ti + 1u64
+    }
+    let acc: u64 = 0u64
+    let ci2: u64 = 0u64
+    while ci2 < n_in_use {
+        let c: u64 = next[ci2]
+        next[ci2] = acc
+        acc = acc + c
+        ci2 = ci2 + 1u64
+    }
+    work.lf.clear()
+    let ti2: u64 = 0u64
+    while ti2 < nblock {
+        let symv: u64 = tt_view[ti2].to_u64()
+        let pos: u64 = next[symv]
+        next[symv] = pos + 1u64
+        let byte: u64 = seq_to_unseq[symv].to_u64()
+        work.lf.push((((pos << 8u64) | byte)).to_u32())
+        ti2 = ti2 + 1u64
+    }
+
+    // Walk from origPtr: gives the RLE1-encoded block bytes in reverse.
+    let lf: [u32] = work.lf.view_of()
+    let m: u64 = lf.len()
+    if m != nblock { return .None }
+    let rev_slice: [u8] = work.rev.slice_mut(0u64, m)
+    let row: u64 = orig_ptr
+    let k: u64 = 0u64
+    while k < m {
+        if row >= m { return .None }
+        let v: u32 = lf[row]
+        rev_slice[k] = (v & 0xffu32).to_u8()
+        row = (v >> 8u32).to_u64()
+        k = k + 1u64
+    }
+    if randomised != 0u64 {
+        let rn: u64 = 0u64
+        let rt: u64 = 0u64
+        let x: u64 = m
+        while x > 0u64 {
+            x = x - 1u64
+            if rn == 0u64 {
+                rn = BZ_RNUM[rt]
+                rt = rt + 1u64
+                if rt == 512u64 { rt = 0u64 }
+            }
+            rn = rn - 1u64
+            if rn == 1u64 {
+                rev_slice[x] = rev_slice[x] ^ 1u8
+            }
+        }
+    }
+    bz_sync_bits(mut br, f, data, base)
+    .Some(stored_crc)
+}
+
+priv const BZ_RLE_BATCH: u64 = 8192u64
+
+@overflow(wrap)
+priv fn bz_rle_flush(mut o: BzOut, scratch: [u8], n: u64, c: BzCrc) {
+    if n == 0u64 { return }
+    o.crc = bz_crc_update(o.crc, scratch[0u64..n], n, c)
+    o.len = o.len + n
+    if o.collect {
+        o.bytes.push_bytes(scratch[0u64..n])
+    }
+}
+
+/// RLE1-decode `rev` in reverse order, update the rolling CRC, verify the
+/// stored block CRC, and emit bytes according to `o` (collect/count/max).
+@overflow(wrap)
+priv fn bzip2dec_rle1_emit(mut o: BzOut, rev: [u8], stored_crc: u64, c: BzCrc) -> bool {
+    o.crc = 0xFFFFFFFFu64
+    let scratch: [u8; 8192] = [0u8; 8192]
+    let spos: u64 = 0u64
+    let same: u64 = 0u64
+    let prev: u8 = 0u8
+    let idx: u64 = rev.len()
+    while idx > 0u64 && o.ok {
+        idx = idx - 1u64
+        let ch: u8 = rev[idx]
+        if o.len + spos + 1u64 > o.max_out {
+            o.ok = false
+            break
+        }
+        if spos >= BZ_RLE_BATCH {
+            bz_rle_flush(mut o, scratch[0u64..spos], spos, c)
+            spos = 0u64
+        }
+        scratch[spos] = ch
+        spos = spos + 1u64
+        if same > 0u64 && ch == prev {
+            same = same + 1u64
+            if same == 4u64 {
+                if idx == 0u64 {
+                    o.ok = false
+                    break
+                }
+                idx = idx - 1u64
+                let cnt: u64 = rev[idx].to_u64()
+                if cnt > 0u64 {
+                    if o.len + spos + cnt > o.max_out {
+                        o.ok = false
+                        break
+                    }
+                    let q: u64 = 0u64
+                    while q < cnt {
+                        if spos >= BZ_RLE_BATCH {
+                            bz_rle_flush(mut o, scratch[0u64..spos], spos, c)
+                            spos = 0u64
+                        }
+                        let room: u64 = BZ_RLE_BATCH - spos
+                        let take: u64 = if cnt - q < room { cnt - q } else { room }
+                        std.slice.fill(mut scratch[spos..spos + take], ch)
+                        spos = spos + take
+                        q = q + take
+                    }
+                }
+                same = 0u64
+                prev = ch
+            }
+        } else {
+            same = 1u64
+            prev = ch
+        }
+    }
+    if spos > 0u64 {
+        bz_rle_flush(mut o, scratch[0u64..spos], spos, c)
+        spos = 0u64
+    }
+    if !o.ok { return false }
+    let calc_crc: u64 = o.crc ^ 0xFFFFFFFFu64
+    calc_crc == stored_crc
+}
+
+@overflow(wrap)
+priv fn bzip2dec_rle1_emit_stream(mut o: BzOut, outdir: str, rev: [u8], stored_crc: u64,
+        c: BzCrc) -> bool needs { std.sys.Fs } {
+    o.crc = 0xFFFFFFFFu64
+    let scratch: [u8; 8192] = [0u8; 8192]
+    let spos: u64 = 0u64
+    let same: u64 = 0u64
+    let prev: u8 = 0u8
+    let idx: u64 = rev.len()
+    while idx > 0u64 && o.ok {
+        idx = idx - 1u64
+        let ch: u8 = rev[idx]
+        if o.len + spos + 1u64 > o.max_out {
+            o.ok = false
+            break
+        }
+        if spos >= BZ_RLE_BATCH {
+            bz_rle_flush(mut o, scratch[0u64..spos], spos, c)
+            spos = 0u64
+        }
+        scratch[spos] = ch
+        spos = spos + 1u64
+        if same > 0u64 && ch == prev {
+            same = same + 1u64
+            if same == 4u64 {
+                if idx == 0u64 {
+                    o.ok = false
+                    break
+                }
+                idx = idx - 1u64
+                let cnt: u64 = rev[idx].to_u64()
+                if cnt > 0u64 {
+                    if o.len + spos + cnt > o.max_out {
+                        o.ok = false
+                        break
+                    }
+                    let q: u64 = 0u64
+                    while q < cnt {
+                        if spos >= BZ_RLE_BATCH {
+                            bz_rle_flush(mut o, scratch[0u64..spos], spos, c)
+                            spos = 0u64
+                        }
+                        let room: u64 = BZ_RLE_BATCH - spos
+                        let take: u64 = if cnt - q < room { cnt - q } else { room }
+                        std.slice.fill(mut scratch[spos..spos + take], ch)
+                        spos = spos + take
+                        q = q + take
+                    }
+                }
+                same = 0u64
+                prev = ch
+            }
+        } else {
+            same = 1u64
+            prev = ch
+        }
+        if o.ok && o.bytes.len() + spos >= BZ_STREAM_PIECE {
+            if spos > 0u64 {
+                bz_rle_flush(mut o, scratch[0u64..spos], spos, c)
+                spos = 0u64
+            }
+            if !bzip2dec_stream_flush(mut o, outdir) { return false }
+        }
+    }
+    if spos > 0u64 {
+        bz_rle_flush(mut o, scratch[0u64..spos], spos, c)
+        spos = 0u64
+    }
+    if !o.ok { return false }
+    let calc_crc: u64 = o.crc ^ 0xFFFFFFFFu64
+    calc_crc == stored_crc
+}
+
+priv fn bzip2dec_core(data: [u8], off: u64, max_out: u64, collect: bool) -> BzCore {
+    let fail: BzCore = BzCore {
+        ok: false,
+        out: Vec.new<u8>(),
+        consumed: 0u64,
+        out_len: 0u64,
+    }
+    if !has_bytes(data, off, 4u64) { return fail }
+    if data[off] != 0x42u8 || data[off + 1u64] != 0x5Au8 || data[off + 2u64] != 0x68u8 {
+        return fail
+    }
+    let lvl_raw: u8 = data[off + 3u64]
+    if lvl_raw < 0x31u8 || lvl_raw > 0x39u8 { return fail }
+    let block_size100k: u64 = lvl_raw.to_u64() - 0x30u64
+    let block_max: u64 = block_size100k * 100000u64
+
+    let base: u64 = off
+    let avail: u64 = data.len() - off
+    let br: BzBits = BzBits { loaded: 4u64, buf: 0u64, live: 0u64, bad: false }
+    let o: BzOut = BzOut {
+        bytes: Vec.new<u8>(),
+        len: 0u64,
+        collect: collect,
+        max_out: max_out,
+        crc: 0u64,
+        ok: true,
+        flushed: 0u64,
+    }
+
+    let work: BzWork = bz_work_new(block_max)
+    let ctab: BzCrc = bz_crc_new()
+    let combined: u64 = 0u64
+    let done: bool = false
+    while !done && !br.bad {
+        let magic: u64 = bzip2dec_get48(data, base, avail, mut br)
+        if br.bad { break }
+        if magic == 0x177245385090u64 {
+            let stored: u64 = bzip2dec_bits_get(data, base, avail, mut br, 32u64)
+            if br.bad { break }
+            if stored != (combined & 0xFFFFFFFFu64) {
+                br.bad = true
+                break
+            }
+            done = true
+        } else if magic == 0x314159265359u64 {
+            let block_opt: Option<u64> =
+                bzip2dec_block(data, base, avail, mut br, block_max, mut work)
+            let .Some(stored_crc) = block_opt else {
+                br.bad = true
+                break
+            }
+            if !bzip2dec_rle1_emit(mut o, work.rev.view_of(), stored_crc, ctab) {
+                br.bad = true
+                break
+            }
+            combined = (((combined << 1u64) | (combined >> 31u64))
+                & 0xFFFFFFFFu64) ^ stored_crc
+        } else {
+            br.bad = true
+            break
+        }
+    }
+    if br.bad || !done || !o.ok { return fail }
+    let consumed: u64 = br.loaded
+    let out_len: u64 = o.len
+    BzCore { ok: true, out: move o.bytes, consumed: consumed, out_len: out_len }
+}
+
+/// Upstream bzip2 extractor uses a 900 KiB output buffer, so a failed
+/// mid-stream call discards only the partial buffer while leaving every
+/// previously completed 900 KiB chunk. Stream pieces stay a multiple of that.
+priv const BZ_STREAM_CHUNK: u64 = 921600u64
+priv const BZ_STREAM_PIECE: u64 = 3686400u64
+
+@overflow(wrap)
+priv fn bzip2dec_stream_flush(mut o: BzOut, outdir: str) -> bool needs { std.sys.Fs } {
+    if o.bytes.len() < BZ_STREAM_PIECE { return true }
+    let n: u64 = (o.bytes.len() / BZ_STREAM_CHUNK) * BZ_STREAM_CHUNK
+    let src: [u8] = o.bytes.view_of()
+    if !append_file_under(outdir, "decompressed.bin", src[0u64..n]) {
+        o.ok = false
+        return false
+    }
+    o.flushed = o.flushed + n
+    let rem: u64 = o.bytes.len() - n
+    if rem > 0u64 {
+        std.Vec.copy_within(mut o.bytes, 0u64, n, rem)
+        std.Vec.truncate(mut o.bytes, rem)
+    } else {
+        o.bytes.clear()
+    }
+    true
+}
+
+/// Streaming bzip2 extractor core: never materializes more than one block's
+/// decode buffers plus a few MiB of output piece. No output size cap.
+pub fn bzip2_decompress_stream(data: [u8], off: u64, outdir: str) -> BzResult needs { std.sys.Fs } {
+    let fail: BzResult = BzResult { ok: false, out: Vec.new<u8>(), consumed: 0u64 }
+    if !has_bytes(data, off, 4u64) { return fail }
+    if data[off] != 0x42u8 || data[off + 1u64] != 0x5Au8 || data[off + 2u64] != 0x68u8 {
+        return fail
+    }
+    let lvl_raw: u8 = data[off + 3u64]
+    if lvl_raw < 0x31u8 || lvl_raw > 0x39u8 { return fail }
+    let block_size100k: u64 = lvl_raw.to_u64() - 0x30u64
+    let block_max: u64 = block_size100k * 100000u64
+
+    let base: u64 = off
+    let avail: u64 = data.len() - off
+    let br: BzBits = BzBits { loaded: 4u64, buf: 0u64, live: 0u64, bad: false }
+    let o: BzOut = BzOut {
+        bytes: Vec.with_capacity<u8>(BZ_STREAM_PIECE + 65536u64),
+        len: 0u64,
+        collect: true,
+        max_out: 18446744073709551615u64,
+        crc: 0u64,
+        ok: true,
+        flushed: 0u64,
+    }
+
+    let work: BzWork = bz_work_new(block_max)
+    let ctab: BzCrc = bz_crc_new()
+    let combined: u64 = 0u64
+    let done: bool = false
+    while !done && !br.bad {
+        let magic: u64 = bzip2dec_get48(data, base, avail, mut br)
+        if br.bad { break }
+        if magic == 0x177245385090u64 {
+            let stored: u64 = bzip2dec_bits_get(data, base, avail, mut br, 32u64)
+            if br.bad { break }
+            if stored != (combined & 0xFFFFFFFFu64) {
+                br.bad = true
+                break
+            }
+            done = true
+        } else if magic == 0x314159265359u64 {
+            let block_opt: Option<u64> =
+                bzip2dec_block(data, base, avail, mut br, block_max, mut work)
+            let .Some(stored_crc) = block_opt else {
+                br.bad = true
+                break
+            }
+            if !bzip2dec_rle1_emit_stream(mut o, outdir, work.rev.view_of(), stored_crc, ctab) {
+                br.bad = true
+                break
+            }
+            combined = (((combined << 1u64) | (combined >> 31u64))
+                & 0xFFFFFFFFu64) ^ stored_crc
+        } else {
+            br.bad = true
+            break
+        }
+    }
+
+    if br.bad || !done || !o.ok {
+        let target: u64 = (o.len / BZ_STREAM_CHUNK) * BZ_STREAM_CHUNK
+        if target > o.flushed {
+            let extra: u64 = target - o.flushed
+            let src: [u8] = o.bytes.view_of()
+            let take: u64 = if extra < o.bytes.len() { extra } else { o.bytes.len() }
+            if take > 0u64 {
+                let _ = append_file_under(outdir, "decompressed.bin", src[0u64..take])
+            }
+        }
+        return BzResult { ok: false, out: Vec.new<u8>(), consumed: 0u64 }
+    }
+    // Upstream appends even a zero-byte final block, creating an empty file
+    // for a valid empty bzip2 stream.
+    let src: [u8] = o.bytes.view_of()
+    if !append_file_under(outdir, "decompressed.bin", src) {
+        return BzResult { ok: false, out: Vec.new<u8>(), consumed: 0u64 }
+    }
+    BzResult { ok: true, out: Vec.new<u8>(), consumed: br.loaded }
+}
+
+pub fn bzip2_decompress(data: [u8], off: u64, max_out: u64) -> BzResult {
+    let r: BzCore = bzip2dec_core(data, off, max_out, true)
+    if !r.ok {
+        return BzResult { ok: false, out: Vec.new<u8>(), consumed: 0u64 }
+    }
+    BzResult { ok: true, out: move r.out, consumed: r.consumed }
+}
+
+/// Counting variant: verifies the stream and reports consumed bytes and total
+/// decompressed length without materializing output bytes.
+pub fn bzip2_decompress_count(data: [u8], off: u64, max_out: u64) -> (bool, u64, u64) {
+    let r: BzCore = bzip2dec_core(data, off, max_out, false)
+    if !r.ok {
+        return (false, 0u64, 0u64)
+    }
+    (true, r.consumed, r.out_len)
+}
