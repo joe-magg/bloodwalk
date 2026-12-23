@@ -19,13 +19,16 @@ tool is missing is still identified, but its extraction fails.
 The easiest way to get bloodwalk with all of its tools is a container image. From
 a clone of this repository, with Docker or Podman installed:
 
-    ./build_docker.sh
-    docker run --rm -t -v "$PWD":/analysis bloodwalk -eM firmware.bin
+    sudo ./build_docker.sh
+    sudo docker run --rm -t -v "$PWD":/analysis bloodwalk -eM firmware.bin
 
 The image works in `/analysis` as user 1000; add `-u 1001`, for example, to write
-files as another user. With Podman, use this instead (`:Z` is for SELinux systems
-such as Fedora, and relabels the directory):
+files as another user. On systems with SELinux, such as Fedora, write
+`/analysis:Z`, which relabels the directory for the container.
 
+Podman needs no `sudo`, but one more option:
+
+    ./build_docker.sh
     podman run --rm -t --userns=keep-id -v "$PWD":/analysis:Z bloodwalk -eM firmware.bin
 
 To install the tools directly on Ubuntu or a similar system, run
