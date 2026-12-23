@@ -20,7 +20,8 @@ pub fn sig_trx_magics() -> Vec<Magic> {
     t
 }
 
-pub fn sig_trx_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_trx_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     // Fixed header: magic(4) total_size(4) crc32(4) flags(2) version(2)
     // partition offsets 1..4 (4 each) = 32 bytes.
     if !has_bytes(data, off, 32u64) { return .None }
@@ -53,7 +54,7 @@ pub fn sig_trx_parse(data: [u8], off: u64) -> Option<Hit> {
     // Extractor dry-run: data from offset 12 through total_size must fit and
     // match trx_crc32 (CRC32 complemented, as in Binwalk).
     if total_size > data.len() - off { return .None }
-    let crc_value: u64 = crc32(data, off + 12u64, total_size - 12u64) ^ 0xFFFFFFFFu64
+    let crc_value: u64 = crc32_input(input, off + 12u64, total_size - 12u64) ^ 0xFFFFFFFFu64
     if crc_value != checksum { return .None }
 
     let desc: str = "TRX firmware image, version ${version}, partition count: ${partitions}, header size: ${header_size} bytes, total size: ${total_size} bytes"

@@ -73,20 +73,12 @@ priv fn cramfs_parse_header(data: [u8], base: u64) -> Option<CramfsHeader> {
 }
 
 /// CRC32 of the CramFS image with the 4-byte checksum field (bytes 32..35)
-/// zeroed, matching the copy-and-NULL loop in the Rust parser.
+/// taken as zero. `size` covers at least the superblock.
 priv fn cramfs_image_crc32(data: [u8], base: u64, size: u64) -> u64 {
-    let img: Vec<u8> = Vec.with_capacity<u8>(size)
-    let i: u64 = 0
-    while i < size {
-        if i >= 32u64 && i < 36u64 {
-            img.push(0u8)
-        } else {
-            let .Some(b) = get_u8(data, base + i) else { return 0u64 }
-            img.push(b)
-        }
-        i = i + 1u64
-    }
-    crc32(img.view_of(), 0u64, size)
+    let zeros: [u8; 4] = [0u8; 4]
+    let head: u32 = crc32_update(0xFFFFFFFFu32, data, base, 32u64)
+    let field: u32 = crc32_update(head, zeros[0u64..4u64], 0u64, 4u64)
+    (crc32_update(field, data, base + 36u64, size - 36u64) ^ 0xFFFFFFFFu32).to_u64()
 }
 
 pub fn sig_cramfs_parse(data: [u8], off: u64) -> Option<Hit> {

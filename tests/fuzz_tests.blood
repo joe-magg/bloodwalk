@@ -503,11 +503,11 @@ priv fn fz_fuzz(c: FzCase, seed: u64) {
         }
 
         // Any Option result is acceptable; passing without a trap is the assertion.
-        let _parsed: Option<Hit> = parse_sig(c.name, m.view_of(), c.off)
+        let _parsed: Option<Hit> = parse_vec(c.name, m, c.off)
         if i % 5u64 == 0u64 {
             state = fz_next(state)
             let o: u64 = state % (m.len() + 4u64)
-            let _parsed_at: Option<Hit> = parse_sig(c.name, m.view_of(), o)
+            let _parsed_at: Option<Hit> = parse_vec(c.name, m, o)
         }
         if i % 8u64 == 0u64 {
             let _h_safe: Vec<Hit> = scan(m.view_of(), none.view_of(), none.view_of(), false)
@@ -529,72 +529,72 @@ test "fuzz mutation positions vary with seed" {
 
 test "fuzz gzip parser and scanner never trap on seeded mutations" (seed: u64) {
     let c: FzCase = fz_gzip_case()
-    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    assert parse_vec(c.name, c.buf, c.off).is_some()
     fz_fuzz(c, seed)
 }
 
 test "fuzz png parser and scanner never trap on seeded mutations" (seed: u64) {
     let c: FzCase = fz_png_case()
-    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    assert parse_vec(c.name, c.buf, c.off).is_some()
     fz_fuzz(c, seed)
 }
 
 test "fuzz jpeg parser and scanner never trap on seeded mutations" (seed: u64) {
     let c: FzCase = fz_jpeg_case()
-    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    assert parse_vec(c.name, c.buf, c.off).is_some()
     fz_fuzz(c, seed)
 }
 
 test "fuzz zip parser and scanner never trap on seeded mutations" (seed: u64) {
     let c: FzCase = fz_zip_case()
-    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    assert parse_vec(c.name, c.buf, c.off).is_some()
     fz_fuzz(c, seed)
 }
 
 test "fuzz xz parser and scanner never trap on seeded mutations" (seed: u64) {
     let c: FzCase = fz_xz_case()
-    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    assert parse_vec(c.name, c.buf, c.off).is_some()
     fz_fuzz(c, seed)
 }
 
 test "fuzz elf parser and scanner never trap on seeded mutations" (seed: u64) {
     let c: FzCase = fz_elf_case()
-    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    assert parse_vec(c.name, c.buf, c.off).is_some()
     fz_fuzz(c, seed)
 }
 
 test "fuzz squashfs parser and scanner never trap on seeded mutations" (seed: u64) {
     let c: FzCase = fz_squashfs_case()
-    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    assert parse_vec(c.name, c.buf, c.off).is_some()
     fz_fuzz(c, seed)
 }
 
 test "fuzz tar parser and scanner never trap on seeded mutations" (seed: u64) {
     let c: FzCase = fz_tar_case()
-    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    assert parse_vec(c.name, c.buf, c.off).is_some()
     fz_fuzz(c, seed)
 }
 
 test "fuzz pe parser and scanner never trap on seeded mutations" (seed: u64) {
     let c: FzCase = fz_pe_case()
-    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    assert parse_vec(c.name, c.buf, c.off).is_some()
     fz_fuzz(c, seed)
 }
 
 test "fuzz bzip2 parser and scanner never trap on seeded mutations" (seed: u64) {
     let c: FzCase = fz_bzip2_case()
-    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    assert parse_vec(c.name, c.buf, c.off).is_some()
     fz_fuzz(c, seed)
 }
 
 test "fuzz romfs parser and scanner never trap on seeded mutations" (seed: u64) {
     let c: FzCase = fz_romfs_case()
-    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    assert parse_vec(c.name, c.buf, c.off).is_some()
     fz_fuzz(c, seed)
 }
 
 test "fuzz uimage parser and scanner never trap on seeded mutations" (seed: u64) {
     let c: FzCase = fz_uimage_case()
-    assert parse_sig(c.name, c.buf.view_of(), c.off).is_some()
+    assert parse_vec(c.name, c.buf, c.off).is_some()
     fz_fuzz(c, seed)
 }

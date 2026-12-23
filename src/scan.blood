@@ -98,7 +98,8 @@ pub fn magic_table() -> Vec<Magic> {
 }
 
 /// Dispatch a magic match to its signature parser by registry name.
-pub fn parse_sig(name: str, data: [u8], off: u64) -> Option<Hit> {
+pub fn parse_sig(name: str, input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     match name {
         "gzip" => sig_gzip_parse(data, off),
         "png" => sig_png_parse(data, off),
@@ -114,8 +115,8 @@ pub fn parse_sig(name: str, data: [u8], off: u64) -> Option<Hit> {
         "7zip" => sig_7z_parse(data, off),
         "riff" => sig_riff_parse(data, off),
         "squashfs" => sig_squashfs_parse(data, off),
-        "uimage" => sig_uimage_parse(data, off),
-        "trx" => sig_trx_parse(data, off),
+        "uimage" => sig_uimage_parse(input, off),
+        "trx" => sig_trx_parse(input, off),
         "romfs" => sig_romfs_parse(data, off),
         "cramfs" => sig_cramfs_parse(data, off),
         "mbr" => sig_mbr_parse(data, off),
@@ -260,13 +261,17 @@ pub fn scan_state_new(include: [str], exclude: [str], search_all: bool) -> ScanS
     ScanState { shorts: shorts, patterns: patterns, ac: ac, signature_count: names.len() }
 }
 
-/// Full scan: port of Binwalk::scan. `include`/`exclude` are signature
+/// `scan_input` of data in memory: port of Binwalk::scan. `include`/`exclude` are signature
 /// name filters (empty include = all allowed).
 pub fn scan(data: [u8], include: [str], exclude: [str], search_all: bool) -> Vec<Hit> {
-    scan_with(scan_state_new(include, exclude, search_all), data)
+    let input: std.ReadMap = std.ReadMap.from_vec(data.to_vec())
+    let hits: Vec<Hit> = scan_input(scan_state_new(include, exclude, search_all), input)
+    close_input(move input)
+    hits
 }
 
-pub fn scan_with(state: ScanState, data: [u8]) -> Vec<Hit> {
+pub fn scan_input(state: ScanState, input: std.ReadMap) -> Vec<Hit> {
+    let data: [u8] = input.view_of()
     let hits: Vec<Hit> = Vec.new<Hit>()
     let available: u64 = data.len()
     let next_valid: u64 = 0u64
@@ -279,7 +284,7 @@ pub fn scan_with(state: ScanState, data: [u8]) -> Vec<Hit> {
         if m.name == done { continue }
         if available <= m.magic_offset + m.pat.len() { continue }
         if !starts_with(data, m.magic_offset, m.pat.view_of()) { continue }
-        if parse_sig(m.name, data, m.magic_offset) is .Some(hit) {
+        if parse_sig(m.name, input, m.magic_offset) is .Some(hit) {
             if hit.confidence >= CONF_HIGH { next_valid = hit.offset + hit.size }
             done = m.name.clone()
             hits.push(hit.clone())
@@ -298,20 +303,30 @@ pub fn scan_with(state: ScanState, data: [u8]) -> Vec<Hit> {
         let i: u64 = next_valid
         let node: u64 = 0u64
         let restart: bool = false
+        let released: u64 = i
         while !restart {
-            let (at, reached): (u64, u64) = ac_advance(data, state.ac, i, node)
-            if at >= available { break }
+            let stop: u64 = if available - released > RELEASE_STEP { released + RELEASE_STEP } else { available }
+            let (at, reached): (u64, u64) = ac_advance(data[0u64..stop], state.ac, i, node)
+            if at >= stop {
+                if stop == available { break }
+                release_pages(input)
+                released = stop
+                node = reached
+                i = stop
+                continue
+            }
             node = reached
             i = at + 1u64
             for pi in state.ac.out[node].view_of() {
                 let moff: u64 = i - state.ac.pat_len[pi]
-                let found: Option<Hit> = parse_sig(state.patterns[pi].name, data, moff)
+                let found: Option<Hit> = parse_sig(state.patterns[pi].name, input, moff)
                 let .Some(hit) = found else { continue }
                 if hit.size > available || hit.offset > available - hit.size { continue }
                 let end: u64 = hit.offset + hit.size
                 let skip: bool = hit.confidence >= CONF_MED && hit.size > 0u64
                 hits.push(hit.clone())
                 if skip {
+                    if hit.size > RELEASE_STEP { release_pages(input) }
                     next_valid = end
                     restart = true
                     break

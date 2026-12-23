@@ -7,7 +7,8 @@
 /// the write result while size stays 64 + data_size.
 namespace bloodwalk
 
-pub fn ext_uimage(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+pub fn ext_uimage(input: std.ReadMap, off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
     let _ = size
     let fail: ExtrResult = ExtrResult {
         success: false,
@@ -16,7 +17,7 @@ pub fn ext_uimage(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> Ex
         do_not_recurse: false,
     }
 
-    let hit_opt: Option<Hit> = sig_uimage_parse(data, off)
+    let hit_opt: Option<Hit> = sig_uimage_parse(input, off)
     let .Some(hit) = hit_opt else { return fail }
 
     let data_size: u64 = hit.size - 64u64
@@ -41,8 +42,7 @@ pub fn ext_uimage(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> Ex
     }
     let file_name: str = "${base_name}.bin"
 
-    let payload: [u8] = data[data_start..data_start + data_size]
-    let wrote: bool = write_file_under(outdir, file_name, payload)
+    let wrote: bool = carve_input(outdir, file_name, input, data_start, data_size)
     ExtrResult {
         success: wrote,
         size: report_size,

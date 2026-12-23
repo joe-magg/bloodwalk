@@ -1,0 +1,105 @@
+/// CRC-32 (IEEE) and CRC-64 (ECMA-182, as xz uses it), several bytes at a time.
+/// `*_TAB[k * 256 + b]` is the CRC of byte `b` followed by `k` zero bytes, so the
+/// contributions of a whole word are looked up at once and combined with XOR.
+namespace bloodwalk
+
+@overflow(wrap)
+priv fn crc32_table() -> [u32; 4096] {
+    let t: [u32; 4096] = [0u32; 4096]
+    for i in 0u64..4096u64 {
+        if i < 256u64 {
+            let c: u32 = i.to_u32()
+            for _k in 0u64..8u64 { c = (c >> 1u32) ^ (0xEDB88320u32 & (0u32 - (c & 1u32))) }
+            t[i] = c
+        } else {
+            let p: u32 = t[i - 256u64]
+            t[i] = (p >> 8u32) ^ t[(p & 0xFFu32).to_u64()]
+        }
+    }
+    t
+}
+
+@overflow(wrap)
+priv fn crc64_table() -> [u64; 2048] {
+    let t: [u64; 2048] = [0u64; 2048]
+    for i in 0u64..2048u64 {
+        if i < 256u64 {
+            let c: u64 = i
+            for _k in 0u64..8u64 { c = (c >> 1u64) ^ (0xC96C5795D7870F42u64 & (0u64 - (c & 1u64))) }
+            t[i] = c
+        } else {
+            let p: u64 = t[i - 256u64]
+            t[i] = (p >> 8u64) ^ t[p & 0xFFu64]
+        }
+    }
+    t
+}
+
+priv const CRC32_TAB: [u32; 4096] = crc32_table()
+priv const CRC64_TAB: [u64; 2048] = crc64_table()
+
+/// Feed `data[off .. off + n]` into a raw CRC-32 state (no inversions).
+@overflow(wrap)
+pub fn crc32_update(crc_in: u32, data: [u8], off: u64, n: u64) -> u32 {
+    let crc: u32 = crc_in
+    let i: u64 = 0u64
+    let n16: u64 = n & 0xFFFFFFFFFFFFFFF0u64
+    while i < n16 {
+        let x: u64 = crc.to_u64() ^ std.bytes.load_u64_le(data, off + i)
+        let y: u64 = std.bytes.load_u64_le(data, off + i + 8u64)
+        crc = CRC32_TAB[3840u64 + (x & 0xFFu64)]
+            ^ CRC32_TAB[3584u64 + ((x >> 8u64) & 0xFFu64)]
+            ^ CRC32_TAB[3328u64 + ((x >> 16u64) & 0xFFu64)]
+            ^ CRC32_TAB[3072u64 + ((x >> 24u64) & 0xFFu64)]
+            ^ CRC32_TAB[2816u64 + ((x >> 32u64) & 0xFFu64)]
+            ^ CRC32_TAB[2560u64 + ((x >> 40u64) & 0xFFu64)]
+            ^ CRC32_TAB[2304u64 + ((x >> 48u64) & 0xFFu64)]
+            ^ CRC32_TAB[2048u64 + ((x >> 56u64) & 0xFFu64)]
+            ^ CRC32_TAB[1792u64 + (y & 0xFFu64)]
+            ^ CRC32_TAB[1536u64 + ((y >> 8u64) & 0xFFu64)]
+            ^ CRC32_TAB[1280u64 + ((y >> 16u64) & 0xFFu64)]
+            ^ CRC32_TAB[1024u64 + ((y >> 24u64) & 0xFFu64)]
+            ^ CRC32_TAB[768u64 + ((y >> 32u64) & 0xFFu64)]
+            ^ CRC32_TAB[512u64 + ((y >> 40u64) & 0xFFu64)]
+            ^ CRC32_TAB[256u64 + ((y >> 48u64) & 0xFFu64)]
+            ^ CRC32_TAB[((y >> 56u64) & 0xFFu64)]
+        i = i + 16u64
+    }
+    while i < n {
+        crc = (crc >> 8u32) ^ CRC32_TAB[(crc.to_u64() ^ data[off + i].to_u64()) & 0xFFu64]
+        i = i + 1u64
+    }
+    crc
+}
+
+/// Feed `data[off .. off + n]` into a raw CRC-64 state (no inversions).
+@overflow(wrap)
+pub fn crc64_update(crc_in: u64, data: [u8], off: u64, n: u64) -> u64 {
+    let crc: u64 = crc_in
+    let i: u64 = 0u64
+    let n8: u64 = n & 0xFFFFFFFFFFFFFFF8u64
+    while i < n8 {
+        let x: u64 = crc ^ std.bytes.load_u64_le(data, off + i)
+        crc = CRC64_TAB[(1792u64 + (x & 0xFFu64)) & 2047u64]
+            ^ CRC64_TAB[(1536u64 + ((x >> 8u64) & 0xFFu64)) & 2047u64]
+            ^ CRC64_TAB[(1280u64 + ((x >> 16u64) & 0xFFu64)) & 2047u64]
+            ^ CRC64_TAB[(1024u64 + ((x >> 24u64) & 0xFFu64)) & 2047u64]
+            ^ CRC64_TAB[(768u64 + ((x >> 32u64) & 0xFFu64)) & 2047u64]
+            ^ CRC64_TAB[(512u64 + ((x >> 40u64) & 0xFFu64)) & 2047u64]
+            ^ CRC64_TAB[(256u64 + ((x >> 48u64) & 0xFFu64)) & 2047u64]
+            ^ CRC64_TAB[((x >> 56u64) & 0xFFu64) & 2047u64]
+        i = i + 8u64
+    }
+    while i < n {
+        crc = (crc >> 8u64) ^ CRC64_TAB[((crc ^ data[off + i].to_u64()) & 0xFFu64)]
+        i = i + 1u64
+    }
+    crc
+}
+
+/// Standard zlib CRC-32, which is what upstream's `common::crc32` computes;
+/// 0 when the range is out of bounds.
+pub fn crc32(data: [u8], off: u64, n: u64) -> u64 {
+    if !has_bytes(data, off, n) { return 0u64 }
+    (crc32_update(0xFFFFFFFFu32, data, off, n) ^ 0xFFFFFFFFu32).to_u64()
+}

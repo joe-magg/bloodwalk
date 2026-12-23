@@ -1,0 +1,32 @@
+namespace bloodwalk
+
+@overflow(wrap)
+priv fn crc_test_bitwise(data: [u8]) -> u64 {
+    let crc: u32 = 0xFFFFFFFFu32
+    for b in data {
+        crc = crc ^ b.to_u32()
+        for _k in 0u64..8u64 { crc = (crc >> 1u32) ^ (0xEDB88320u32 & (0u32 - (crc & 1u32))) }
+    }
+    (crc ^ 0xFFFFFFFFu32).to_u64()
+}
+
+test "crc32 agrees with the definition at every length and alignment" {
+    let data: Vec<u8> = Vec.new<u8>()
+    let state: u64 = 42u64
+    for _i in 0u64..256u64 {
+        state = (state * 1103515245u64 + 12345u64) & 4294967295u64
+        data.push(((state >> 16u64) & 255u64).to_u8())
+    }
+    for off in 0u64..9u64 {
+        for n in 0u64..100u64 {
+            assert crc32(data.view_of(), off, n) == crc_test_bitwise(data[off..off + n])
+        }
+    }
+}
+
+test "check values" {
+    let digits: [u8] = std.bytes.of_str("123456789")
+    assert crc32(digits, 0u64, 9u64) == 0xCBF43926u64
+    assert (crc64_update(0xFFFFFFFFFFFFFFFFu64, digits, 0u64, 9u64) ^ 0xFFFFFFFFFFFFFFFFu64) == 0x995DC9BBDF1939FAu64
+    assert crc32(digits, 4u64, 6u64) == 0u64
+}

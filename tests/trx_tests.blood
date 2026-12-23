@@ -64,7 +64,7 @@ test "trx registers HDR0 magic" {
 test "valid TRX v2 at nonzero offset validates checksum and description" {
     let off: u64 = 12u64
     let buf: Vec<u8> = tt_trx_valid(off, 2u64, 48u64)
-    match sig_trx_parse(buf.view_of(), off) {
+    match parse_vec("trx", buf, off) {
         .Some(h) => {
             assert h.name == "trx"
             assert h.offset == off
@@ -79,7 +79,7 @@ test "valid TRX v2 at nonzero offset validates checksum and description" {
 test "valid TRX v1 has 28-byte header size and ignores partition4" {
     let off: u64 = 7u64
     let buf: Vec<u8> = tt_trx_valid(off, 1u64, 40u64)
-    match sig_trx_parse(buf.view_of(), off) {
+    match parse_vec("trx", buf, off) {
         .Some(h) => {
             assert h.size == 40u64
             assert h.confidence == CONF_HIGH
@@ -97,7 +97,7 @@ test "TRX v2 collects nonzero partition4 and does not sanity-check it" {
     tt_put_u32le(mut buf, off + 28u64, total + 100u64)
     let c: u64 = crc32(buf.view_of(), off + 12u64, total - 12u64) ^ 0xFFFFFFFFu64
     tt_put_u32le(mut buf, off + 8u64, c)
-    match sig_trx_parse(buf.view_of(), off) {
+    match parse_vec("trx", buf, off) {
         .Some(h) => {
             assert h.size == total
             assert h.description == "TRX firmware image, version 2, partition count: 3, header size: 32 bytes, total size: 48 bytes"
@@ -110,13 +110,13 @@ test "bad TRX checksum is rejected" {
     let off: u64 = 12u64
     let b: Vec<u8> = tt_trx_valid(off, 2u64, 48u64)
     b[off + 8u64] = b[off + 8u64] ^ 1u8
-    assert sig_trx_parse(b.view_of(), off) is .None
+    assert parse_vec("trx", b, off) is .None
 
     // Corrupt payload instead of checksum field.
     let p: Vec<u8> = tt_trx_valid(off, 2u64, 48u64)
     let li: u64 = p.len() - 1u64
     p[li] = p[li] ^ 1u8
-    assert sig_trx_parse(p.view_of(), off) is .None
+    assert parse_vec("trx", p, off) is .None
 }
 
 test "TRX invalid fields are rejected" {
@@ -126,34 +126,34 @@ test "TRX invalid fields are rejected" {
     // total_size must be strictly greater than the 32-byte fixed structure.
     let small: Vec<u8> = tt_trx_valid(off, 2u64, total)
     tt_put_u32le(mut small, off + 4u64, 32u64)
-    assert sig_trx_parse(small.view_of(), off) is .None
+    assert parse_vec("trx", small, off) is .None
 
     // Version must be 1 or 2.
     let v3: Vec<u8> = tt_trx_valid(off, 2u64, total)
     tt_put_u16le(mut v3, off + 14u64, 3u64)
-    assert sig_trx_parse(v3.view_of(), off) is .None
+    assert parse_vec("trx", v3, off) is .None
 
     let v0: Vec<u8> = tt_trx_valid(off, 2u64, total)
     tt_put_u16le(mut v0, off + 14u64, 0u64)
-    assert sig_trx_parse(v0.view_of(), off) is .None
+    assert parse_vec("trx", v0, off) is .None
 
     // Partition offsets 1..3 must not exceed total_size.
     let p1: Vec<u8> = tt_trx_valid(off, 2u64, total)
     tt_put_u32le(mut p1, off + 16u64, total + 1u64)
-    assert sig_trx_parse(p1.view_of(), off) is .None
+    assert parse_vec("trx", p1, off) is .None
 
     let p2: Vec<u8> = tt_trx_valid(off, 2u64, total)
     tt_put_u32le(mut p2, off + 20u64, total + 1u64)
-    assert sig_trx_parse(p2.view_of(), off) is .None
+    assert parse_vec("trx", p2, off) is .None
 
     let p3: Vec<u8> = tt_trx_valid(off, 2u64, total)
     tt_put_u32le(mut p3, off + 24u64, total + 1u64)
-    assert sig_trx_parse(p3.view_of(), off) is .None
+    assert parse_vec("trx", p3, off) is .None
 
     // Bad magic.
     let m: Vec<u8> = tt_trx_valid(off, 2u64, total)
     m[off + 3u64] = 0x31u8 // "HDR1"
-    assert sig_trx_parse(m.view_of(), off) is .None
+    assert parse_vec("trx", m, off) is .None
 }
 
 test "TRX truncation prefixes, varying prefixes and garbage never trap" {
@@ -168,18 +168,18 @@ test "TRX truncation prefixes, varying prefixes and garbage never trap" {
             sub.push(buf[j])
             j = j + 1u64
         }
-        match sig_trx_parse(sub.view_of(), off) {
+        match parse_vec("trx", sub, off) {
             .Some(h) => {
                 assert i == n
                 assert h.size == 48u64
             }
             .None => {}
         }
-        match sig_trx_parse(sub.view_of(), 0u64) {
+        match parse_vec("trx", sub, 0u64) {
             .Some(h) => { assert false }
             .None => {}
         }
-        match sig_trx_parse(sub.view_of(), n + 100u64) {
+        match parse_vec("trx", sub, n + 100u64) {
             .Some(h) => { assert false }
             .None => {}
         }
@@ -189,7 +189,7 @@ test "TRX truncation prefixes, varying prefixes and garbage never trap" {
     let plen: u64 = 0
     while plen <= 24u64 {
         let b: Vec<u8> = tt_trx_valid(plen, 2u64, 48u64)
-        match sig_trx_parse(b.view_of(), plen) {
+        match parse_vec("trx", b, plen) {
             .Some(h) => {
                 assert h.offset == plen
                 assert h.size == 48u64
@@ -205,8 +205,8 @@ test "TRX truncation prefixes, varying prefixes and garbage never trap" {
         g.push(((k * 53u64 + 7u64) % 256u64).to_u8())
         k = k + 1u64
     }
-    match sig_trx_parse(g.view_of(), 0u64) { .Some(h) => { assert false }, .None => {} }
-    match sig_trx_parse(g.view_of(), 10u64) { .Some(h) => { assert false }, .None => {} }
+    match parse_vec("trx", g, 0u64) { .Some(h) => { assert false }, .None => {} }
+    match parse_vec("trx", g, 10u64) { .Some(h) => { assert false }, .None => {} }
     let empty: Vec<u8> = Vec.new<u8>()
-    match sig_trx_parse(empty.view_of(), 0u64) { .Some(h) => { assert false }, .None => {} }
+    match parse_vec("trx", empty, 0u64) { .Some(h) => { assert false }, .None => {} }
 }

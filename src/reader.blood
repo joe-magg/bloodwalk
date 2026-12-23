@@ -102,24 +102,6 @@ pub fn cstring(data: [u8], off: u64, max: u64) -> str {
     try { std.text.from_utf8_slice(data[off..end])? } catch { std.Malformed { .. } => "" }
 }
 
-/// CRC32 (IEEE, init 0 — matching Binwalk `common::crc32` which uses crc32_v2
-/// with initial value 0, i.e. standard zlib crc32 semantics on the bytes).
-pub fn crc32(data: [u8], off: u64, n: u64) -> u64 {
-    if !has_bytes(data, off, n) { return 0 }
-    let crc: u64 = 4294967295u64
-    let i: u64 = 0
-    while i < n {
-        crc = crc ^ data[off + i].to_u64()
-        let k: u64 = 0
-        while k < 8u64 {
-            if crc & 1u64 == 1u64 { crc = (crc / 2u64) ^ 3988292384u64 } else { crc = crc / 2u64 }
-            k = k + 1u64
-        }
-        i = i + 1u64
-    }
-    crc ^ 4294967295u64
-}
-
 /// Adler32 (mod 65521), matching the `adler32` crate semantics.
 pub fn adler32(data: [u8], off: u64, n: u64) -> u64 {
     if !has_bytes(data, off, n) { return 1 }

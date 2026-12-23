@@ -18,15 +18,16 @@ pub fn has_extractor(name: str) -> bool {
 }
 
 /// Run an internal extractor. `dry` validates and sizes without writing.
-pub fn extract_sig(name: str, data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs, std.sys.Process } {
+pub fn extract_sig(name: str, input: std.ReadMap, off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs, std.sys.Process } {
+    let data: [u8] = input.view_of()
     match name {
         "gzip" => ext_gzip(data, off, size, outdir, dry),
         "zlib" => ext_zlib(data, off, size, outdir, dry),
         "bzip2" => ext_bzip2(data, off, size, outdir, dry),
         "xz" => ext_xz(data, off, size, outdir, dry),
         "romfs" => ext_romfs(data, off, size, outdir, dry),
-        "uimage" => ext_uimage(data, off, size, outdir, dry),
-        "trx" => ext_trx(data, off, size, outdir, dry),
+        "uimage" => ext_uimage(input, off, size, outdir, dry),
+        "trx" => ext_trx(input, off, size, outdir, dry),
         "arcadyan" => ext_arcadyan(data, off, size, outdir, dry),
         "jboot_sch2" => ext_jboot_sch2(data, off, size, outdir, dry),
         "android_sparse" => ext_android_sparse(data, off, size, outdir, dry),

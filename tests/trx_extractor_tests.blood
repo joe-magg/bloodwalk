@@ -47,7 +47,7 @@ test "ext_trx dry-run validates and reports total size without writing" {
     provide { std.sys.MemFs } {
         let off: u64 = 12u64
         let buf: Vec<u8> = tex_fixture(off)
-        let r: ExtrResult = ext_trx(buf.view_of(), off, 48u64, "/out", true)
+        let r: ExtrResult = extract_vec("trx", buf, off, 48u64, "/out", true)
         assert r.success
         assert r.size == 48u64
         assert r.out_dir == "/out"
@@ -61,7 +61,7 @@ test "ext_trx dry=false carves partition_0.bin and partition_1.bin" {
     provide { std.sys.MemFs } {
         let off: u64 = 7u64
         let buf: Vec<u8> = tex_fixture(off)
-        let r: ExtrResult = ext_trx(buf.view_of(), off, 48u64, "/out", false)
+        let r: ExtrResult = extract_vec("trx", buf, off, 48u64, "/out", false)
         assert r.success
         assert r.size == 48u64
         let p0: Vec<u8> = std.sys.Fs.read("/out/partition_0.bin")?
@@ -80,7 +80,7 @@ test "ext_trx rejects bad checksum and truncated input" {
         let off: u64 = 12u64
         let bad: Vec<u8> = tex_fixture(off)
         bad[off + 8u64] = bad[off + 8u64] ^ 1u8
-        let r: ExtrResult = ext_trx(bad.view_of(), off, 48u64, "/out", true)
+        let r: ExtrResult = extract_vec("trx", bad, off, 48u64, "/out", true)
         assert !r.success
         assert r.size == 0u64
 
@@ -91,7 +91,7 @@ test "ext_trx rejects bad checksum and truncated input" {
             cut.push(full[i])
             i = i + 1u64
         }
-        let cr: ExtrResult = ext_trx(cut.view_of(), off, 48u64, "/out", true)
+        let cr: ExtrResult = extract_vec("trx", cut, off, 48u64, "/out", true)
         assert !cr.success
     }
 }
@@ -112,9 +112,9 @@ test "ext_trx rejects out-of-order partitions on wet carve" {
         tex_put_u32le(mut buf, off + 20u64, 32u64)
         let c: u64 = crc32(buf.view_of(), off + 12u64, 36u64) ^ 0xFFFFFFFFu64
         tex_put_u32le(mut buf, off + 8u64, c)
-        let dry: ExtrResult = ext_trx(buf.view_of(), off, 48u64, "/out", true)
+        let dry: ExtrResult = extract_vec("trx", buf, off, 48u64, "/out", true)
         assert dry.success
-        let wet: ExtrResult = ext_trx(buf.view_of(), off, 48u64, "/out", false)
+        let wet: ExtrResult = extract_vec("trx", buf, off, 48u64, "/out", false)
         assert !wet.success
     }
 }
@@ -131,10 +131,10 @@ test "ext_trx rejects TRXv2 p4 beyond total_size without trapping" {
         tex_put_u32le(mut buf, off + 28u64, 500u64)
         let c: u64 = crc32(buf.view_of(), off + 12u64, 48u64 - 12u64) ^ 0xFFFFFFFFu64
         tex_put_u32le(mut buf, off + 8u64, c)
-        let dry: ExtrResult = ext_trx(buf.view_of(), off, 48u64, "/out", true)
+        let dry: ExtrResult = extract_vec("trx", buf, off, 48u64, "/out", true)
         assert dry.success
         assert dry.size == 48u64
-        let wet: ExtrResult = ext_trx(buf.view_of(), off, 48u64, "/out", false)
+        let wet: ExtrResult = extract_vec("trx", buf, off, 48u64, "/out", false)
         assert !wet.success
         assert !(std.sys.Fs.exists("/out/partition_0.bin")?)
     }

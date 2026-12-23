@@ -79,7 +79,7 @@ test "uImage registers only the standard magic (3.1.0)" {
 test "valid uImage at nonzero offset validates CRCs and builds description" {
     let off: u64 = 16u64
     let buf: Vec<u8> = tu_uimage_valid(off)
-    match sig_uimage_parse(buf.view_of(), off) {
+    match parse_vec("uimage", buf, off) {
         .Some(h) => {
             assert h.name == "uimage"
             assert h.offset == off
@@ -98,7 +98,7 @@ test "alternative OKLI magic is rejected (3.1.0 semantics)" {
     tu_put_u32be(mut buf, off + 4u64, 0u64)
     let hc: u64 = crc32(buf.view_of(), off, 64u64)
     tu_put_u32be(mut buf, off + 4u64, hc)
-    match sig_uimage_parse(buf.view_of(), off) {
+    match parse_vec("uimage", buf, off) {
         .Some(h) => { assert false }
         .None => {}
     }
@@ -109,11 +109,11 @@ test "invalid header CRC is rejected (3.1.0)" {
     let buf: Vec<u8> = tu_uimage_valid(off)
     let ci: u64 = off + 4u64
     buf[ci] = buf[ci] ^ 1u8
-    assert sig_uimage_parse(buf.view_of(), off) is .None
+    assert parse_vec("uimage", buf, off) is .None
 
     let z: Vec<u8> = tu_uimage_valid(0u64)
     z[4u64] = z[4u64] ^ 1u8
-    assert sig_uimage_parse(z.view_of(), 0u64) is .None
+    assert parse_vec("uimage", z, 0u64) is .None
 }
 
 test "invalid data CRC is rejected (3.1.0)" {
@@ -121,7 +121,7 @@ test "invalid data CRC is rejected (3.1.0)" {
     let buf: Vec<u8> = tu_uimage_valid(off)
     let li: u64 = buf.len() - 1u64
     buf[li] = buf[li] ^ 1u8
-    assert sig_uimage_parse(buf.view_of(), off) is .None
+    assert parse_vec("uimage", buf, off) is .None
 }
 
 test "zero data size is accepted only with a valid empty-data CRC and is declined" {
@@ -137,7 +137,7 @@ test "zero data size is accepted only with a valid empty-data CRC and is decline
     tu_put_u32be(mut cut, off + 4u64, 0u64)
     let hc: u64 = crc32(cut.view_of(), off, 64u64)
     tu_put_u32be(mut cut, off + 4u64, hc)
-    match sig_uimage_parse(cut.view_of(), off) {
+    match parse_vec("uimage", cut, off) {
         .Some(h) => {
             assert h.size == 64u64
             assert h.confidence == CONF_HIGH
@@ -152,7 +152,7 @@ test "zero data size is accepted only with a valid empty-data CRC and is decline
     tu_put_u32be(mut bad, off + 4u64, 0u64)
     let hc2: u64 = crc32(bad.view_of(), off, 64u64)
     tu_put_u32be(mut bad, off + 4u64, hc2)
-    assert sig_uimage_parse(bad.view_of(), off) is .None
+    assert parse_vec("uimage", bad, off) is .None
 }
 
 test "maximum u32 timestamp formats at the 2106 boundary" {
@@ -162,7 +162,7 @@ test "maximum u32 timestamp formats at the 2106 boundary" {
     tu_put_u32be(mut buf, off + 4u64, 0u64)
     let hc: u64 = crc32(buf.view_of(), off, 64u64)
     tu_put_u32be(mut buf, off + 4u64, hc)
-    match sig_uimage_parse(buf.view_of(), off) {
+    match parse_vec("uimage", buf, off) {
         .Some(h) => {
             assert h.description.contains("creation time: 2106-02-07 06:28:15")
         }
@@ -175,27 +175,27 @@ test "invalid magic and lookup-table fields are rejected" {
     // Bad magic.
     let b: Vec<u8> = tu_uimage_valid(off)
     b[off] = b[off] ^ 0xFFu8
-    assert sig_uimage_parse(b.view_of(), off) is .None
+    assert parse_vec("uimage", b, off) is .None
 
     // Invalid OS type (30 is past the table).
     let o: Vec<u8> = tu_uimage_valid(off)
     o[off + 28u64] = 30u8
-    assert sig_uimage_parse(o.view_of(), off) is .None
+    assert parse_vec("uimage", o, off) is .None
 
     // Invalid CPU type (9 is a gap in the table).
     let c: Vec<u8> = tu_uimage_valid(off)
     c[off + 29u64] = 9u8
-    assert sig_uimage_parse(c.view_of(), off) is .None
+    assert parse_vec("uimage", c, off) is .None
 
     // Invalid image type.
     let i: Vec<u8> = tu_uimage_valid(off)
     i[off + 30u64] = 45u8
-    assert sig_uimage_parse(i.view_of(), off) is .None
+    assert parse_vec("uimage", i, off) is .None
 
     // Invalid compression type.
     let k: Vec<u8> = tu_uimage_valid(off)
     k[off + 31u64] = 7u8
-    assert sig_uimage_parse(k.view_of(), off) is .None
+    assert parse_vec("uimage", k, off) is .None
 }
 
 test "uImage truncation prefixes, varying prefixes and garbage never trap" {
@@ -210,7 +210,7 @@ test "uImage truncation prefixes, varying prefixes and garbage never trap" {
             sub.push(buf[j])
             j = j + 1u64
         }
-        match sig_uimage_parse(sub.view_of(), off) {
+        match parse_vec("uimage", sub, off) {
             .Some(h) => {
                 assert i == n
                 assert h.size == 68u64
@@ -218,11 +218,11 @@ test "uImage truncation prefixes, varying prefixes and garbage never trap" {
             .None => {}
         }
         // No valid uImage at offset 0 in this fixture (prefix is 0xAA).
-        match sig_uimage_parse(sub.view_of(), 0u64) {
+        match parse_vec("uimage", sub, 0u64) {
             .Some(h) => { assert false }
             .None => {}
         }
-        match sig_uimage_parse(sub.view_of(), n + 100u64) {
+        match parse_vec("uimage", sub, n + 100u64) {
             .Some(h) => { assert false }
             .None => {}
         }
@@ -233,7 +233,7 @@ test "uImage truncation prefixes, varying prefixes and garbage never trap" {
     let plen: u64 = 0
     while plen <= 32u64 {
         let b: Vec<u8> = tu_uimage_valid(plen)
-        match sig_uimage_parse(b.view_of(), plen) {
+        match parse_vec("uimage", b, plen) {
             .Some(h) => {
                 assert h.offset == plen
                 assert h.size == 68u64
@@ -250,8 +250,8 @@ test "uImage truncation prefixes, varying prefixes and garbage never trap" {
         g.push(((k * 37u64 + 11u64) % 256u64).to_u8())
         k = k + 1u64
     }
-    match sig_uimage_parse(g.view_of(), 0u64) { .Some(h) => { assert false }, .None => {} }
-    match sig_uimage_parse(g.view_of(), 10u64) { .Some(h) => { assert false }, .None => {} }
+    match parse_vec("uimage", g, 0u64) { .Some(h) => { assert false }, .None => {} }
+    match parse_vec("uimage", g, 10u64) { .Some(h) => { assert false }, .None => {} }
     let empty: Vec<u8> = Vec.new<u8>()
-    match sig_uimage_parse(empty.view_of(), 0u64) { .Some(h) => { assert false }, .None => {} }
+    match parse_vec("uimage", empty, 0u64) { .Some(h) => { assert false }, .None => {} }
 }

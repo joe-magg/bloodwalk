@@ -68,10 +68,11 @@ test "ext_gzip dry=false writes decompressed.bin under outdir" {
 
 test "extract_sig fails for names without an internal extractor" {
     provide { std.sys.MemFs, std.sys.Process.Test } {
-        let gz: Vec<u8> = extg_fixture()
-        assert extract_sig("gzip", gz.view_of(), 3u64, 28u64, "/o", true).success
-        assert !extract_sig("tarball", gz.view_of(), 3u64, 28u64, "/o", true).success
-        assert !extract_sig("nope", gz.view_of(), 3u64, 28u64, "/o", true).success
+        let gz: std.ReadMap = std.ReadMap.from_vec(extg_fixture())
+        defer close_input(move gz)
+        assert extract_sig("gzip", gz, 3u64, 28u64, "/o", true).success
+        assert !extract_sig("tarball", gz, 3u64, 28u64, "/o", true).success
+        assert !extract_sig("nope", gz, 3u64, 28u64, "/o", true).success
     }
 }
 
@@ -90,19 +91,20 @@ test "run_external carves the hit, honors exit codes and removes the carved file
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bw-ext")?
         defer std.r#test.TempDir.close_quiet(move td)
         let dir: str = std.r#test.TempDir.path(td)
-        let data: Vec<u8> = std.bytes.of_str("xxHELLOyy")
+        let data: std.ReadMap = std.ReadMap.from_vec(std.bytes.of_str("xxHELLOyy"))
+        defer close_input(move data)
         let none: Vec<u64> = Vec.new<u64>()
 
-        assert run_external(extg_tool("cat \"$1\" > copy", none.clone()), "zip", data.view_of(), "/nope", 2u64, 5u64, dir.clone())
+        assert run_external(extg_tool("cat \"$1\" > copy", none.clone()), "zip", data, "/nope", 2u64, 5u64, dir.clone())
         assert std.sys.Fs.read_text("${dir}/copy")? == "HELLO"
         assert !(std.sys.Fs.exists("${dir}/zip_2.bin")?)
 
-        assert !run_external(extg_tool("exit 2", none.clone()), "zip", data.view_of(), "/nope", 2u64, 5u64, dir.clone())
-        assert run_external(extg_tool("exit 2", [2u64]), "zip", data.view_of(), "/nope", 2u64, 5u64, dir.clone())
+        assert !run_external(extg_tool("exit 2", none.clone()), "zip", data, "/nope", 2u64, 5u64, dir.clone())
+        assert run_external(extg_tool("exit 2", [2u64]), "zip", data, "/nope", 2u64, 5u64, dir.clone())
         let missing: ExternalTool = ExternalTool { command: "bw-no-such-tool", extension: "bin", args: ["%e"] }
-        assert !run_external(missing, "zip", data.view_of(), "/nope", 2u64, 5u64, dir.clone())
+        assert !run_external(missing, "zip", data, "/nope", 2u64, 5u64, dir.clone())
         // The carve must fit inside the data.
-        assert !run_external(extg_tool("exit 0", none), "zip", data.view_of(), "/nope", 2u64, 50u64, dir)
+        assert !run_external(extg_tool("exit 0", none), "zip", data, "/nope", 2u64, 50u64, dir)
     }
 }
 

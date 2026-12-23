@@ -1,0 +1,14 @@
+/// Parsers and extractors that take a whole input, called on bytes in memory.
+namespace bloodwalk
+
+fn parse_vec(name: str, data: Vec<u8>, off: u64) -> Option<Hit> {
+    let input: std.ReadMap = std.ReadMap.from_vec(data.clone())
+    defer close_input(move input)
+    parse_sig(name, input, off)
+}
+
+fn extract_vec(name: str, data: Vec<u8>, off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+    let input: std.ReadMap = std.ReadMap.from_vec(data.clone())
+    defer close_input(move input)
+    if name == "trx" { ext_trx(input, off, size, outdir, dry) } else { ext_uimage(input, off, size, outdir, dry) }
+}

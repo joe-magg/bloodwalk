@@ -57,7 +57,8 @@ priv fn external_command(tool: ExternalTool, name: str, data: [u8], off: u64) ->
 /// Carve `data[off .. off + size]` into `outdir`, run the tool on it there, and
 /// delete the carved file. `file_path` is the file `data` was read from; when
 /// the hit spans all of it, a symlink stands in for the carved copy.
-pub fn run_external(tool: ExternalTool, name: str, data: [u8], file_path: str, off: u64, size: u64, outdir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+pub fn run_external(tool: ExternalTool, name: str, input: std.ReadMap, file_path: str, off: u64, size: u64, outdir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let data: [u8] = input.view_of()
     let carved_name: str = "${name}_${std.text.fmt_hex_u64_upper(off, 0u64)}.${tool.extension}"
     let carved: str = "${outdir}/${carved_name}"
     let placed: bool = if off == 0u64 && size == data.len() {
@@ -66,7 +67,7 @@ pub fn run_external(tool: ExternalTool, name: str, data: [u8], file_path: str, o
             true
         } catch { std.sys.IoError { .. } => false }
     } else {
-        carve_slice(outdir, carved_name, data, off, size)
+        carve_input(outdir, carved_name, input, off, size)
     }
     if !placed { return false }
 

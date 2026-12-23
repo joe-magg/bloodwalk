@@ -52,22 +52,7 @@ pub fn sig_jffs2_magics() -> Vec<Magic> {
 /// no final XOR. Matches crc32_v2::crc32(0xFFFFFFFF, d) ^ 0xFFFFFFFF.
 priv fn jffs2_node_crc(data: [u8], off: u64, n: u64) -> u64 {
     if !has_bytes(data, off, n) { return 0u64 }
-    let crc: u64 = 0u64
-    let i: u64 = 0
-    while i < n {
-        crc = crc ^ data[off + i].to_u64()
-        let k: u64 = 0
-        while k < 8u64 {
-            if crc & 1u64 == 1u64 {
-                crc = (crc / 2u64) ^ 3988292384u64
-            } else {
-                crc = crc / 2u64
-            }
-            k = k + 1u64
-        }
-        i = i + 1u64
-    }
-    crc & 4294967295u64
+    crc32_update(0u32, data, off, n).to_u64()
 }
 
 /// Port of structures/jffs2.rs parse_jffs2_node_header.

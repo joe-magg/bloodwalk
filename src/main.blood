@@ -460,18 +460,18 @@ pub fn remove_tree_quiet(path: str) needs { std.sys.Fs } {
 
 /// One attempt at extracting `size` bytes at the hit (extractors/common.rs
 /// `execute`). The output directory is removed again on failure.
-priv fn attempt_extraction(data: [u8], file_path: str, hit: Hit, size: u64) -> HitExtraction needs { std.sys.Fs, std.sys.Process } {
+priv fn attempt_extraction(input: std.ReadMap, file_path: str, hit: Hit, size: u64) -> HitExtraction needs { std.sys.Fs, std.sys.Process } {
     let outdir: str = extraction_output_dir(file_path, hit.offset)
     let result: HitExtraction = HitExtraction { attempted: true, success: false, output_dir: outdir.clone(), do_not_recurse: false }
     if !make_dir_under(outdir, "") { return result }
     match external_tool(hit.name) {
         .Some(tool) => {
-            result.success = run_external(tool, hit.name, data, file_path, hit.offset, size, outdir)
+            result.success = run_external(tool, hit.name, input, file_path, hit.offset, size, outdir)
             result.extractor = tool.command.clone()
             result.do_not_recurse = tool.do_not_recurse
         },
         .None => {
-            let r: ExtrResult = extract_sig(hit.name, data, hit.offset, size, outdir, false)
+            let r: ExtrResult = extract_sig(hit.name, input, hit.offset, size, outdir, false)
             result.success = r.success
             result.extractor = "${hit.name}_built_in"
             result.do_not_recurse = r.do_not_recurse
@@ -485,14 +485,14 @@ priv fn attempt_extraction(data: [u8], file_path: str, hit: Hit, size: u64) -> H
 
 /// Extract one hit. A failure may just mean the size was underestimated, so
 /// it is retried once with everything up to EOF.
-pub fn extract_hit(data: [u8], hit: Hit, file_path: str) -> HitExtraction needs { std.sys.Fs, std.sys.Process } {
+pub fn extract_hit(input: std.ReadMap, hit: Hit, file_path: str) -> HitExtraction needs { std.sys.Fs, std.sys.Process } {
     if hit.declined || !has_extractor(hit.name) {
         return HitExtraction { attempted: false, success: false, output_dir: "", do_not_recurse: false }
     }
-    let first: HitExtraction = attempt_extraction(data, file_path, hit, hit.size)
-    let remaining: u64 = data.len() - hit.offset
+    let first: HitExtraction = attempt_extraction(input, file_path, hit, hit.size)
+    let remaining: u64 = input.len() - hit.offset
     if first.success || hit.size >= remaining { return first }
-    attempt_extraction(data, file_path, hit, remaining)
+    attempt_extraction(input, file_path, hit, remaining)
 }
 
 /// Non-empty regular files below an extraction directory, to scan next.
@@ -739,16 +739,19 @@ priv fn carve_one(data: [u8], prefix: str, name: str, start: u64, end: u64) -> u
     if write_file_under("/", "${prefix}_${start}_${name}.raw", data[start..end]) { 1u64 } else { 0u64 }
 }
 
-priv fn read_input(use_stdin: bool, path: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Stdio } {
+/// Close with `close_input`.
+priv fn read_input(use_stdin: bool, path: str) -> Option<std.ReadMap> needs { std.sys.Fs, std.sys.Stdio } {
     try {
-        if use_stdin { .Some(read_all_stdin()?) } else { .Some(std.sys.Fs.read(path)?) }
+        if use_stdin { .Some(std.ReadMap.from_vec(read_all_stdin()?)) } else { .Some(open_input(path)?) }
     } catch { std.sys.IoError { .. } => .None }
 }
 
 /// Save standard input as `<dir>/stdin`; fails if that already exists.
 priv fn save_stdin(dir: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
     let .Some(data) = read_input(true, "") else { return .None }
-    if write_file_under(dir, "stdin", data.view_of()) { .Some(safe_join(dir, "stdin")) } else { .None }
+    let saved: bool = write_file_under(dir, "stdin", data.view_of())
+    close_input(move data)
+    if saved { .Some(safe_join(dir, "stdin")) } else { .None }
 }
 
 /// `-E`: plot the file's entropy and log the blocks.
@@ -759,17 +762,19 @@ priv fn run_entropy(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         return 1u8
     }
     let input_name: str = if o.use_stdin { "stdin" } else { path_basename(o.file_name) }
+    defer close_input(move data)
     let png: str = if o.png_file.len() > 0u64 { o.png_file.clone() } else { "${input_name}.png" }
     // Upstream refuses to overwrite its default output name too.
     if std.sys.Fs.exists(png.clone()) ?? true {
         eemit("error: cannot create entropy graph ${png}: file exists\n")
         return 1u8
     }
-    if !entropy_png(data.view_of(), png.clone()) {
+    let blocks: Vec<BlockEntropy> = entropy_blocks(data.view_of())
+    if !entropy_png(data.len(), blocks.view_of(), png.clone()) {
         eemit("error: failed to write entropy graph ${png}\n")
         return 1u8
     }
-    let logged: bool = write_log(o, [entropy_json(png, data.view_of())])
+    let logged: bool = write_log(o, [entropy_json(png, blocks.view_of())])
     if !o.quiet { emit("entropy graph saved to: ${png}\n") }
     if logged { 0u8 } else { 1u8 }
 }
@@ -838,7 +843,8 @@ priv fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, 
     let .Some(data) = read_input(use_stdin, source.clone()) else {
         return Analysis { readable: false, hits: Vec.new<Hit>(), statuses: Vec.new<HitExtraction>() }
     }
-    let hits: Vec<Hit> = scan_with(state, data.view_of())
+    let hits: Vec<Hit> = scan_input(state, data)
+    release_pages(data)
     if o.carve { let _ = carve_blocks(data.view_of(), hits.view_of(), file_path.clone()) }
     let count: u64 = if o.extract { hits.len() } else { 0u64 }
     let next: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
@@ -847,10 +853,11 @@ priv fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, 
         loop {
             let i: u64 = next.fetch_add(1u64, std.sync.Ordering.Relaxed)
             if i >= count { break }
-            done.push((i, extract_hit(data.view_of(), hits[i], file_path)))
+            done.push((i, extract_hit(data, hits[i], file_path)))
         }
         done
     })
+    close_input(move data)
     Analysis { readable: true, hits: hits, statuses: statuses }
 }
 

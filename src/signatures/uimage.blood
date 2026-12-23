@@ -161,7 +161,8 @@ priv fn uimage_hex_upper(v: u64) -> str {
     out
 }
 
-pub fn sig_uimage_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_uimage_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     // 64-byte header must be present.
     if !has_bytes(data, off, 64u64) { return .None }
 
@@ -201,7 +202,7 @@ pub fn sig_uimage_parse(data: [u8], off: u64) -> Option<Hit> {
     // and match the data CRC.
     let data_start: u64 = off + 64u64
     if data_size > data.len() - data_start { return .None }
-    if crc32(data, data_start, data_size) != data_crc { return .None }
+    if crc32_input(input, data_start, data_size) != data_crc { return .None }
 
     let name_off: u64 = off + 32u64
     let name: str = cstring(data, name_off, data.len() - name_off)
