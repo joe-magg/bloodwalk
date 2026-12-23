@@ -35,8 +35,11 @@ priv struct LzDecodeRes {
 }
 
 priv struct LzDec {
-    probs: [u16; 16384]
-    nprobs: u64
+    /// Probabilities of everything but literals.
+    probs: [u16; 2048]
+    /// Literal probabilities by context, of which there are `1 << (lc + lp)`.
+    lit: [[u16; 1024]; 16]
+    contexts: u64
     lc: u64
     lp: u64
     pos_mask: u64
@@ -48,7 +51,9 @@ priv struct LzDec {
     rep3: u64
     dict_size: u64
     dict_start: u64
-    buf: buf<u8>
+    /// History, then new output up to `fill`; allocated as far as needed.
+    win: Vec<u8>
+    fill: u64
     emitted: u64
     compact_limit: u64
     emit_granule: u64
@@ -289,40 +294,48 @@ priv fn lzcheck_verify(mut c: LzCheck, stored_data: [u8], off: u64) -> bool {
 // Range bit decoding (no per-bit input end checks; the tail is padded)
 // ---------------------------------------------------------------------------
 
+/// Decode one bit of probability `p` without branching on it: for bits that are
+/// hard to predict. Returns the bit and the new probability.
 @inline(always)
 @overflow(wrap)
-priv fn lzd_bit(src: [u8], mut at: u64, mut range: u32, mut code: u32,
-        mut probs: [u16; 16384], idx: u64) -> u32 {
+priv fn lzd_bit_p(src: [u8], mut at: u64, mut range: u32, mut code: u32, p: u32) -> (bool, u16) {
     if range < 0x01000000u32 {
         range = range << 8u32
         code = (code << 8u32) | src[at].to_u32()
         at = at + 1u64
     }
-    let i: u64 = idx & 0x3FFFu64
-    let p: u32 = probs[i].to_u32()
     let bound: u32 = (range >> 11u32) * p
-    let d: i64 = code.to_i64() - bound.to_i64()
-    let m0: u32 = ((d >> 63i64).to_u64() & 0xFFFFFFFFu64).to_u32()
-    let m1: u32 = m0 ^ 0xFFFFFFFFu32
-    let r1: u32 = range - bound
-    range = r1 + ((bound - r1) & m0)
-    code = code - (bound & m1)
-    let ps: i32 = p.to_i32()
-    let q: i32 = ps - (2017i32 & m0.to_i32())
-    probs[i] = (ps - (q >> 5i32)).to_u32().to_u16()
-    m1 & 1u32
+    let one: bool = code >= bound
+    let above: u32 = range - bound
+    let rest: u32 = code - bound
+    range = if one { above } else { bound }
+    code = if one { rest } else { code }
+    // Moves p towards 0 by p/32, or towards 2048 by (2048 - p)/32.
+    let pull: i32 = (if one { p } else { p - 2017u32 }).cast_signed()
+    (one, (p - (pull >> 5i32).cast_unsigned()).to_u16())
 }
 
 @inline(always)
 @overflow(wrap)
+priv fn lzd_bit(src: [u8], mut at: u64, mut range: u32, mut code: u32,
+        mut probs: [u16; 2048], idx: u64) -> u32 {
+    let i: u64 = idx & 0x7FFu64
+    let (one, p): (bool, u16) = lzd_bit_p(src, mut at, mut range, mut code, probs[i].to_u32())
+    probs[i] = p
+    if one { 1u32 } else { 0u32 }
+}
+
+/// Predictable bits are better branched on.
+@inline(always)
+@overflow(wrap)
 priv fn lzd_bit_b(src: [u8], mut at: u64, mut range: u32, mut code: u32,
-        mut probs: [u16; 16384], idx: u64) -> u32 {
+        mut probs: [u16; 2048], idx: u64) -> u32 {
     if range < 0x01000000u32 {
         range = range << 8u32
         code = (code << 8u32) | src[at].to_u32()
         at = at + 1u64
     }
-    let i: u64 = idx & 0x3FFFu64
+    let i: u64 = idx & 0x7FFu64
     let p: u32 = probs[i].to_u32()
     let bound: u32 = (range >> 11u32) * p
     if code < bound {
@@ -337,66 +350,79 @@ priv fn lzd_bit_b(src: [u8], mut at: u64, mut range: u32, mut code: u32,
     }
 }
 
-@inline(always)
-@overflow(wrap)
-priv fn lzd_bit_p(src: [u8], mut at: u64, mut range: u32, mut code: u32,
-        p: u32, mut probs: [u16; 16384], idx: u64) -> u32 {
-    if range < 0x01000000u32 {
-        range = range << 8u32
-        code = (code << 8u32) | src[at].to_u32()
-        at = at + 1u64
-    }
-    let i: u64 = idx
-    let bound: u32 = (range >> 11u32) * p
-    let r1: u32 = range - bound
-    let ps: i32 = p.to_i32()
-    let q0: i32 = ps - 2017i32
-    let bit: u32 = if code < bound { 0u32 } else { 1u32 }
-    let m1: u32 = 0u32 - bit
-    let m0: u32 = m1 ^ 0xFFFFFFFFu32
-    range = r1 + ((bound - r1) & m0)
-    code = code - (bound & m1)
-    let q: i32 = ps - ((ps - q0) & m0.to_i32())
-    probs[i] = (ps - (q >> 5i32)).to_u32().to_u16()
-    bit
-}
-
-@inline(always)
-@overflow(wrap)
-priv fn lzd_literal(src: [u8], mut at: u64, mut range: u32, mut code: u32,
-        mut probs: [u16; 16384], base: u64) -> u64 {
-    let mut_sym: u64 = 1u64
-    let mut_p: u32 = probs[(base + 1u64) & 0x3FFFu64].to_u32()
-    let mut_n: u64 = 0u64
-    while mut_n < 7u64 {
-        let child: u64 = base + (mut_sym << 1u64)
-        let ci: u64 = child & 0x3FFEu64
-        let p0: u32 = probs[ci].to_u32()
-        let p1: u32 = probs[ci + 1u64].to_u32()
-        let idx: u64 = (base + mut_sym) & 0x3FFFu64
-        let bit: u32 = lzd_bit_p(src, mut at, mut range, mut code, mut_p, mut probs, idx)
-        mut_p = if bit == 0u32 { p0 } else { p1 }
-        mut_sym = (mut_sym << 1u64) | bit.to_u64()
-        mut_n = mut_n + 1u64
-    }
-    let idx: u64 = (base + mut_sym) & 0x3FFFu64
-    let bit: u32 = lzd_bit_p(src, mut at, mut range, mut code, mut_p, mut probs, idx)
-    mut_sym = (mut_sym << 1u64) | bit.to_u64()
-    mut_sym - 0x100u64
-}
-
+/// Walk a tree of `bits` levels. Both children's probabilities are loaded
+/// before the bit choosing between them is known, so that no step waits for a
+/// load that depends on the one before.
 @inline(always)
 @overflow(wrap)
 priv fn lzd_bittree(src: [u8], mut at: u64, mut range: u32, mut code: u32,
-        mut probs: [u16; 16384], base: u64, bits: u64) -> u64 {
-    let sym: u64 = 1u64
+        mut probs: [u16; 2048], base: u64, bits: u64) -> u64 {
     let limit: u64 = 1u64 << bits
-    while sym < limit {
-        let bit: u64 = lzd_bit(src, mut at, mut range, mut code,
-            mut probs, base + sym).to_u64()
-        sym = (sym << 1u64) | bit
+    let sym: u64 = 1u64
+    let p: u32 = probs[(base + 1u64) & 0x7FFu64].to_u32()
+    while sym < limit >> 1u64 {
+        let zero: u64 = (base + sym * 2u64) & 0x7FFu64
+        let p0: u32 = probs[zero].to_u32()
+        let p1: u32 = probs[(base + sym * 2u64 + 1u64) & 0x7FFu64].to_u32()
+        let (one, updated): (bool, u16) = lzd_bit_p(src, mut at, mut range, mut code, p)
+        probs[(base + sym) & 0x7FFu64] = updated
+        p = if one { p1 } else { p0 }
+        sym = sym * 2u64 + (if one { 1u64 } else { 0u64 })
     }
-    sym - limit
+    let (one, updated): (bool, u16) = lzd_bit_p(src, mut at, mut range, mut code, p)
+    probs[(base + sym) & 0x7FFu64] = updated
+    sym * 2u64 + (if one { 1u64 } else { 0u64 }) - limit
+}
+
+/// `lzd_bittree` for the eight bits of a literal.
+@inline(always)
+@overflow(wrap)
+priv fn lzd_literal(src: [u8], mut at: u64, mut range: u32, mut code: u32, mut lit: [u16; 1024]) -> u64 {
+    let sym: u64 = 1u64
+    let p: u32 = lit[1].to_u32()
+    while true {
+        let p0: u32 = lit[sym * 2u64].to_u32()
+        let p1: u32 = lit[sym * 2u64 + 1u64].to_u32()
+        let (one, updated): (bool, u16) = lzd_bit_p(src, mut at, mut range, mut code, p)
+        lit[sym] = updated
+        p = if one { p1 } else { p0 }
+        sym = sym * 2u64 + (if one { 1u64 } else { 0u64 })
+        if sym >= 0x100u64 { break }
+    }
+    sym - 0x100u64
+}
+
+/// A literal after a match, where `match_byte`, the byte the last distance
+/// points at, selects the probabilities until the two first differ. Loads both
+/// possible next probabilities ahead, like `lzd_bittree`.
+@inline(always)
+@overflow(wrap)
+priv fn lzd_matched_literal(src: [u8], mut at: u64, mut range: u32, mut code: u32,
+        mut lit: [u16; 1024], match_byte: u64) -> u64 {
+    let sym: u64 = 1u64
+    let shifted: u64 = match_byte << 1u64
+    // 0x100 while everything matched so far, then 0.
+    let offset: u64 = 0x100u64
+    let match_bit: u64 = shifted & offset
+    let idx: u64 = offset + match_bit + 1u64
+    let p: u32 = lit[idx].to_u32()
+    while true {
+        shifted = shifted << 1u64
+        let differ: u64 = offset ^ match_bit
+        let next0: u64 = differ + (shifted & differ) + sym * 2u64
+        let next1: u64 = match_bit + (shifted & match_bit) + sym * 2u64 + 1u64
+        let p0: u32 = lit[next0 & 0x3FFu64].to_u32()
+        let p1: u32 = lit[next1 & 0x3FFu64].to_u32()
+        let (one, updated): (bool, u16) = lzd_bit_p(src, mut at, mut range, mut code, p)
+        lit[idx & 0x3FFu64] = updated
+        sym = sym * 2u64 + (if one { 1u64 } else { 0u64 })
+        if sym >= 0x100u64 { break }
+        p = if one { p1 } else { p0 }
+        idx = if one { next1 } else { next0 }
+        offset = if one { match_bit } else { differ }
+        match_bit = shifted & offset
+    }
+    sym - 0x100u64
 }
 
 @inline(always)
@@ -425,12 +451,12 @@ priv fn lzd_direct(src: [u8], mut at: u64, mut range: u32, mut code: u32,
 @inline(always)
 @overflow(wrap)
 priv fn lzd_len(src: [u8], mut at: u64, mut range: u32, mut code: u32,
-        mut probs: [u16; 16384], base: u64, pos_state: u64) -> u64 {
-    if lzd_bit(src, mut at, mut range, mut code, mut probs, base) == 0u64 {
+        mut probs: [u16; 2048], base: u64, pos_state: u64) -> u64 {
+    if lzd_bit_b(src, mut at, mut range, mut code, mut probs, base) == 0u64 {
         let sym: u64 = lzd_bittree(src, mut at, mut range, mut code,
             mut probs, base + 2u64 + pos_state * 8u64, 3u64)
         2u64 + sym
-    } else if lzd_bit(src, mut at, mut range, mut code, mut probs,
+    } else if lzd_bit_b(src, mut at, mut range, mut code, mut probs,
             base + 1u64) == 0u64 {
         let sym: u64 = lzd_bittree(src, mut at, mut range, mut code,
             mut probs, base + 130u64 + pos_state * 8u64, 3u64)
@@ -454,8 +480,9 @@ priv fn lzdec_new(dict_in: u64, max_out: u64) -> LzDec {
     // bytes per output byte, little next to decoding, and saves much memory.
     let chunk: u64 = if dict_aligned / 2u64 > 1048576u64 { dict_aligned / 2u64 } else { 1048576u64 }
     LzDec {
-        probs: [1024u16; 16384],
-        nprobs: 1846u64,
+        probs: [1024u16; 2048],
+        lit: [[1024u16; 1024]; 16],
+        contexts: 0u64,
         lc: 0u64,
         lp: 0u64,
         pos_mask: 0u64,
@@ -467,7 +494,8 @@ priv fn lzdec_new(dict_in: u64, max_out: u64) -> LzDec {
         rep3: 0u64,
         dict_size: dict_aligned,
         dict_start: 0u64,
-        buf: std.buf.new<u8>(),
+        win: Vec.new<u8>(),
+        fill: 0u64,
         emitted: 0u64,
         compact_limit: dict_aligned + chunk,
         emit_granule: dict_aligned + chunk,
@@ -502,13 +530,8 @@ priv fn lzdec_set_props(mut d: LzDec, props: u64) -> bool {
     d.rep1 = 0u64
     d.rep2 = 0u64
     d.rep3 = 0u64
-    let nprobs: u64 = 1846u64 + (768u64 << (lc + lp))
-    d.nprobs = nprobs
-    let i: u64 = 0u64
-    while i < nprobs {
-        d.probs[i] = 1024u16
-        i = i + 1u64
-    }
+    d.contexts = 1u64 << (lc + lp)
+    lzdec_reset_state(mut d)
     true
 }
 
@@ -519,76 +542,93 @@ priv fn lzdec_reset_state(mut d: LzDec) {
     d.rep1 = 0u64
     d.rep2 = 0u64
     d.rep3 = 0u64
-    let n: u64 = d.nprobs
-    let i: u64 = 0u64
-    while i < n {
-        d.probs[i] = 1024u16
-        i = i + 1u64
-    }
+    d.probs = [1024u16; 2048]
+    for ctx in 0u64..d.contexts { d.lit[ctx] = [1024u16; 1024] }
 }
 
 priv fn lzdec_dict_reset(mut d: LzDec) {
     d.dict_start = d.produced
-    d.buf.clear()
+    d.fill = 0u64
     d.emitted = 0u64
 }
 
+/// Move the dictionary back to the front. All output must have been emitted.
 @overflow(wrap)
 priv fn lzdec_compact(mut d: LzDec) {
-    let n: u64 = d.buf.len()
-    let keep: u64 = if n < d.dict_size { n } else { d.dict_size }
-    if keep < n {
-        std.buf.copy_within(mut d.buf, 0u64, n - keep, keep)
-        d.buf.truncate(keep)
+    if d.fill > d.dict_size {
+        std.Vec.copy_within(mut d.win, 0u64, d.fill - d.dict_size, d.dict_size)
+        d.fill = d.dict_size
     }
-    d.emitted = keep
+    d.emitted = d.fill
 }
 
+/// Longest match, plus what a copy of it may write past its end.
+priv const LZD_SLACK: u64 = 320u64
+
+/// Make room for at least `n` more bytes and the slack. Doubling keeps small
+/// streams with large dictionaries cheap.
 @overflow(wrap)
-priv fn lzdec_maybe_compact(mut d: LzDec) {
-    if d.buf.len() >= d.compact_limit {
-        d.emitted = d.buf.len()
-        lzdec_compact(mut d)
+priv fn lzdec_grow(mut d: LzDec, n: u64) {
+    let least: u64 = d.fill + n + LZD_SLACK
+    if d.win.len() >= least { return }
+    let size: u64 = d.win.len() * 2u64
+    if size < 65536u64 { size = 65536u64 }
+    if size > d.compact_limit + 2u64 * LZD_SLACK { size = d.compact_limit + 2u64 * LZD_SLACK }
+    if size < least { size = least }
+    std.Vec.resize_u8(mut d.win, size, 0u8)
+}
+
+/// Copy a match of `len` bytes from `dist` back, in steps that may write up to
+/// 31 bytes past its end.
+@inline(always)
+@overflow(wrap)
+priv fn lzd_copy_match(mut w: [u8], at: u64, dist: u64, len: u64) {
+    let from: u64 = at - dist
+    let i: u64 = 0u64
+    if dist >= 32u64 {
+        while i < len {
+            std.simd.u8x32.store_slice(std.simd.u8x32.load_slice(w, from + i), mut w, at + i)
+            i = i + 32u64
+        }
+        return
     }
+    lzd_copy_near(mut w, at, dist, len)
 }
 
 @inline(never)
 @overflow(wrap)
-priv fn lzdec_copy_match(mut b: buf<u8>, start_w: u64, dist: u64, len: u64) -> u64 {
-    std.buf.reserve(mut b, len)
-    if dist == 0u64 {
-        // Long runs of one byte are common enough to deserve a direct fill. A
-        // match is at most 273 bytes.
-        let run: [u8; 288] = [b[start_w - 1u64]; 288]
-        std.buf.copy_from_slice(mut b, start_w, run[0u64..288u64], 0u64, len)
-        return start_w + len
+priv fn lzd_copy_near(mut w: [u8], at: u64, dist: u64, len: u64) {
+    let i: u64 = 0u64
+    if dist == 1u64 {
+        let v: simd<u8, 32> = std.simd.u8x32.splat(w[at - 1u64])
+        while i < len {
+            std.simd.u8x32.store_slice(v, mut w, at + i)
+            i = i + 32u64
+        }
+        return
     }
-    let p: u64 = dist + 1u64
-    let src: u64 = start_w - p
-    if p >= len {
-        std.buf.copy_within(mut b, start_w, src, len)
-        return start_w + len
+    // The output repeats every `dist` bytes, so also every multiple of it.
+    let step: u64 = dist
+    while step < 8u64 { step = step + dist }
+    while i < step - dist && i < len {
+        w[at + i] = w[at + i - dist]
+        i = i + 1u64
     }
-    std.buf.copy_within(mut b, start_w, src, p)
-    let written: u64 = p
-    while written < len {
-        let mut_chunk: u64 = len - written
-        if mut_chunk > written { mut_chunk = written }
-        std.buf.copy_within(mut b, start_w + written, start_w, mut_chunk)
-        written = written + mut_chunk
+    while i < len {
+        std.bytes.store_u64_le_slice(mut w, at + i, std.bytes.load_u64_le(w, at + i - step))
+        i = i + 8u64
     }
-    start_w + len
 }
 
 @overflow(wrap)
 priv fn lzdec_append_raw(mut d: LzDec, data: [u8], off: u64, n: u64) -> bool {
     if n > d.max_out - d.produced { return false }
-    if d.buf.len() + n > d.compact_limit && d.emitted == d.buf.len() {
+    if d.fill + n > d.compact_limit && d.emitted == d.fill {
         lzdec_compact(mut d)
     }
-    let at: u64 = d.buf.len()
-    std.buf.reserve(mut d.buf, n)
-    std.buf.copy_from_slice(mut d.buf, at, data, off, n)
+    lzdec_grow(mut d, n)
+    std.Vec.copy_from_slice(mut d.win, d.fill, data, off, n)
+    d.fill = d.fill + n
     d.produced = d.produced + n
     true
 }
@@ -620,263 +660,26 @@ priv fn lzdec_begin(data: [u8], start: u64, end: u64, known_size: u64,
 @overflow(wrap)
 priv fn lzdec_run(data: [u8], mut d: LzDec) -> u64 {
     if d.pos > d.end { return 2u64 }
-    if d.end - d.pos < 64u64 { return lzd_tail(data, mut d) }
-    let range: u32 = d.range
-    let code: u32 = d.code
-    let mut_loc: u64 = d.pos
-    let end: u64 = d.end
-    let known_size: u64 = d.known_size
-    let allow_eopm: bool = d.allow_eopm
-    let base_produced: u64 = d.base_produced
-    let limited: bool = known_size != LZDEC_UNKNOWN
-    let mut_eopm_valid: bool = d.eopm_valid
-    let mut_limit_checked: bool = d.limit_checked
-    let mut_state: u64 = d.state
-    let mut_rep0: u64 = d.rep0
-    let mut_rep1: u64 = d.rep1
-    let mut_rep2: u64 = d.rep2
-    let mut_rep3: u64 = d.rep3
-    let dict_start: u64 = d.dict_start
-    let mut_produced: u64 = d.produced
-    let mut_w: u64 = d.buf.len()
-    let emitted: u64 = d.emitted
-    let dict: u64 = d.dict_size
-    let pos_mask: u64 = d.pos_mask
-    let lp_mask: u64 = d.lp_mask
-    let lc: u64 = d.lc
-    let max_out: u64 = d.max_out
-    let compact_limit: u64 = d.compact_limit
-    let emit_granule: u64 = d.emit_granule
-    let stop_at: u64 = if emitted + emit_granule < compact_limit {
-        emitted + emit_granule
-    } else {
-        compact_limit
+    lzdec_grow(mut d, 1u64)
+    if d.end - d.pos > 64u64 {
+        let st: u64 = lzd_symbols(data, d.pos, d.end, d.end - 64u64, mut d)
+        if st != 3u64 { return st }
+        // Out of room rather than input: come back with a larger window.
+        if d.fill + LZD_SLACK >= d.win.len() { return 0u64 }
     }
-    let src: [u8] = data
-    let fast_limit: u64 = end - 64u64
-    let mut_status: u64 = 0u64
-
-    while true {
-        if mut_loc > fast_limit { mut_status = 3u64; break }
-        if limited && !mut_limit_checked
-                && (mut_produced - base_produced) == known_size {
-            if range < 0x01000000u32 {
-                range = range << 8u32
-                code = (code << 8u32) | src[mut_loc].to_u32()
-                mut_loc = mut_loc + 1u64
-            }
-            if code == 0u32 { mut_status = 1u64; break }
-            if !allow_eopm { mut_status = 2u64; break }
-            mut_eopm_valid = true
-            mut_limit_checked = true
-        }
-        let pd_now: u64 = mut_produced - dict_start
-        let pos_state: u64 = pd_now & pos_mask
-        let is_match: u64 = lzd_bit_b(src, mut mut_loc, mut range, mut code,
-            mut d.probs, mut_state * 16u64 + pos_state).to_u64()
-        if is_match == 0u64 {
-            let prev: u64 = if pd_now == 0u64 { 0u64 } else {
-                d.buf[mut_w - 1u64].to_u64()
-            }
-            let ctx: u64 = ((pd_now & lp_mask) << lc) + (prev >> (8u64 - lc))
-            let base: u64 = 1846u64 + ctx * 0x300u64
-            let mut_byte: u8 = 0u8
-            if mut_state < 7u64 {
-                mut_state = if mut_state <= 3u64 { 0u64 } else { mut_state - 3u64 }
-                let lsym: u64 = lzd_literal(src, mut mut_loc, mut range, mut code, mut d.probs, base)
-                mut_byte = lsym.to_u8()
-            } else {
-                if !(pd_now > mut_rep0 && dict > mut_rep0) { mut_status = 2u64; break }
-                mut_state = if mut_state <= 9u64 { mut_state - 3u64 } else { mut_state - 6u64 }
-                let match_byte: u64 = d.buf[mut_w - mut_rep0 - 1u64].to_u64()
-                let mut_mbyte: u64 = match_byte << 1u64
-                let mut_offset: u64 = 0x100u64
-                let mut_sym: u64 = 1u64
-                while mut_sym < 0x100u64 {
-                    let match_bit: u64 = mut_mbyte & mut_offset
-                    let idx: u64 = base + mut_offset + match_bit + mut_sym
-                    let bit: u64 = lzd_bit(src, mut mut_loc, mut range, mut code,
-                        mut d.probs, idx).to_u64()
-                    if bit == 0u64 {
-                        mut_offset = mut_offset & (0xFFFFFFFFFFFFFFFFu64 ^ match_bit)
-                    } else {
-                        mut_offset = mut_offset & match_bit
-                    }
-                    mut_sym = (mut_sym << 1u64) | bit
-                    mut_mbyte = mut_mbyte << 1u64
-                }
-                mut_byte = (mut_sym - 0x100u64).to_u8()
-            }
-            if limited && (mut_produced - base_produced) + 1u64 > known_size {
-                mut_status = 2u64
-                break
-            }
-            std.buf.push(mut d.buf, mut_byte)
-            mut_w = mut_w + 1u64
-            mut_produced = mut_produced + 1u64
-            if mut_w >= stop_at {
-                mut_status = 0u64
-                break
-            }
-            continue
-        }
-        let is_rep: u64 = lzd_bit_b(src, mut mut_loc, mut range, mut code,
-            mut d.probs, 192u64 + mut_state).to_u64()
-        if is_rep == 0u64 {
-            mut_state = if mut_state < 7u64 { 7u64 } else { 10u64 }
-            mut_rep3 = mut_rep2
-            mut_rep2 = mut_rep1
-            mut_rep1 = mut_rep0
-            let len: u64 = lzd_len(src, mut mut_loc, mut range, mut code,
-                mut d.probs, 818u64, pos_state)
-            let dist_state: u64 = if len < 6u64 { len - 2u64 } else { 3u64 }
-            let slot: u64 = lzd_bittree(src, mut mut_loc, mut range, mut code,
-                mut d.probs, 432u64 + dist_state * 64u64, 6u64)
-            let mut_rep0_new: u64 = 0u64
-            if slot < 4u64 {
-                mut_rep0_new = slot
-            } else {
-                let limit: u64 = (slot >> 1u64) - 1u64
-                mut_rep0_new = 2u64 + (slot & 1u64)
-                if slot < 14u64 {
-                    mut_rep0_new = mut_rep0_new << limit
-                    let base: u64 = 688u64 + mut_rep0_new - slot - 1u64
-                    let mut_sym: u64 = 1u64
-                    let mut_off: u64 = 0u64
-                    while mut_off < limit {
-                        let bit: u64 = lzd_bit(src, mut mut_loc, mut range, mut code,
-                            mut d.probs, base + mut_sym).to_u64()
-                        mut_sym = (mut_sym << 1u64) | bit
-                        if bit != 0u64 {
-                            mut_rep0_new = mut_rep0_new + (1u64 << mut_off)
-                        }
-                        mut_off = mut_off + 1u64
-                    }
-                } else {
-                    let direct_bits: u64 = limit - 4u64
-                    mut_rep0_new = lzd_direct(src, mut mut_loc, mut range, mut code,
-                        mut_rep0_new, direct_bits)
-                    mut_rep0_new = mut_rep0_new << 4u64
-                    let mut_align: u64 = 0u64
-                    let mut_off: u64 = 1u64
-                    while mut_off < 16u64 {
-                        let bit: u64 = lzd_bit(src, mut mut_loc, mut range, mut code,
-                            mut d.probs, 802u64 + mut_align + mut_off).to_u64()
-                        if bit != 0u64 { mut_align = mut_align + mut_off }
-                        mut_off = mut_off << 1u64
-                    }
-                    mut_rep0_new = mut_rep0_new + mut_align
-                }
-            }
-            if mut_rep0_new == 0xFFFFFFFFu64 {
-                if !mut_eopm_valid { mut_status = 2u64; break }
-                if range < 0x01000000u32 {
-                    range = range << 8u32
-                    code = (code << 8u32) | src[mut_loc].to_u32()
-                    mut_loc = mut_loc + 1u64
-                }
-                if code != 0u32 { mut_status = 2u64; break }
-                mut_status = 1u64
-                break
-            }
-            if !(pd_now > mut_rep0_new && dict > mut_rep0_new) {
-                mut_status = 2u64
-                break
-            }
-            if limited && (mut_produced - base_produced) + len > known_size {
-                mut_status = 2u64
-                break
-            }
-            mut_rep0 = mut_rep0_new
-            mut_w = lzdec_copy_match(mut d.buf, mut_w, mut_rep0, len)
-            mut_produced = mut_produced + len
-            if mut_w >= stop_at {
-                mut_status = 0u64
-                break
-            }
-            continue
-        }
-        if pd_now == 0u64 { mut_status = 2u64; break }
-        let rep0_bit: u64 = lzd_bit_b(src, mut mut_loc, mut range, mut code,
-            mut d.probs, 204u64 + mut_state).to_u64()
-        if rep0_bit == 0u64 {
-            let long_bit: u64 = lzd_bit_b(src, mut mut_loc, mut range, mut code,
-                mut d.probs, 240u64 + mut_state * 16u64 + pos_state).to_u64()
-            if long_bit == 0u64 {
-                mut_state = if mut_state < 7u64 { 9u64 } else { 11u64 }
-                if !(pd_now > mut_rep0 && dict > mut_rep0) { mut_status = 2u64; break }
-                if limited && (mut_produced - base_produced) + 1u64 > known_size {
-                    mut_status = 2u64
-                    break
-                }
-                mut_w = lzdec_copy_match(mut d.buf, mut_w, mut_rep0, 1u64)
-                mut_produced = mut_produced + 1u64
-                if mut_w >= stop_at {
-                    mut_status = 0u64
-                    break
-                }
-                continue
-            }
-        } else {
-            let g1: u64 = lzd_bit_b(src, mut mut_loc, mut range, mut code,
-                mut d.probs, 216u64 + mut_state).to_u64()
-            if g1 == 0u64 {
-                let dist: u64 = mut_rep1
-                mut_rep1 = mut_rep0
-                mut_rep0 = dist
-            } else {
-                let g2: u64 = lzd_bit_b(src, mut mut_loc, mut range, mut code,
-                    mut d.probs, 228u64 + mut_state).to_u64()
-                if g2 == 0u64 {
-                    let dist: u64 = mut_rep2
-                    mut_rep2 = mut_rep1
-                    mut_rep1 = mut_rep0
-                    mut_rep0 = dist
-                } else {
-                    let dist: u64 = mut_rep3
-                    mut_rep3 = mut_rep2
-                    mut_rep2 = mut_rep1
-                    mut_rep1 = mut_rep0
-                    mut_rep0 = dist
-                }
-            }
-        }
-        mut_state = if mut_state < 7u64 { 8u64 } else { 11u64 }
-        let mut_len: u64 = lzd_len(src, mut mut_loc, mut range, mut code,
-            mut d.probs, 1332u64, pos_state)
-        if !(pd_now > mut_rep0 && dict > mut_rep0) { mut_status = 2u64; break }
-        if limited && (mut_produced - base_produced) + mut_len > known_size {
-            mut_status = 2u64
-            break
-        }
-        mut_w = lzdec_copy_match(mut d.buf, mut_w, mut_rep0, mut_len)
-        mut_produced = mut_produced + mut_len
-        if mut_w >= stop_at {
-            mut_status = 0u64
-            break
-        }
-    }
-    d.range = range
-    d.code = code
-    d.pos = mut_loc
-    d.state = mut_state
-    d.rep0 = mut_rep0
-    d.rep1 = mut_rep1
-    d.rep2 = mut_rep2
-    d.rep3 = mut_rep3
-    d.produced = mut_produced
-    d.eopm_valid = mut_eopm_valid
-    d.limit_checked = mut_limit_checked
-    if mut_produced > max_out { mut_status = 2u64 }
-    if mut_status == 3u64 { return lzd_tail(data, mut d) }
-    mut_status
+    let tail: [u8; 128] = [0u8; 128]
+    let rest: u64 = d.end - d.pos
+    for i in 0u64..rest { tail[i] = data[d.pos + i] }
+    lzd_symbols(tail, 0u64, rest, 128u64, mut d)
 }
 
+/// The symbol loop, reading `src[from .. end]`, which must have 64 readable
+/// bytes after it: no symbol takes more, so the position is only compared with
+/// the real end once per symbol. Pauses (3) before symbols starting after `pause`.
 @overflow(wrap)
-priv fn lzd_tail(data: [u8], mut d: LzDec) -> u64 {
+priv fn lzd_symbols(src: [u8], from: u64, end: u64, pause: u64, mut d: LzDec) -> u64 {
     let range: u32 = d.range
     let code: u32 = d.code
-    let end: u64 = d.end
     let known_size: u64 = d.known_size
     let allow_eopm: bool = d.allow_eopm
     let base_produced: u64 = d.base_produced
@@ -890,7 +693,7 @@ priv fn lzd_tail(data: [u8], mut d: LzDec) -> u64 {
     let mut_rep3: u64 = d.rep3
     let dict_start: u64 = d.dict_start
     let mut_produced: u64 = d.produced
-    let mut_w: u64 = d.buf.len()
+    let mut_w: u64 = d.fill
     let emitted: u64 = d.emitted
     let dict: u64 = d.dict_size
     let pos_mask: u64 = d.pos_mask
@@ -904,21 +707,13 @@ priv fn lzd_tail(data: [u8], mut d: LzDec) -> u64 {
     } else {
         compact_limit
     }
-    let mut_base: u64 = d.pos
-    if mut_base > end { return 2u64 }
-    let rem: u64 = end - mut_base
-    if rem > 64u64 { return 2u64 }
-    let tail: [u8; 128] = [0u8; 128]
-    let ti: u64 = 0u64
-    while ti < rem {
-        tail[ti] = data[mut_base + ti]
-        ti = ti + 1u64
-    }
-    let mut_loc: u64 = 0u64
-    let src: [u8] = tail
+    if stop_at > d.win.len() - LZD_SLACK { stop_at = d.win.len() - LZD_SLACK }
+    let w: [u8] = d.win.slice_mut(0u64, d.win.len())
+    let mut_loc: u64 = from
     let mut_status: u64 = 0u64
 
     while true {
+        if mut_loc > pause { mut_status = 3u64; break }
         if limited && !mut_limit_checked
                 && (mut_produced - base_produced) == known_size {
             if range < 0x01000000u32 {
@@ -926,7 +721,7 @@ priv fn lzd_tail(data: [u8], mut d: LzDec) -> u64 {
                 code = (code << 8u32) | src[mut_loc].to_u32()
                 mut_loc = mut_loc + 1u64
             }
-            if mut_base + mut_loc > end { mut_status = 2u64; break }
+            if mut_loc > end { mut_status = 2u64; break }
             if code == 0u32 { mut_status = 1u64; break }
             if !allow_eopm { mut_status = 2u64; break }
             mut_eopm_valid = true
@@ -938,43 +733,27 @@ priv fn lzd_tail(data: [u8], mut d: LzDec) -> u64 {
             mut d.probs, mut_state * 16u64 + pos_state).to_u64()
         if is_match == 0u64 {
             let prev: u64 = if pd_now == 0u64 { 0u64 } else {
-                d.buf[mut_w - 1u64].to_u64()
+                w[mut_w - 1u64].to_u64()
             }
             let ctx: u64 = ((pd_now & lp_mask) << lc) + (prev >> (8u64 - lc))
-            let base: u64 = 1846u64 + ctx * 0x300u64
             let mut_byte: u8 = 0u8
             if mut_state < 7u64 {
                 mut_state = if mut_state <= 3u64 { 0u64 } else { mut_state - 3u64 }
-                let lsym: u64 = lzd_literal(src, mut mut_loc, mut range, mut code, mut d.probs, base)
+                let lsym: u64 = lzd_literal(src, mut mut_loc, mut range, mut code, mut d.lit[ctx & 15u64])
                 mut_byte = lsym.to_u8()
             } else {
                 if !(pd_now > mut_rep0 && dict > mut_rep0) { mut_status = 2u64; break }
                 mut_state = if mut_state <= 9u64 { mut_state - 3u64 } else { mut_state - 6u64 }
-                let match_byte: u64 = d.buf[mut_w - mut_rep0 - 1u64].to_u64()
-                let mut_mbyte: u64 = match_byte << 1u64
-                let mut_offset: u64 = 0x100u64
-                let mut_sym: u64 = 1u64
-                while mut_sym < 0x100u64 {
-                    let match_bit: u64 = mut_mbyte & mut_offset
-                    let idx: u64 = base + mut_offset + match_bit + mut_sym
-                    let bit: u64 = lzd_bit(src, mut mut_loc, mut range, mut code,
-                        mut d.probs, idx).to_u64()
-                    if bit == 0u64 {
-                        mut_offset = mut_offset & (0xFFFFFFFFFFFFFFFFu64 ^ match_bit)
-                    } else {
-                        mut_offset = mut_offset & match_bit
-                    }
-                    mut_sym = (mut_sym << 1u64) | bit
-                    mut_mbyte = mut_mbyte << 1u64
-                }
-                mut_byte = (mut_sym - 0x100u64).to_u8()
+                let match_byte: u64 = w[mut_w - mut_rep0 - 1u64].to_u64()
+                mut_byte = lzd_matched_literal(src, mut mut_loc, mut range, mut code,
+                    mut d.lit[ctx & 15u64], match_byte).to_u8()
             }
-            if mut_base + mut_loc > end { mut_status = 2u64; break }
+            if mut_loc > end { mut_status = 2u64; break }
             if limited && (mut_produced - base_produced) + 1u64 > known_size {
                 mut_status = 2u64
                 break
             }
-            std.buf.push(mut d.buf, mut_byte)
+            w[mut_w] = mut_byte
             mut_w = mut_w + 1u64
             mut_produced = mut_produced + 1u64
             if mut_w >= stop_at {
@@ -1031,7 +810,7 @@ priv fn lzd_tail(data: [u8], mut d: LzDec) -> u64 {
                     mut_rep0_new = mut_rep0_new + mut_align
                 }
             }
-            if mut_base + mut_loc > end { mut_status = 2u64; break }
+            if mut_loc > end { mut_status = 2u64; break }
             if mut_rep0_new == 0xFFFFFFFFu64 {
                 if !mut_eopm_valid { mut_status = 2u64; break }
                 if range < 0x01000000u32 {
@@ -1039,7 +818,7 @@ priv fn lzd_tail(data: [u8], mut d: LzDec) -> u64 {
                     code = (code << 8u32) | src[mut_loc].to_u32()
                     mut_loc = mut_loc + 1u64
                 }
-                if mut_base + mut_loc > end { mut_status = 2u64; break }
+                if mut_loc > end { mut_status = 2u64; break }
                 if code != 0u32 { mut_status = 2u64; break }
                 mut_status = 1u64
                 break
@@ -1053,7 +832,8 @@ priv fn lzd_tail(data: [u8], mut d: LzDec) -> u64 {
                 break
             }
             mut_rep0 = mut_rep0_new
-            mut_w = lzdec_copy_match(mut d.buf, mut_w, mut_rep0, len)
+            lzd_copy_match(mut w, mut_w, mut_rep0 + 1u64, len)
+            mut_w = mut_w + len
             mut_produced = mut_produced + len
             if mut_w >= stop_at {
                 mut_status = 0u64
@@ -1074,8 +854,9 @@ priv fn lzd_tail(data: [u8], mut d: LzDec) -> u64 {
                     mut_status = 2u64
                     break
                 }
-                if mut_base + mut_loc > end { mut_status = 2u64; break }
-                mut_w = lzdec_copy_match(mut d.buf, mut_w, mut_rep0, 1u64)
+                if mut_loc > end { mut_status = 2u64; break }
+                lzd_copy_match(mut w, mut_w, mut_rep0 + 1u64, 1u64)
+                mut_w = mut_w + 1u64
                 mut_produced = mut_produced + 1u64
                 if mut_w >= stop_at {
                     mut_status = 0u64
@@ -1110,22 +891,24 @@ priv fn lzd_tail(data: [u8], mut d: LzDec) -> u64 {
         mut_state = if mut_state < 7u64 { 8u64 } else { 11u64 }
         let mut_len: u64 = lzd_len(src, mut mut_loc, mut range, mut code,
             mut d.probs, 1332u64, pos_state)
-        if mut_base + mut_loc > end { mut_status = 2u64; break }
+        if mut_loc > end { mut_status = 2u64; break }
         if !(pd_now > mut_rep0 && dict > mut_rep0) { mut_status = 2u64; break }
         if limited && (mut_produced - base_produced) + mut_len > known_size {
             mut_status = 2u64
             break
         }
-        mut_w = lzdec_copy_match(mut d.buf, mut_w, mut_rep0, mut_len)
+        lzd_copy_match(mut w, mut_w, mut_rep0 + 1u64, mut_len)
+        mut_w = mut_w + mut_len
         mut_produced = mut_produced + mut_len
         if mut_w >= stop_at {
             mut_status = 0u64
             break
         }
     }
+    d.fill = mut_w
     d.range = range
     d.code = code
-    d.pos = mut_base + mut_loc
+    d.pos = d.pos + (mut_loc - from)
     d.state = mut_state
     d.rep0 = mut_rep0
     d.rep1 = mut_rep1
@@ -1190,8 +973,8 @@ priv fn lzma_alone_core(data: [u8], off: u64, max_out: u64) -> LzResult {
             }
         }
         if st == 2u64 { return fail }
-        dec.emitted = dec.buf.len()
-        if dec.buf.len() >= dec.compact_limit { lzdec_compact(mut dec) }
+        dec.emitted = dec.fill
+        if dec.fill >= dec.compact_limit { lzdec_compact(mut dec) }
     }
     fail
 }
@@ -2275,16 +2058,16 @@ priv fn lzx_stream_next(data: [u8], mut s: LzStream, flush_limit: u64) -> LzStre
                 let st: u64 = lzdec_run(data, mut s.dec)
                 if st == 2u64 { return lzx_step_fail(mut s) }
                 let start: u64 = s.dec.emitted
-                let endb: u64 = s.dec.buf.len()
+                let endb: u64 = s.dec.fill
                 if endb > start {
-                    let raw: [u8] = s.dec.buf.view_of()[start..endb]
+                    let raw: [u8] = s.dec.win.view_of()[start..endb]
                     s.xz_block_uncomp = s.xz_block_uncomp + (endb - start)
                     let produced: u64 = lzx_process_raw(mut s.xz_filters,
                         mut s.xz_check, raw, mut out)
                     s.out_len = s.out_len + produced
                 }
                 s.dec.emitted = endb
-                if s.dec.buf.len() >= s.dec.compact_limit {
+                if s.dec.fill >= s.dec.compact_limit {
                     lzdec_compact(mut s.dec)
                 }
                 if st == 1u64 {
@@ -2323,16 +2106,16 @@ priv fn lzx_stream_next(data: [u8], mut s: LzStream, flush_limit: u64) -> LzStre
             return lzx_step_fail(mut s)
         }
         let start: u64 = s.dec.emitted
-        let endb: u64 = s.dec.buf.len()
+        let endb: u64 = s.dec.fill
         if endb > start {
-            let raw: [u8] = s.dec.buf.view_of()[start..endb]
+            let raw: [u8] = s.dec.win.view_of()[start..endb]
             s.xz_block_uncomp = s.xz_block_uncomp + (endb - start)
             let produced: u64 = lzx_process_raw(mut s.xz_filters,
                 mut s.xz_check, raw, mut out)
             s.out_len = s.out_len + produced
         }
         s.dec.emitted = endb
-        if s.dec.buf.len() >= s.dec.compact_limit {
+        if s.dec.fill >= s.dec.compact_limit {
             lzdec_compact(mut s.dec)
         }
         s.xz_pos = s.xz_pos + sz
@@ -2367,13 +2150,13 @@ pub fn lzma_stream_next(data: [u8], mut s: LzStream, flush_limit: u64) -> LzStre
     s.dec.emit_granule = if flush_limit == 0u64 { 1u64 } else { flush_limit }
     let st: u64 = lzdec_run(data, mut s.dec)
     let start: u64 = s.dec.emitted
-    let endb: u64 = s.dec.buf.len()
+    let endb: u64 = s.dec.fill
     let chunk: Vec<u8> = Vec.with_capacity<u8>(if endb > start { endb - start } else { 0u64 })
     if endb > start {
-        chunk.push_bytes(s.dec.buf.view_of()[start..endb])
+        chunk.push_bytes(s.dec.win.view_of()[start..endb])
     }
     s.dec.emitted = endb
-    if s.dec.buf.len() >= s.dec.compact_limit {
+    if s.dec.fill >= s.dec.compact_limit {
         lzdec_compact(mut s.dec)
     }
     if st == 0u64 {
