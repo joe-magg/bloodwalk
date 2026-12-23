@@ -28,3 +28,4 @@ f2abae5ee9a89e0f1d16896a6aa4282d7e9b4c8e4301b743062b844fdc63b490	asus-rt-ac66u-3
 e631c57b46c34b6c0b8e0e7c7fc863a17beb21c2cb2a20f236b32f681be6e8b4	linksys-wrt110-1.0.04.010.bin	https://downloads.linksys.com/downloads/firmware/FW_WRT110_WRT100_1.0.04.010_EN_20080508.bin
 ec9b3311c752863e417da6f559ea8aed1010b62413ce4cabe8e64cac86472c9f	linksys-ea6350v3-3.1.10.191322.bin	https://downloads.linksys.com/downloads/firmware/FW_EA6350v3_3.1.10.191322_prod.img
 f06fe8c025148cec0ce770329f01f8306e4cf5a2986d0ccad2a75422ed75be0d	linksys-ea7500v2-2.0.8.194281.bin	https://downloads.linksys.com/support/assets/firmware/FW_EA7500v2_2.0.8.194281_prod.img
+288824cb649fe2902d2b84695f456ac28673d5922b1edf69b4186db1f02c3c44	avm-fritzbox-7360v2-06.88-kernel.bin	https://download.avm.de/fritzbox/fritzbox-7360-v2/deutschland/fritz.os/FRITZ.Box_Fon_WLAN_7360-06.88.image	./var/tmp/kernel.image

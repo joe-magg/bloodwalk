@@ -48,17 +48,21 @@ store = Store(os.path.expanduser("~/.cache/bloodwalk-tests/results.sqlite"))
 
 
 def run(argv, cwd, timeout):
-    """Completed process, or None on timeout. Kills the whole process group, so
-    extraction tools do not outlive a run."""
+    """Completed process, or None on timeout. Kills the whole process group
+    either way: upstream can exit while a tool it started still runs."""
     p = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.PIPE, start_new_session=True)
     try:
         _, err = p.communicate(timeout=timeout)
         return subprocess.CompletedProcess(argv, p.returncode, b"", err)
     except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
-        p.communicate()
         return None
+    finally:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.communicate()
 
 
 def lost(p):

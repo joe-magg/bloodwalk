@@ -1,6 +1,7 @@
 #!/bin/bash
 # Download the real files listed in tests/downloads.txt into $BW_SAMPLES/vendor.
-# Each line: SHA256 FILE URL [MEMBER], where MEMBER is the file to keep from a zip.
+# Each line: SHA256 FILE URL [MEMBER], where MEMBER is the file to keep from a
+# zip or tar archive.
 # URLs ending in .uu are decoded.
 # They belong to their vendors: keep them out of the repository.
 cd "$(dirname "$0")" && . ../env.sh
@@ -13,7 +14,9 @@ grep -v '^#' downloads.txt | while IFS=$'\t' read -r sha file url member; do
 for l in open(sys.argv[1], "rb").read().split(b"\n")[1:]:
     if l.strip() == b"end": break
     sys.stdout.buffer.write(binascii.a2b_uu(l))' "$d/got" > "$d/m" && mv "$d/m" "$d/got"
-        [ -n "$member" ] && unzip -p "$d/got" "$member" > "$d/m" && mv "$d/m" "$d/got"
+        if [ -n "$member" ]; then
+            { unzip -p "$d/got" "$member" || tar -xOf "$d/got" "$member"; } > "$d/m" 2>/dev/null && mv "$d/m" "$d/got"
+        fi
         if echo "$sha  $d/got" | sha256sum -c --quiet 2>/dev/null; then mv "$d/got" "$out/$file" && echo "got $file"
         else echo "CHANGED $file"; fi
     else echo "FAILED $file"; fi
