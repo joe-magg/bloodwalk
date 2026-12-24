@@ -1,7 +1,8 @@
 # bloodwalk
 
-Finds the files hidden inside firmware and other binary images, and extracts them.
-It is [Binwalk](https://github.com/ReFirmLabs/binwalk) 3.1.0 rewritten in
+Rewrite of Binwalk firmware analysis tool in Blood.
+
+Current release is [Binwalk](https://github.com/ReFirmLabs/binwalk) 3.1.0 rewritten in
 [Blood](https://github.com/anomalyco/blood), with the same options and results. On
 real firmware it is usually more than twice as fast, and it needs less memory.
 
@@ -10,6 +11,8 @@ real firmware it is usually more than twice as fast, and it needs less memory.
     bloodwalk -l log.json firmware.bin     # JSON log
     bloodwalk -E firmware.bin              # entropy graph
     bloodwalk -L                           # supported formats
+
+**This is an experimental release in a new programming language in early pre-alpha. It may crash or produce incorrect results. Keep original files unchanged and verify important output.**
 
 ## Install
 
@@ -50,25 +53,15 @@ Time, and highest memory use of any file in the test:
 | Scan a 6 MB LZMA file | **0.30 s**, 19 MB | 0.25 s, 22 MB |
 | Scan a 2 MB LZMA kernel | **0.10 s**, 13 MB | 0.09 s, 18 MB |
 
-**Where bloodwalk is slower:** scanning LZMA data, by up to 20%. Firmware that is
+*Ryzen 7 3700X, selection of 33 real firmware files, small test files synthetically generated (some damaged on purpose). Large files and images scored as median of 3 runs, small files ran once. Extraction time includes external tools for both. 10 damaged files are left out, because Binwalk crashed on them or was stopped after 20 seconds. bloodwalk finished all of them.*
+
+**Where bloodwalk is slower:** scanning LZMA data, by about 20%. Firmware that is
 mostly LZMA scans at about the same speed in both; one of the 33 images took 9%
 longer. Of the small test files, 2 took slightly longer to scan and 8 to extract,
 mostly UBI and JFFS2 images, by at most 20 ms.
 
-**About these numbers:**
-
-- They come from one computer (Ryzen 7 3700X, Fedora 44) and from files that we
-  chose. Yours will differ.
-- The images are real firmware, but most of the small files were made to test
-  bloodwalk, and many are damaged on purpose.
-- Extraction time includes the external tools, which are the same for both and
-  usually take most of it. Memory does not include them.
-- 10 damaged files are left out, because Binwalk crashed on them or was stopped after
-  20 seconds. bloodwalk finished all of them.
-- Images and large files are the median of 3 runs. Small files ran once.
-
 `tests/bench` makes these measurements, except those of 1 GB files. The results for
-each file are in `tests/bench-results`.
+each file are in `tests/bench-results`. Additional tests, benchmarking, and reproduction of listed scores are welcomed.
 
 ## More
 
