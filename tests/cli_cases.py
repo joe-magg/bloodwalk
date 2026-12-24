@@ -5,13 +5,15 @@ import harness as H
 C = os.path.join(H.SAMPLES, "corpus")
 GZ, ZIP, TAR, ELF, PNG = (os.path.join(C, n) for n in ("gzip.gz", "zipdeflate.zip", "tarball.tar", "elf_sysbin.bin", "png.png"))
 
-# Arguments, then the exit codes (bloodwalk, oracle) when they differ on purpose.
+# Arguments whose output, files and exit code must be the same.
 SAME = [
     ([ZIP],), ([ELF],), (["-Me", ELF],), (["-e", PNG],), (["-e", "-C", "out", GZ],), (["-q", GZ],), (["-q", "-l", "-", GZ],),
     ([GZ, "-y", "GZIP"],), ([GZ, "-x", "gzip,zip"],), (["-a", GZ],), (["-t4", GZ],), (["--", GZ],),
     (["-L"],), (["-qL"],), (["-E", GZ],), (["-eM", ZIP],), (["--search-all", "--quiet", GZ],),
     (["--bad", GZ],), (["--carve", GZ],), (["--stdin"],), (["-E", "--png", "x", GZ],), (["-x", "a", "-y", "b", GZ],), (["-eE", GZ],), (["-q", "-q", GZ],), ([GZ, ZIP],),
-    (["-t", "0", GZ], 2, 101), ([], 2, 101), (["-y", "gzip", GZ], 2, 101), (["nonexistent"], 1, 0),
+    (["-t", "0", GZ],), ([],), (["-y", "gzip", GZ],), (["nonexistent"],), (["-e", "nonexistent"],), (["-E", "nonexistent"],), (["/etc"],),
+    (["-l", "/nonexistent/x", GZ],), (["-e", "-C", "/proc/x", GZ],), (["-e", "-t", "0", GZ],), (["-E", "-t", "0", GZ],), (["-L", "-t", "0"],),
+    (["-t", "x", GZ],), (["-l"],), (["-E", "-l", "/nonexistent/x", GZ],),
 ]
 
 
@@ -29,18 +31,28 @@ def once(tool, args, env):
         shutil.rmtree(d, ignore_errors=True)
 
 
-def same(tool, args, env, codes):
+def same(tool, args, env):
     mine = once(tool, args, env)
-    if codes and mine[0] != codes[0]:
-        return "FAIL", [f"  exit {mine[0]}, expected {codes[0]}"]
     if mine[0] and not mine[3]:
         return "FAIL", ["  failed without a message on stderr"]
     for _ in range(8):  # the oracle can lose results
         ref = once(H.REF, args, env)
-        if mine[1:3] == ref[1:3] and (codes or mine[0] == ref[0]):
+        if mine[:3] == ref[:3]:
             return "ok", []
     return "DIFF", [f"  exit {ref[0]} vs {mine[0]}", f"  files ref={ref[2]} mine={mine[2]}"] + [
         f"  {x!r} vs {y!r}" for x, y in zip(ref[1].splitlines(), mine[1].splitlines()) if x != y]
+
+
+def same_twice(tool, args):
+    """The exit code when the output of an earlier run is in the way."""
+    def second(t):
+        d = tempfile.mkdtemp(prefix="bwt-")
+        try:
+            return [subprocess.run([t, "-q", *args], cwd=d, capture_output=True, timeout=30).returncode for _ in range(2)]
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+    mine, ref = second(tool), second(H.REF)
+    return ("ok", []) if mine == ref else ("DIFF", [f"  exits {ref} vs {mine}"])
 
 
 def log_text(tool, args, script=None):
@@ -88,12 +100,14 @@ def threads(tool):
 
 
 def cases(tool):
-    for args, *codes in SAME:
-        yield " ".join(os.path.basename(x) for x in args) or "(no arguments)", lambda a=args, c=codes: same(tool, a, {}, c)
+    for args, in SAME:
+        yield " ".join(os.path.basename(x) for x in args) or "(no arguments)", lambda a=args: same(tool, a, {})
     for args in ([ELF], ["-e", ELF], ["-L"]):
-        yield "in color: " + os.path.basename(args[-1]), lambda a=args: same(tool, a, {"CLICOLOR_FORCE": "1"}, [])
+        yield "in color: " + os.path.basename(args[-1]), lambda a=args: same(tool, a, {"CLICOLOR_FORCE": "1"})
     for args in ([ZIP], ["-e", ZIP], ["-e", PNG], ["-E", ELF]):
         yield "log of " + " ".join(os.path.basename(x) for x in args), lambda a=args: same_log(tool, a)
+    for args in (["-e", GZ], ["-E", GZ]):
+        yield "twice: " + args[0], lambda a=args: same_twice(tool, a)
     yield "recursive log is valid JSON", lambda: recursive_log(tool)
     yield "names that are not UTF-8", lambda: unreadable(tool)
     yield "any number of threads", lambda: threads(tool)

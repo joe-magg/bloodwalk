@@ -14,8 +14,8 @@ pub struct Options {
     list: bool = false
     extract: bool = false
     matryoshka: bool = false
-    /// 0 = pick automatically.
-    threads: u64 = 0u64
+    /// None = pick automatically.
+    threads: Option<u64> = .None
     directory: str = "extractions"
     log_file: str = ""
     exclude: Vec<str> = Vec.new<str>()
@@ -69,8 +69,7 @@ priv fn apply_option(mut o: Options, name: str, values: [str]) -> str {
                 std.Overflow { .. } => .None,
             }
             let .Some(count) = n else { return "error: invalid value '${values[0u64]}' for '--threads <THREADS>'" }
-            if count == 0u64 { return "error: No available worker threads!" }
-            o.threads = count
+            o.threads = .Some(count)
         },
         _ => return "error: unexpected argument '--${name}' found",
     }
@@ -152,9 +151,5 @@ pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
         return .Err("error: the argument '--include' cannot be used with '--exclude'")
     }
     if o.entropy && o.extract { return .Err("error: the argument '--entropy' cannot be used with '--extract'") }
-    if !o.list && o.file_name.len() == 0u64 {
-        let hint: str = if o.include.len() + o.exclude.len() > 0u64 { " (--include/--exclude take every argument that follows; put the file first)" } else { "" }
-        return .Err("error: No target file name specified! Try --help.${hint}")
-    }
     .Ok(o)
 }

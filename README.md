@@ -10,7 +10,7 @@ firmware and other binary blobs, and optionally extracts them.
     bloodwalk -E firmware.bin              # entropy graph
     bloodwalk -L                           # supported signatures
 
-Options match Binwalk 3.1.0. As upstream, many formats are extracted by external
+Options match Binwalk 3.1.0. Like Binwalk, it extracts many formats with external
 tools (`7z`, `tar`, `sasquatch`, `dtc`, ...); `-L` shows which. A format whose
 tool is missing is still identified, but its extraction fails.
 
@@ -75,18 +75,33 @@ changes affect (`tests/t`), or in full (`tests/t --all`). It needs:
 
 ## Differences from Binwalk 3.1.0
 
-- Output does not depend on timing: results print breadth first whatever
-  `--threads` says, and ties between equal hits are always broken the same way.
-  Upstream can also exit before collecting its last result; this does not.
-- The JSON log is always valid; upstream's is malformed after the second entry.
-- Files that make upstream loop forever or overflow its stack are handled or
-  rejected.
-- An unreadable target exits 1 (upstream 0), and bad arguments exit 2.
-- RomFS symlinks that point outside the image are kept inside the extracted
-  files; upstream's then contain the path of the output directory.
-- The entropy graph has no text and is not rounded to whole bits.
-- Large files are memory mapped instead of read, so memory use stays small. The
-  file must not be truncated while it is being scanned.
+bloodwalk recognises the same files, takes the same options and returns the same
+exit codes as Binwalk 3.1.0. It differs where Binwalk 3.1.0 has a bug, and in two
+other ways.
+
+Bugs that bloodwalk does not have:
+
+| | Binwalk 3.1.0 | bloodwalk |
+|---|---|---|
+| Order of results | can change from run to run | always the same |
+| Two equally good matches in one place | picks one at random | always picks the same one |
+| Recursive extraction (`-M`) | can miss some files | reports everything |
+| JSON log of more than one file | is not valid JSON | is always valid |
+| JSON log file that already exists | is added to, giving invalid JSON | is replaced |
+| Some damaged files | runs forever or crashes | skips or rejects them |
+| RomFS links pointing outside the image | contain the path of your output folder | stay inside the extracted files |
+
+Other differences:
+
+- **Entropy graph:** it has no title or axis labels, and shows exact values where
+  Binwalk 3.1.0 rounds them to whole numbers.
+- **Memory:** large files are not loaded into memory. bloodwalk uses much less of
+  it, but crashes if a file is cut short while it is being scanned.
+
+Binwalk 3.1.0 is from October 2024 and is still its latest release. The Binwalk
+developers have since fixed some of these bugs in their unreleased code, including
+the JSON log and some of the endless loops. A future version of bloodwalk may
+follow a newer Binwalk release.
 
 ## License
 

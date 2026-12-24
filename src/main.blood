@@ -4,7 +4,6 @@
 /// Deviations from 3.1.0:
 /// - Results are printed breadth first, whichever worker finishes first, so
 ///   output does not depend on timing or `--threads`.
-/// - A target file that cannot be read exits 1 instead of 0.
 namespace bloodwalk
 
 pub fn emit(text: str) needs { std.sys.Stdio } {
@@ -765,32 +764,31 @@ priv fn run_entropy(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if !o.quiet { emit("Calculating file entropy...") }
     let .Some(data) = read_input(o.file_name.clone()) else {
         eemit("error: failed to read ${o.file_name}\n")
-        return 1u8
+        return EXIT_PANIC
     }
     defer close_input(move data)
     let png: str = "${path_basename(o.file_name)}.png"
     // Like upstream, never overwrite.
     if std.sys.Fs.exists(png.clone()) ?? true {
         eemit("error: cannot create entropy graph ${png}: file exists\n")
-        return 1u8
+        return EXIT_PANIC
     }
     let blocks: Vec<BlockEntropy> = entropy_blocks(data)
     if !entropy_png(data.len(), blocks.view_of(), png.clone()) {
         eemit("error: failed to write entropy graph ${png}\n")
-        return 1u8
+        return EXIT_PANIC
     }
-    let logged: bool = write_log(o, [entropy_json(png, blocks.view_of())])
+    write_log(o, [entropy_json(png, blocks.view_of())])
     if !o.quiet { emit("entropy graph saved to: ${png}\n") }
-    if logged { 0u8 } else { 1u8 }
+    0u8
 }
 
-/// Write the JSON log if one was requested; false if that failed.
-priv fn write_log(o: Options, entries: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    if o.log_file.len() == 0u64 { return true }
-    let text: str = json_log(entries)
-    if write_user_file(o.log_file.clone(), std.bytes.of_str(text).view_of()) { return true }
+/// Write the JSON log if one was requested. Like upstream, failing to is
+/// reported but does not change the exit code.
+priv fn write_log(o: Options, entries: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } {
+    if o.log_file.len() == 0u64 { return }
+    if write_user_file(o.log_file.clone(), std.bytes.of_str(json_log(entries)).view_of()) { return }
     eemit("error: failed to write log ${o.log_file}\n")
-    false
 }
 
 priv fn new_ids(n: u64) -> Vec<str> needs { std.sys.Random } {
@@ -896,7 +894,7 @@ priv fn analyze_all(state: ScanState, o: Options, sources: [str], files: [str]) 
     // Each worker holds a file and decoder windows in memory. A few large files
     // gain nothing beyond four workers; many small ones do.
     let width: u64 = std.tasks.Tasks.width()
-    let limit: u64 = if o.threads > 0u64 { o.threads } else if files.len() < 64u64 && width > 4u64 { 4u64 } else { width }
+    let limit: u64 = if o.threads is .Some(n) { n } else if files.len() < 64u64 && width > 4u64 { 4u64 } else { width }
     let jobs: u64 = if files.len() < limit { limit / files.len() } else { 1u64 }
     let next: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
     in_order<Analysis>(std.tasks.par_map(workers(files.len(), limit).view_of()) { _w =>
@@ -910,6 +908,9 @@ priv fn analyze_all(state: ScanState, o: Options, sources: [str], files: [str]) 
     })
 }
 
+/// What upstream exits with where it gives up by panicking.
+priv const EXIT_PANIC: u8 = 101u8
+
 pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
     let timer: std.time.Timer = std.time.Timer.start()
     let width: u64 = detect_terminal_width()
@@ -917,6 +918,11 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
     if o.list {
         if !o.quiet { emit(signature_list_text(width, color)) }
         return 0u8
+    }
+    if o.file_name.len() == 0u64 {
+        let hint: str = if o.include.len() + o.exclude.len() > 0u64 { " (--include/--exclude take every argument that follows; put the file first)" } else { "" }
+        eemit("error: No target file name specified! Try --help.${hint}\n")
+        return EXIT_PANIC
     }
     if o.entropy { return run_entropy(o) }
 
@@ -926,13 +932,17 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
         let dir: str = display_file_path(o.directory.clone())
         let .Some(base) = init_extraction_directory(dir, input_path.clone()) else {
             eemit("error: failed to initialize extraction directory ${o.directory}: it is not writable or already has results for this file\n")
-            return 1u8
+            return EXIT_PANIC
         }
         top_path = base
     }
 
+    if o.threads == .Some(0u64) {
+        eemit("error: No available worker threads!\n")
+        return EXIT_PANIC
+    }
+
     let state: ScanState = scan_state_new(o.include.view_of(), o.exclude.view_of(), o.search_all)
-    let status: u8 = 0u8
     let log: Vec<str> = Vec.new<str>()
     let queue: Vec<str> = Vec.new<str>()
     queue.push(top_path)
@@ -951,7 +961,6 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
             let statuses: [HitExtraction] = results[i].statuses.view_of()
             if !results[i].readable {
                 eemit("error: failed to read ${sources[i]}\n")
-                if first { status = 1u8 }
             }
             if o.log_file.len() > 0u64 {
                 log.push(analysis_json(file_path, hits, statuses, new_ids(hits.len()).view_of()))
@@ -969,14 +978,14 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
         }
     }
 
-    if !write_log(o, log) { status = 1u8 }
+    write_log(o, log)
     if o.extract && std.sys.Env.var("BINWALK_RM_EXTRACTION_SYMLINK") is .Some(_) {
         let _ = try { std.sys.Fs.remove(queue[0u64].clone())? } catch { std.sys.IoError { .. } => {} }
     }
     if !o.quiet {
         emit("${format_stats_line(timer.elapsed_ms(), file_count, state.signature_count, state.patterns.len())}\n")
     }
-    status
+    0u8
 }
 
 pub fn main() -> u8 {
