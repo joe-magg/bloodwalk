@@ -54,10 +54,16 @@ priv fn external_command(tool: ExternalTool, name: str, data: [u8], off: u64) ->
     tool.command.clone()
 }
 
+pub struct ToolOutcome {
+    ok: bool = false
+    /// The command, if it could not be started: most likely it is not installed.
+    not_run: str = ""
+}
+
 /// Carve `data[off .. off + size]` into `outdir`, run the tool on it there, and
 /// delete the carved file. `file_path` is the file `data` was read from; when
 /// the hit spans all of it, a symlink stands in for the carved copy.
-pub fn run_external(tool: ExternalTool, name: str, input: std.ReadMap, file_path: str, off: u64, size: u64, outdir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+pub fn run_external(tool: ExternalTool, name: str, input: std.ReadMap, file_path: str, off: u64, size: u64, outdir: str) -> ToolOutcome needs { std.sys.Fs, std.sys.Process } {
     let data: [u8] = input.view_of()
     let carved_name: str = "${name}_${std.text.fmt_hex_u64_upper(off, 0u64)}.${tool.extension}"
     let carved: str = "${outdir}/${carved_name}"
@@ -69,16 +75,15 @@ pub fn run_external(tool: ExternalTool, name: str, input: std.ReadMap, file_path
     } else {
         carve_input(outdir, carved_name, input, off, size)
     }
-    if !placed { return false }
+    if !placed { return ToolOutcome {} }
 
     let argv: Vec<str> = Vec.new<str>()
-    argv.push(external_command(tool, name, data, off))
+    let command: str = external_command(tool, name, data, off)
+    argv.push(command.clone())
     for a in tool.args.view_of() { argv.push(if a == CARVED { carved.clone() } else { a.clone() }) }
     let r: ToolResult = run_tool_discard(argv, outdir, Vec.new<u8>())
     // Some tools consume their input, so failing to remove it is fine.
     let _ = try { std.sys.Fs.remove(carved)? } catch { std.sys.IoError { .. } => {} }
-    if !r.ran { return false }
-    if r.code == 0u64 { return true }
-    for c in tool.exit_codes.view_of() { if c == r.code { return true } }
-    false
+    if !r.ran { return ToolOutcome { not_run: command } }
+    ToolOutcome { ok: r.code == 0u64 || tool.exit_codes.any() { c => c == r.code } }
 }

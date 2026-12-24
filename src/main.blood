@@ -6,8 +6,15 @@
 ///   output does not depend on timing or `--threads`.
 namespace bloodwalk
 
-pub fn emit(text: str) needs { std.sys.Stdio } {
-    let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(text))? } catch { std.sys.IoError { .. } => {} }
+/// Write to standard output; false if that fails (full disk, closed pipe), in
+/// which case the caller gives up with `no_output`, as upstream does.
+pub fn emit(text: str) -> bool needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out(std.bytes.of_str(text))?; true } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn no_output(code: u8) -> u8 needs { std.sys.Stdio } {
+    eemit("error: failed to write to standard output\n")
+    code
 }
 
 pub fn eemit(text: str) needs { std.sys.Stdio } {
@@ -478,7 +485,9 @@ priv fn attempt_extraction(input: std.ReadMap, file_path: str, hit: Hit, size: u
     if !make_dir_under(outdir, "") { return result }
     match external_tool(hit.name) {
         .Some(tool) => {
-            result.success = run_external(tool, hit.name, input, file_path, hit.offset, size, outdir)
+            let outcome: ToolOutcome = run_external(tool, hit.name, input, file_path, hit.offset, size, outdir)
+            result.success = outcome.ok
+            result.not_run = outcome.not_run.clone()
             result.extractor = tool.command.clone()
             result.do_not_recurse = tool.do_not_recurse
         },
@@ -761,7 +770,7 @@ priv fn read_input(path: str) -> Option<std.ReadMap> needs { std.sys.Fs } {
 
 /// `-E`: plot the file's entropy and log the blocks.
 priv fn run_entropy(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
-    if !o.quiet { emit("Calculating file entropy...") }
+    if !o.quiet && !emit("Calculating file entropy...") { return no_output(EXIT_PANIC) }
     let .Some(data) = read_input(o.file_name.clone()) else {
         eemit("error: failed to read ${o.file_name}\n")
         return EXIT_PANIC
@@ -779,7 +788,7 @@ priv fn run_entropy(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         return EXIT_PANIC
     }
     write_log(o, [entropy_json(png, blocks.view_of())])
-    if !o.quiet { emit("entropy graph saved to: ${png}\n") }
+    if !o.quiet && !emit("entropy graph saved to: ${png}\n") { return no_output(EXIT_PANIC) }
     0u8
 }
 
@@ -910,13 +919,15 @@ priv fn analyze_all(state: ScanState, o: Options, sources: [str], files: [str]) 
 
 /// What upstream exits with where it gives up by panicking.
 priv const EXIT_PANIC: u8 = 101u8
+/// The same, once it has started on the files.
+priv const EXIT_WORKING: u8 = 255u8
 
 pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
     let timer: std.time.Timer = std.time.Timer.start()
     let width: u64 = detect_terminal_width()
     let color: bool = detect_use_color()
     if o.list {
-        if !o.quiet { emit(signature_list_text(width, color)) }
+        if !o.quiet && !emit(signature_list_text(width, color)) { return no_output(EXIT_PANIC) }
         return 0u8
     }
     if o.file_name.len() == 0u64 {
@@ -965,9 +976,12 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
             if o.log_file.len() > 0u64 {
                 log.push(analysis_json(file_path, hits, statuses, new_ids(hits.len()).view_of()))
             }
+            for st in statuses {
+                if st.not_run.len() > 0u64 { eemit("error: failed to run ${st.not_run}, needed to extract to ${st.output_dir}: is it installed?\n") }
+            }
             if hits.len() == 0u64 { continue }
             if !o.quiet && should_display(hits, statuses, first, o.verbose) {
-                emit(format_results_with_extractions(file_path, hits, statuses, width, color, o.extract))
+                if !emit(format_results_with_extractions(file_path, hits, statuses, width, color, o.extract)) { return no_output(EXIT_WORKING) }
             }
             if o.matryoshka {
                 for st in statuses {
@@ -983,16 +997,22 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
         let _ = try { std.sys.Fs.remove(queue[0u64].clone())? } catch { std.sys.IoError { .. } => {} }
     }
     if !o.quiet {
-        emit("${format_stats_line(timer.elapsed_ms(), file_count, state.signature_count, state.patterns.len())}\n")
+        if !emit("${format_stats_line(timer.elapsed_ms(), file_count, state.signature_count, state.patterns.len())}\n") { return no_output(EXIT_WORKING) }
     }
     0u8
 }
 
 pub fn main() -> u8 {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.os.Libc, std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks } {
+        for a in std.os.args_bytes().view_of() {
+            if !std.path.OsPath.from_bytes(a.view_of()).is_valid_utf8() {
+                eemit("error: invalid UTF-8 was detected in one or more arguments\n")
+                return 2u8
+            }
+        }
         match parse_args(std.os.args()) {
-            .Err("help") => { emit(HELP); 0u8 }
-            .Err("version") => { emit("${VERSION}\n"); 0u8 }
+            .Err("help") => { let _ = emit(HELP); 0u8 }
+            .Err("version") => { let _ = emit("${VERSION}\n"); 0u8 }
             .Err(msg) => { eemit("${msg}\n"); 2u8 }
             .Ok(o) => run(o),
         }

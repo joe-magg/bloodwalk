@@ -13,7 +13,7 @@ SAME = [
     (["--bad", GZ],), (["--carve", GZ],), (["--stdin"],), (["-E", "--png", "x", GZ],), (["-x", "a", "-y", "b", GZ],), (["-eE", GZ],), (["-q", "-q", GZ],), ([GZ, ZIP],),
     (["-t", "0", GZ],), ([],), (["-y", "gzip", GZ],), (["nonexistent"],), (["-e", "nonexistent"],), (["-E", "nonexistent"],), (["/etc"],),
     (["-l", "/nonexistent/x", GZ],), (["-e", "-C", "/proc/x", GZ],), (["-e", "-t", "0", GZ],), (["-E", "-t", "0", GZ],), (["-L", "-t", "0"],),
-    (["-t", "x", GZ],), (["-l"],), (["-E", "-l", "/nonexistent/x", GZ],),
+    ([GZ, "-y", ""],), ([GZ, "-y", "gzip,"],), ([GZ, "-x", ""],), ([b"\xff.gz"],), (["-t", "x", GZ],), (["-l"],), (["-E", "-l", "/nonexistent/x", GZ],),
 ]
 
 
@@ -24,7 +24,7 @@ def once(tool, args, env):
         p = subprocess.run([tool, *args], cwd=d, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, env={**os.environ, **env})
         files = sorted(os.path.relpath(os.path.join(r, n), d) for r, ds, fs in os.walk(d) for n in ds + fs)
         out = re.sub(r"in [\d.]+ (milli)?seconds", "in TIME", p.stdout).replace(d, "<dir>")
-        if any("M" in x for x in args if x.startswith("-")):
+        if any("M" in x for x in map(os.fsdecode, args) if x.startswith("-")):
             out = re.sub(r"Analyzed \d+ files?", "Analyzed N", out)  # the oracle miscounts
         return p.returncode, out, files, p.stderr
     finally:
@@ -53,6 +53,19 @@ def same_twice(tool, args):
             shutil.rmtree(d, ignore_errors=True)
     mine, ref = second(tool), second(H.REF)
     return ("ok", []) if mine == ref else ("DIFF", [f"  exits {ref} vs {mine}"])
+
+
+def full(tool, args):
+    """The exit code when the output cannot be written."""
+    d = tempfile.mkdtemp(prefix="bwt-")
+    try:
+        with open("/dev/full", "wb") as out:
+            mine, ref = (subprocess.run([t, *args], cwd=os.path.join(d), stdout=out, stderr=subprocess.PIPE, timeout=30) for t in (tool, H.REF))
+        if not args[0].startswith("-L") and mine.returncode == 0 or bool(mine.stderr) != bool(ref.stderr):
+            return "FAIL", ["  lost its output without saying so"]
+        return ("ok", []) if mine.returncode == ref.returncode else ("DIFF", [f"  exit {ref.returncode} vs {mine.returncode}"])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def log_text(tool, args, script=None):
@@ -91,6 +104,13 @@ def unreadable(tool):
     return "DIFF", [f"  {names(H.REF)} vs {mine}"]
 
 
+def missing_tool(tool):
+    """A tool that is not installed is named, as upstream does."""
+    code, out, files, err = once(tool, ["-e", ZIP], {"PATH": "/nonexistent"})
+    good = "7z" in err and once(H.REF, ["-e", ZIP], {"PATH": "/nonexistent"})[:3] == (code, out, files)
+    return ("ok", []) if good else ("FAIL", [f"  {err!r}"])
+
+
 def threads(tool):
     """Output and extracted files must not depend on the number of threads."""
     fw = sorted(os.listdir(os.path.join(H.SAMPLES, "firmware")))[0]
@@ -101,13 +121,16 @@ def threads(tool):
 
 def cases(tool):
     for args, in SAME:
-        yield " ".join(os.path.basename(x) for x in args) or "(no arguments)", lambda a=args: same(tool, a, {})
+        yield " ".join(ascii(os.fsdecode(os.path.basename(x)))[1:-1] for x in args) or "(no arguments)", lambda a=args: same(tool, a, {})
     for args in ([ELF], ["-e", ELF], ["-L"]):
         yield "in color: " + os.path.basename(args[-1]), lambda a=args: same(tool, a, {"CLICOLOR_FORCE": "1"})
     for args in ([ZIP], ["-e", ZIP], ["-e", PNG], ["-E", ELF]):
         yield "log of " + " ".join(os.path.basename(x) for x in args), lambda a=args: same_log(tool, a)
     for args in (["-e", GZ], ["-E", GZ]):
         yield "twice: " + args[0], lambda a=args: same_twice(tool, a)
+    for args in (["-L"], [GZ], ["nonexistent"]):
+        yield "full disk: " + os.path.basename(args[0]), lambda a=args: full(tool, a)
     yield "recursive log is valid JSON", lambda: recursive_log(tool)
     yield "names that are not UTF-8", lambda: unreadable(tool)
+    yield "missing tool", lambda: missing_tool(tool)
     yield "any number of threads", lambda: threads(tool)

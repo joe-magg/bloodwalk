@@ -95,16 +95,16 @@ test "run_external carves the hit, honors exit codes and removes the carved file
         defer close_input(move data)
         let none: Vec<u64> = Vec.new<u64>()
 
-        assert run_external(extg_tool("cat \"$1\" > copy", none.clone()), "zip", data, "/nope", 2u64, 5u64, dir.clone())
+        assert run_external(extg_tool("cat \"$1\" > copy", none.clone()), "zip", data, "/nope", 2u64, 5u64, dir.clone()).ok
         assert std.sys.Fs.read_text("${dir}/copy")? == "HELLO"
         assert !(std.sys.Fs.exists("${dir}/zip_2.bin")?)
 
-        assert !run_external(extg_tool("exit 2", none.clone()), "zip", data, "/nope", 2u64, 5u64, dir.clone())
-        assert run_external(extg_tool("exit 2", [2u64]), "zip", data, "/nope", 2u64, 5u64, dir.clone())
+        assert !run_external(extg_tool("exit 2", none.clone()), "zip", data, "/nope", 2u64, 5u64, dir.clone()).ok
+        assert run_external(extg_tool("exit 2", [2u64]), "zip", data, "/nope", 2u64, 5u64, dir.clone()).ok
         let missing: ExternalTool = ExternalTool { command: "bw-no-such-tool", extension: "bin", args: ["%e"] }
-        assert !run_external(missing, "zip", data, "/nope", 2u64, 5u64, dir.clone())
+        assert run_external(missing, "zip", data, "/nope", 2u64, 5u64, dir.clone()).not_run == "bw-no-such-tool"
         // The carve must fit inside the data.
-        assert !run_external(extg_tool("exit 0", none), "zip", data, "/nope", 2u64, 50u64, dir)
+        assert !run_external(extg_tool("exit 0", none), "zip", data, "/nope", 2u64, 50u64, dir).ok
     }
 }
 

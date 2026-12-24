@@ -44,9 +44,8 @@ priv fn takes_value(name: str) -> bool {
 priv fn takes_many(name: str) -> bool { name == "exclude" || name == "include" }
 
 priv fn push_split(mut into: Vec<str>, text: str) {
-    for part in text.split(",") {
-        if part.len() > 0u64 { into.push(part.clone()) }
-    }
+    // An empty name is kept: as an --include it allows nothing, not everything.
+    for part in text.split(",") { into.push(part.clone()) }
 }
 
 /// Apply one option. Returns an error message, "" on success.
