@@ -95,11 +95,7 @@ priv fn parse_gzip_header(data: [u8], off: u64) -> Option<GzipInfo> {
 
 pub fn sig_gzip_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    let pat: Vec<u8> = Vec.new<u8>()
-    pat.push(0x1fu8)
-    pat.push(0x8bu8)
-    pat.push(0x08u8)
-    t.push(mk_magic("gzip", pat))
+    t.push(mk_magic("gzip", b"\x1F\x8B\x08".to_vec()))
     t
 }
 

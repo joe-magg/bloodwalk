@@ -1,21 +1,6 @@
-/// Internal JPEG carve extractor: port of binwalk 3.1.0 extractors/jpeg.rs.
-///
-/// Validation and sizing come from sig_jpeg_parse (get_jpeg_data_size).
-/// Output: `image.jpg`. `do_not_recurse` is true (upstream jpeg_extractor).
+/// Port of binwalk extractors/jpeg.rs: carves what `sig_jpeg_parse` measured.
 namespace bloodwalk
 
-pub fn ext_jpeg(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
-    let _ = size
-    let fail: ExtrResult = ExtrResult { success: false, size: 0u64, out_dir: outdir.clone(), do_not_recurse: true }
-
-    let hit_opt: Option<Hit> = sig_jpeg_parse(data, off)
-    let .Some(hit) = hit_opt else { return fail }
-    let jpeg_size: u64 = hit.size
-
-    if dry {
-        return ExtrResult { success: true, size: jpeg_size, out_dir: outdir.clone(), do_not_recurse: true }
-    }
-
-    let wrote: bool = carve_slice(outdir, "image.jpg", data, off, jpeg_size)
-    ExtrResult { success: wrote, size: jpeg_size, out_dir: outdir.clone(), do_not_recurse: true }
+pub fn ext_jpeg(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    carve_hit(sig_jpeg_parse(input, off), "image.jpg", input, outdir, true)
 }

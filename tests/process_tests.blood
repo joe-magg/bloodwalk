@@ -1,65 +1,24 @@
 /// Tests for the external tool runner (process.blood).
 namespace bloodwalk
 
-test "run_tool reports exit 0 for /bin/true" {
+test "run_tool reports how a tool ended, and whether it started" {
     provide { std.sys.SystemProcess } {
-        let empty: Vec<u8> = Vec.new<u8>()
-        let r: ToolResult = run_tool(["/bin/true"], "", empty)
-        assert r.ran
-        assert r.code == 0u64
-        assert r.stdout.len() == 0u64
+        assert run_tool(["true"], "") is .Some(std.sys.Exit.Code { code: 0 })
+        assert run_tool(["sh", "-c", "exit 3"], "") is .Some(std.sys.Exit.Code { code: 3 })
+        assert run_tool(["sh", "-c", "kill -9 $$$$"], "") is .Some(std.sys.Exit.Signal { number: 9 })
+        assert run_tool(["/definitely/not/a/real/tool-bloodwalk"], "") is .None
     }
 }
 
-test "run_tool reports exit 1 for /bin/false" {
-    provide { std.sys.SystemProcess } {
-        let empty: Vec<u8> = Vec.new<u8>()
-        let r: ToolResult = run_tool(["/bin/false"], "", empty)
-        assert r.ran
-        assert r.code == 1u64
-        assert r.stdout.len() == 0u64
-    }
-}
-
-test "run_tool reports ran=false for a missing executable" {
-    provide { std.sys.SystemProcess } {
-        let empty: Vec<u8> = Vec.new<u8>()
-        let r: ToolResult = run_tool(["/definitely/not/a/real/tool-bloodwalk"], "", empty)
-        assert !r.ran
-        assert r.code == 0u64
-        assert r.stdout.len() == 0u64
-    }
-}
-
-test "run_tool captures stdout bytes and feeds stdin" {
-    provide { std.sys.SystemProcess } {
-        let empty: Vec<u8> = Vec.new<u8>()
-        let r: ToolResult = run_tool(["/bin/echo", "hello"], "", empty)
-        assert r.ran
-        assert r.code == 0u64
-        let out: str = try {
-            std.bytes.to_str(r.stdout.view_of())?
-        } catch {
-            std.Malformed { .. } => "",
-        }
-        assert out == "hello\n"
-
-        let input: Vec<u8> = [0x41u8, 0x42u8]
-        let cat: ToolResult = run_tool(["/bin/cat"], "", input)
-        assert cat.ran
-        assert cat.code == 0u64
-        assert cat.stdout.len() == 2u64
-        assert cat.stdout[0u64] == 0x41u8
-        assert cat.stdout[1u64] == 0x42u8
-    }
-}
-
-test "run_tool_discard drops stdout" {
-    provide { std.sys.SystemProcess } {
-        let empty: Vec<u8> = Vec.new<u8>()
-        let r: ToolResult = run_tool_discard(["/bin/echo", "hidden"], "", empty)
-        assert r.ran
-        assert r.code == 0u64
-        assert r.stdout.len() == 0u64
+test "tools get no input, no open files, and our process group" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bw-tool")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir: str = std.r#test.TempDir.path(td)
+        let script: str = "cat > input; ls /proc/$$$$/fd > fds; ps -o pgid= -p $$$$ > mine; ps -o pgid= -p $$PPID > parent"
+        assert run_tool(["sh", "-c", script], dir.clone()) is .Some(std.sys.Exit.Code { code: 0 })
+        assert std.sys.Fs.read("${dir}/input")?.len() == 0u64
+        assert std.sys.Fs.read_text("${dir}/fds")? == "0\n1\n2\n"
+        assert std.sys.Fs.read_text("${dir}/mine")? == std.sys.Fs.read_text("${dir}/parent")?
     }
 }

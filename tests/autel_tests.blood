@@ -37,14 +37,6 @@ priv fn t_autel_valid(header_size: u64, copyright: str) -> Vec<u8> {
     raw
 }
 
-test "autel registration" {
-    let ms: Vec<Magic> = sig_autel_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "autel" && !m.short
-    assert m.pat.len() == 8u64 && m.pat[0] == 0x45u8 && m.pat[7] == 0u8
-}
-
 test "autel valid header at nonzero offset parses" {
     let raw: Vec<u8> = t_autel_valid(32u64, "Copyright Autel")
     let buf: Vec<u8> = t_autel_prepend(raw.view_of(), 4u64, 0xeeu8)

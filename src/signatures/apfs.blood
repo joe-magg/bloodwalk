@@ -23,13 +23,7 @@
 /// Confidence: CONFIDENCE_MEDIUM.
 namespace bloodwalk
 
-priv fn sig_apfs_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
-
-pub fn sig_apfs_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("apfs", sig_apfs_bytes([0x4eu8, 0x58u8, 0x53u8, 0x42u8])))
-    t
-}
+pub fn sig_apfs_magics() -> Vec<Magic> { [mk_magic("apfs", b"NXSB")] }
 
 @overflow(wrap)
 priv fn sig_apfs_mul(a: u64, b: u64) -> u64 {

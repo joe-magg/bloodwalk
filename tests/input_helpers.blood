@@ -7,50 +7,44 @@ fn parse_vec(name: str, data: Vec<u8>, off: u64) -> Option<Hit> {
     parse_sig(name, input, off)
 }
 
+/// `scan`, without building the automaton each time.
+fn scan_with(state: ScanState, data: [u8]) -> Vec<Hit> {
+    let input: std.ReadMap = std.ReadMap.from_vec(data.to_vec())
+    let hits: Vec<Hit> = scan_input(state, input)
+    close_input(move input)
+    hits
+}
+
 fn parse_slice(name: str, data: [u8], off: u64) -> Option<Hit> { parse_vec(name, data.to_vec(), off) }
 
-fn extract_vec(name: str, data: Vec<u8>, off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
-    let input: std.ReadMap = std.ReadMap.from_vec(data.clone())
-    defer close_input(move input)
-    if name == "trx" { ext_trx(input, off, size, outdir, dry) } else { ext_uimage(input, off, size, outdir, dry) }
-}
-
-fn extract_slice(name: str, data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
+fn extract_bytes(name: str, data: [u8], off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
     let input: std.ReadMap = std.ReadMap.from_vec(data.to_vec())
     defer close_input(move input)
-    match name {
-        "gzip" => ext_gzip(input, off, size, outdir, dry),
-        "zlib" => ext_zlib(input, off, size, outdir, dry),
-        "gpg" => ext_gpg(input, off, size, outdir, dry),
-        "bzip2" => ext_bzip2(input, off, size, outdir, dry),
-        "arcadyan" => ext_arcadyan(input, off, size, outdir, dry),
-        "xz" => ext_xz(input, off, size, outdir, dry),
-        _ => ext_lzma(input, off, size, outdir, dry),
-    }
+    extract_sig(name, input, off, outdir)
 }
 
-fn lzma_auto_decompress_vec(data: [u8], off: u64, max_out: u64) -> LzResult {
+fn lzma_auto_decompress_vec(data: [u8], off: u64) -> LzResult {
     let input: std.ReadMap = std.ReadMap.from_vec(data.to_vec())
     defer close_input(move input)
-    lzma_auto_decompress(input, off, max_out)
+    lzma_auto_decompress(input, off)
 }
 
-fn lzma_auto_decompress_count_vec(data: [u8], off: u64, max_out: u64) -> (bool, u64, u64) {
+fn lzma_auto_decompress_count_vec(data: [u8], off: u64) -> (bool, u64, u64) {
     let input: std.ReadMap = std.ReadMap.from_vec(data.to_vec())
     defer close_input(move input)
-    lzma_auto_decompress_count(input, off, max_out)
+    lzma_auto_decompress_count(input, off)
 }
 
-fn bzip2_decompress_vec(data: [u8], off: u64, max_out: u64) -> BzResult {
+fn bzip2_decompress_vec(data: [u8], off: u64) -> BzWhole {
     let input: std.ReadMap = std.ReadMap.from_vec(data.to_vec())
     defer close_input(move input)
-    bzip2_decompress(input, off, max_out)
+    bzip2_decompress(input, off)
 }
 
-fn bzip2_decompress_count_vec(data: [u8], off: u64, max_out: u64) -> (bool, u64, u64) {
+fn bzip2_decompress_count_vec(data: [u8], off: u64) -> (bool, u64, u64) {
     let input: std.ReadMap = std.ReadMap.from_vec(data.to_vec())
     defer close_input(move input)
-    bzip2_decompress_count(input, off, max_out)
+    bzip2_decompress_count(input, off)
 }
 
 fn entropy_blocks_vec(data: [u8]) -> Vec<BlockEntropy> {
@@ -62,5 +56,15 @@ fn entropy_blocks_vec(data: [u8]) -> Vec<BlockEntropy> {
 fn srec_parse_vec(data: [u8], off: u64) -> Option<Hit> {
     let input: std.ReadMap = std.ReadMap.from_vec(data.to_vec())
     defer close_input(move input)
-    sig_srec_parse(input, off)
+    let footer: NextFound = NextFound {}
+    sig_srec_parse(input, off, mut footer)
+}
+
+/// `scan_input` of data in memory: port of Binwalk::scan. `include`/`exclude` are signature
+/// name filters (empty include = all allowed).
+fn scan(data: [u8], include: [str], exclude: [str], search_all: bool) -> Vec<Hit> {
+    let input: std.ReadMap = std.ReadMap.from_vec(data.to_vec())
+    let hits: Vec<Hit> = scan_input(scan_state_new(include, exclude, search_all), input)
+    close_input(move input)
+    hits
 }

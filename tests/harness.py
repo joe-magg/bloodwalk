@@ -1,10 +1,11 @@
 """Running bloodwalk and the oracle (Binwalk 3.1.0), and remembering results.
 
 The oracle never changes, so its answers are kept in a database keyed by file
-content; a file that hangs or crashes it is asked about once, ever. Checks that
-passed are remembered per bloodwalk binary, so repeating a run is free.
+content; a file that hangs or crashes it is not asked about again. Checks that
+passed are remembered per bloodwalk binary and version of these scripts, so
+repeating a run is free. $BW_RESULTS names another database.
 """
-import collections, hashlib, json, os, pickle, shutil, signal, sqlite3, stat, subprocess, sys, tempfile, threading
+import collections, hashlib, json, os, pickle, shutil, signal, sqlite3, stat, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REF = os.environ.get("BW_REF", "/usr/bin/binwalk")
@@ -12,7 +13,8 @@ SAMPLES = os.path.realpath(os.environ.get("BW_SAMPLES", os.path.join(HERE, "../.
 FIELDS = ("offset", "size", "name", "confidence", "description", "always_display", "extraction_declined")
 HANG, CRASH = "HANG", "CRASH"
 HUGE = "huge"  # stands for the content of a file too large to hash
-MINE_TIMEOUT = 60
+TREE_LOG = "<log>"  # stands for a path: what the log says of each extraction
+MINE_TIMEOUT = 20
 
 
 def digest(path):
@@ -29,8 +31,10 @@ class Store:
     def __init__(self, path):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         self.lock = threading.Lock()
-        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self.db.execute("pragma journal_mode=wal")
+        # Other runs may use the same file; wait for them.
+        self.db = sqlite3.connect(path, timeout=120, check_same_thread=False, isolation_level=None)
+        if self.db.execute("pragma journal_mode").fetchone()[0] != "wal":
+            self.db.execute("pragma journal_mode=wal")
         self.db.execute("pragma synchronous=off")
         self.db.execute("create table if not exists kv (k text primary key, v blob)")
 
@@ -44,19 +48,63 @@ class Store:
             self.db.execute("insert or replace into kv values (?,?)", (repr(key), pickle.dumps(value)))
 
 
-store = Store(os.path.expanduser("~/.cache/bloodwalk-tests/results.sqlite"))
+RESULTS = os.environ.get("BW_RESULTS") or os.path.expanduser("~/.cache/bloodwalk-tests/results.sqlite")
+GENERATED = os.path.join(os.path.dirname(os.path.abspath(RESULTS)), "generated")
+store = Store(RESULTS)
+
+
+def generated(group):
+    """The directory of what tests/samples/GROUP.py writes. There is one for each
+    version of the script, as worktrees with different versions may run at once."""
+    script = os.path.join(HERE, "samples", group + ".py")
+    out = os.path.join(GENERATED, f"{group}-{digest(script)[:12]}")
+    if not os.path.isdir(out):
+        # Built aside: a script that fails halfway must not leave a partial set.
+        new = f"{out}.{os.getpid()}"
+        try:
+            subprocess.run([sys.executable, script, new], check=True, stdout=subprocess.DEVNULL, timeout=120)
+            os.rename(new, out)
+        except OSError:
+            if not os.path.isdir(out):  # else another run was faster
+                raise
+        finally:
+            shutil.rmtree(new, ignore_errors=True)
+        for name in os.listdir(GENERATED):
+            path = os.path.join(GENERATED, name)
+            if time.time() - os.stat(path).st_mtime > 30 * 86400:
+                shutil.rmtree(path, ignore_errors=True)
+    os.utime(out)
+    return out
+
+
+last = threading.local()  # .why: how this thread's last command ended
+
+
+def cpu_seconds(pid):
+    """CPU time used by all threads of a process, without its children."""
+    with open(f"/proc/{pid}/stat") as f:
+        fields = f.read().rpartition(")")[2].split()
+    return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
 
 
 def run(argv, cwd, timeout):
-    """Completed process, or None on timeout. Kills the whole process group
-    either way: upstream can exit while a tool it started still runs."""
+    """Completed process, or None if it hangs: it used `timeout` seconds of CPU
+    time itself, so that a busy machine does not count, or four times that went
+    by. Kills the whole process group either way: upstream can exit while a tool
+    it started still runs."""
     p = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.PIPE, start_new_session=True)
     try:
-        _, err = p.communicate(timeout=timeout)
+        end = time.monotonic() + 4 * timeout
+        while True:
+            try:
+                _, err = p.communicate(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                if cpu_seconds(p.pid) > timeout or time.monotonic() > end:
+                    return None
+        last.why = f"exit {p.returncode}, stderr: {err[:150].decode(errors='replace').strip()!r}"
         return subprocess.CompletedProcess(argv, p.returncode, b"", err)
-    except subprocess.TimeoutExpired:
-        return None
     finally:
         try:
             os.killpg(p.pid, signal.SIGKILL)
@@ -88,11 +136,13 @@ def scan(tool, path, flags, timeout):
                 return sorted(tuple(h[f] for f in FIELDS) for h in hits)
         if not lost(p):
             return CRASH
-    return CRASH
+    # Not the file's fault: a full disk, say. Must not be remembered.
+    raise OSError(f"{tool} keeps writing no log: {last.why}")
 
 
 def tree(root):
-    """path -> type, mode, content. Never opens FIFOs; hashes in pieces."""
+    """path -> type, mode, content. Never opens FIFOs; hashes in pieces. Makes
+    everything readable, since archives may say otherwise."""
     out = {}
     for d, dirs, files in os.walk(root):
         for n in dirs + files:
@@ -102,33 +152,66 @@ def tree(root):
             if stat.S_ISLNK(st.st_mode):
                 body = os.readlink(p).replace(root, "<root>")
             elif stat.S_ISREG(st.st_mode):
+                if not st.st_mode & stat.S_IRUSR:
+                    os.chmod(p, 0o600)
                 body = HUGE if st.st_size > 1 << 30 else digest(p)[:16]
+            elif stat.S_ISDIR(st.st_mode) and st.st_mode & 0o500 != 0o500:
+                os.chmod(p, 0o700)
             out[os.path.relpath(p, root)] = (oct(stat.S_IFMT(st.st_mode)), oct(stat.S_IMODE(st.st_mode)), body)
     return out
+
+
+def logged_extractions(path, root):
+    """What the log says about extracting the first file: which hits, by what
+    extractor and with what result. (Upstream's later entries are not valid JSON.)"""
+    try:
+        with open(path) as f:
+            first = json.JSONDecoder().raw_decode(f.read().lstrip("[\n"))[0]["Analysis"]
+    except (OSError, ValueError):
+        return None
+    hits = {h["id"]: (h["offset"], h["name"]) for h in first["file_map"]}
+    return sorted((*hits[i], x["success"], x["extractor"], x["size"], x["do_not_recurse"], x["output_directory"].replace(root, "<root>"))
+                  for i, x in first["extractions"].items())
 
 
 def extract(tool, path, timeout, flags=("-e", "-M")):
     d = os.path.realpath(tempfile.mkdtemp(prefix="bwt-"))
     try:
-        p = run([tool, "-q", *flags, path], d, timeout)
+        log = os.path.join(d, "log.json")
+        p = run([tool, "-q", "-l", log, *flags, path], d, timeout)
         if p is None:
             return HANG
         if p.returncode not in (0, 1) and not lost(p):
             return CRASH
-        return tree(d)
+        said = logged_extractions(log, d)
+        if os.path.exists(log):
+            os.remove(log)
+        return {**tree(d), TREE_LOG: ("log", "", repr(said))}
     finally:
         # Extracted trees may contain unreadable directories.
         subprocess.run(["chmod", "-R", "u+rwX", d], stderr=subprocess.DEVNULL)
         shutil.rmtree(d, ignore_errors=True)
 
 
+def finishes(tool, path):
+    """Where the oracle has no answer, bloodwalk must still finish, extracting too."""
+    mine = extract(tool, path, MINE_TIMEOUT)
+    return ("FAIL", [f"  bloodwalk: {mine} ({last.why})"]) if mine in (HANG, CRASH) else ("no-ref", [])
+
+
 def oracle(kind, path, sha, ask):
-    """The oracle's remembered answer; ask() supplies it the first time."""
+    """The oracle's remembered answer; ask() supplies it the first time.
+    Forgoing a comparison for good takes two failures: one may be due to load."""
     got = store.get("ref", kind, sha)
     if got is None:
         got = ask()
+        if got in (HANG, CRASH):
+            got = ask()
         store.put(got, "ref", kind, sha)
     return got
+
+
+differences = []  # confirmed ones in this run
 
 
 def compare(kind, path, sha, ask, mine, again=None):
@@ -139,24 +222,28 @@ def compare(kind, path, sha, ask, mine, again=None):
         # An external tool that hangs on damaged input stops upstream just the same.
         if again and mine == HANG and ask() == HANG:
             return "no-ref", []
-        return "FAIL", [f"  bloodwalk: {mine}"]
+        return "FAIL", [f"  bloodwalk: {mine}" + (f" ({last.why})" if mine == CRASH else "")]
     if isinstance(mine, dict) and any(body == HUGE for _, _, body in mine.values()):
         return "no-ref", []  # upstream may exit while its tool is still writing it
     ref = oracle(kind, path, sha, ask) if sha else ask()
     if ref in (HANG, CRASH):
         return "no-ref", []
     # Some oracle answers are random: lost results, UBI size ties broken by hash
-    # order, equal hits by UUID. A difference must survive fresh attempts.
-    for _ in range(6):
-        if ref == mine:
-            return "ok", []
+    # order, equal hits by UUID. A difference must survive fresh attempts, until
+    # there are so many that the run has failed whatever they say.
+    if ref == mine:
+        return "ok", []
+    for _ in range(6 if len(differences) < 10 else 0):
         ref = ask()
         if ref in (HANG, CRASH):
             return "no-ref", []  # its first answer was from exiting too early
         if again and ref != mine:
             mine = again()
-        if ref == mine and sha:
-            store.put(ref, "ref", kind, sha)
+        if ref == mine:
+            if sha:
+                store.put(ref, "ref", kind, sha)
+            return "ok", []
+    differences.append(path)
     return "DIFF", describe(ref, mine)
 
 

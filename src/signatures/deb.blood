@@ -1,113 +1,49 @@
-/// deb: port of binwalk signatures/deb.rs (+ structures/deb.rs)
+/// deb: port of binwalk signatures/deb.rs (+ structures/deb.rs).
 ///
-/// Registration: non-short magic "!<arch>\ndebian-binary   " (24 bytes,
-/// magic_offset 0). The parser reads the decimal ASCII control-file size at
-/// offset 120..130, then the data-file size at
-/// 130 + 2 + control_size + 48 (10 bytes), and computes
-/// file_size = data_size_end + 2 + data_size. The hit is only accepted when
-/// the computed size fits within the available data (matching Rust's
-/// `result.size <= file_data.len() - offset` check). Fields are UTF-8 decoded
-/// and trimmed with Rust's Unicode-whitespace `str::trim` before parsing; ar
-/// member alignment padding is not accounted for, matching Rust.
+/// An ar archive of three members. The size field of the second (control) gives
+/// the position of the third (data), whose own size field gives the total. The
+/// padding of odd-sized members is not accounted for, matching Rust.
 namespace bloodwalk
-
-priv fn deb_bytes_of(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
-
-priv fn deb_safe_add(a: u64, b: u64) -> Option<u64> {
-    try {
-        let r: u64 = a.checked_add(b)?
-        .Some(r)
-    } catch { std.Overflow { .. } => .None }
-}
-
-priv fn deb_safe_mul(a: u64, b: u64) -> Option<u64> {
-    try {
-        let r: u64 = a.checked_mul(b)?
-        .Some(r)
-    } catch { std.Overflow { .. } => .None }
-}
 
 pub fn sig_deb_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    // "!<arch>\ndebian-binary   "
-    t.push(mk_magic("deb", deb_bytes_of([
-        0x21u8, 0x3cu8, 0x61u8, 0x72u8, 0x63u8, 0x68u8, 0x3eu8, 0x0au8,
-        0x64u8, 0x65u8, 0x62u8, 0x69u8, 0x61u8, 0x6eu8, 0x2du8, 0x62u8,
-        0x69u8, 0x6eu8, 0x61u8, 0x72u8, 0x79u8, 0x20u8, 0x20u8, 0x20u8,
-    ])))
+    t.push(mk_magic("deb", b"!<arch>\ndebian-binary   ".to_vec()))
     t
 }
 
-/// Parse a trimmed decimal ASCII field at `data[start..end]`, mirroring
-/// Rust's String::from_utf8 + trim() + parse::<usize>(). Accepts an optional
-/// leading '+'; rejects empty/non-digit/overflowing values.
-priv fn deb_parse_ascii_usize(data: [u8], start: u64, end: u64) -> Option<u64> {
-    if start > end { return .None }
-    if !has_bytes(data, start, end - start) { return .None }
-
-    let raw: Vec<u8> = Vec.with_capacity<u8>(end - start)
-    let i: u64 = start
-    while i < end {
-        raw.push(data[i])
-        i = i + 1u64
-    }
-    let text = try { std.text.from_utf8_slice(raw.view_of())? } catch {
+/// The 10-byte decimal field at `at`, as Rust's `trim().parse::<usize>()`: with
+/// Unicode white space around it and a leading '+' allowed.
+priv fn deb_size_field(data: [u8], at: u64) -> Option<u64> {
+    if !has_bytes(data, at, 10u64) { return .None }
+    let text: str = try { trim_unicode(std.text.from_utf8_slice(data[at..at + 10u64])?) } catch {
         std.Malformed { .. } => return .None,
     }
-    let s: str = trim_unicode(text)
-    if s.len() == 0u64 { return .None }
-
-    let pos: u64 = 0
-    if s.byte(0u64) == 0x2bu8 { pos = 1u64 }
-    if pos >= s.len() { return .None }
-
-    let value: u64 = 0
-    while pos < s.len() {
-        let c: u8 = s.byte(pos)
+    let digits: u64 = if text.starts_with("+") { 1u64 } else { 0u64 }
+    if digits == text.len() { return .None }
+    let value: u64 = 0u64
+    for i in digits..text.len() {
+        let c: u8 = text.byte(i)
         if c < 0x30u8 || c > 0x39u8 { return .None }
-        let digit: u64 = c.to_u64() - 0x30u64
-        let .Some(m) = deb_safe_mul(value, 10u64) else { return .None }
-        let .Some(a) = deb_safe_add(m, digit) else { return .None }
-        value = a
-        pos = pos + 1u64
+        value = value * 10u64 + (c - 0x30u8).to_u64()
     }
     .Some(value)
 }
 
 pub fn sig_deb_parse(data: [u8], off: u64) -> Option<Hit> {
-    // Rust slices file_data[offset..] for the header parser.
     if off > data.len() { return .None }
-
-    // Control file size ASCII field: relative bytes 120..130.
-    let .Some(control_file_size) = deb_parse_ascii_usize(
-        data, off + 120u64, off + 130u64) else { return .None }
-
-    // Data file size field starts after control file end marker, control
-    // file contents, and the 48-byte data ar header prefix.
-    let .Some(rel_start) = deb_safe_add(130u64, 2u64) else { return .None }
-    let .Some(rel_start2) = deb_safe_add(rel_start, control_file_size) else { return .None }
-    let .Some(rel_start3) = deb_safe_add(rel_start2, 48u64) else { return .None }
-    let .Some(data_size_start) = deb_safe_add(off, rel_start3) else { return .None }
-    let .Some(data_size_end) = deb_safe_add(data_size_start, 10u64) else { return .None }
-
-    let .Some(data_file_size) = deb_parse_ascii_usize(
-        data, data_size_start, data_size_end) else { return .None }
-
-    let file_size: u64 = data_size_end - off
-    let .Some(total_size) = deb_safe_add(file_size, 2u64) else { return .None }
-    let .Some(total_size2) = deb_safe_add(total_size, data_file_size) else { return .None }
-
-    // Rust: result.size <= file_data.len() - offset.
-    let available: u64 = data.len() - off
-    if total_size2 > available { return .None }
+    let .Some(control_size) = deb_size_field(data, off + 120u64) else { return .None }
+    // Past the 2-byte end of the control header, the control file, and 48 bytes
+    // of the data header.
+    let data_size_field: u64 = 130u64 + 2u64 + control_size + 48u64
+    let .Some(data_size) = deb_size_field(data, off + data_size_field) else { return .None }
+    let total_size: u64 = data_size_field + 10u64 + 2u64 + data_size
+    if total_size > data.len() - off { return .None }
 
     .Some(Hit {
         name: "deb",
         offset: off,
-        size: total_size2,
-        description: "Debian package file, total size: ${total_size2} bytes",
+        size: total_size,
+        description: "Debian package file, total size: ${total_size} bytes",
         confidence: CONF_HIGH,
     })
 }

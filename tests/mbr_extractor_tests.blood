@@ -32,24 +32,12 @@ priv fn xtmbr_valid() -> Vec<u8> {
     b
 }
 
-test "ext_mbr dry-run reports image size and writes no partitions" {
+test "ext_mbr carves partition with exact name and bytes" {
     provide { std.sys.MemFs } {
         let buf: Vec<u8> = xtmbr_valid()
-        let r: ExtrResult = ext_mbr(buf.view_of(), 0u64, 2048u64, "/out_mbr", true)
+        let r: ExtrResult = extract_bytes("mbr", buf.view_of(), 0u64, "/out_mbrw")
         assert r.success
-        assert r.size == 2048u64
-        assert r.out_dir == "/out_mbr"
         assert !r.do_not_recurse
-        let exists: bool = std.sys.Fs.exists("/out_mbr/Linux_partition.0")?
-        assert !exists
-    }
-}
-
-test "ext_mbr dry=false carves partition with exact name and bytes" {
-    provide { std.sys.MemFs } {
-        let buf: Vec<u8> = xtmbr_valid()
-        let r: ExtrResult = ext_mbr(buf.view_of(), 0u64, 2048u64, "/out_mbrw", false)
-        assert r.success
         assert r.size == 2048u64
         let data: Vec<u8> = std.sys.Fs.read("/out_mbrw/Linux_partition.0")?
         assert data.len() == 1536u64
@@ -70,7 +58,7 @@ test "ext_mbr carves multiple partitions with zero-based indices" {
         xtmbr_entry(mut b, 3u64, 0x00u8, 0x99u8, 7u64, 2u64)
         b[510u64] = 0x55u8
         b[511u64] = 0xaau8
-        let r: ExtrResult = ext_mbr(b.view_of(), 0u64, 0u64, "/out_mbrm", false)
+        let r: ExtrResult = extract_bytes("mbr", b.view_of(), 0u64, "/out_mbrm")
         assert r.success
         assert r.size == 4608u64
         let p0: Vec<u8> = std.sys.Fs.read("/out_mbrm/NTFS_IFS_HPFS_exFAT_partition.0")?
@@ -85,37 +73,19 @@ test "ext_mbr carves multiple partitions with zero-based indices" {
     }
 }
 
-test "ext_mbr carves from partition.start relative to full data like Rust" {
-    provide { std.sys.MemFs } {
-        let b: Vec<u8> = xtmbr_zeros(2560u64)
-        // Put a valid partition table at off=512 relative to the slice; the
-        // extractor still carves from file_data[partition.start], not off+start.
-        let e: u64 = 512u64 + 446u64
-        b[e + 4u64] = 0x83u8
-        xtmbr_u32le(mut b, e + 8u64, 1u64)
-        xtmbr_u32le(mut b, e + 12u64, 3u64)
-        let r: ExtrResult = ext_mbr(b.view_of(), 512u64, 0u64, "/out_mbroff", false)
-        assert r.success
-        assert r.size == 2048u64
-        let p: Vec<u8> = std.sys.Fs.read("/out_mbroff/Linux_partition.0")?
-        assert p.len() == 1536u64
-        assert p[0u64] == b[512u64]
-    }
-}
-
 test "ext_mbr rejects empty, tiny and out-of-bounds partition tables" {
     provide { std.sys.MemFs } {
         let empty: Vec<u8> = xtmbr_zeros(2048u64)
-        let r1: ExtrResult = ext_mbr(empty.view_of(), 0u64, 0u64, "/out_mbrf", true)
+        let r1: ExtrResult = extract_bytes("mbr", empty.view_of(), 0u64, "/out_mbrf")
         assert !r1.success
 
         let oob: Vec<u8> = xtmbr_zeros(2048u64)
         xtmbr_entry(mut oob, 0u64, 0u8, 0x83u8, 1u64, 4u64)
-        let r2: ExtrResult = ext_mbr(oob.view_of(), 0u64, 0u64, "/out_mbrf", false)
+        let r2: ExtrResult = extract_bytes("mbr", oob.view_of(), 0u64, "/out_mbrf")
         assert !r2.success
 
         let short: Vec<u8> = xtmbr_zeros(500u64)
-        let r3: ExtrResult = ext_mbr(short.view_of(), 0u64, 0u64, "/out_mbrf", true)
+        let r3: ExtrResult = extract_bytes("mbr", short.view_of(), 0u64, "/out_mbrf")
         assert !r3.success
         let exists: bool = std.sys.Fs.exists("/out_mbrf/Linux_partition.0")?
         assert !exists

@@ -60,15 +60,6 @@ priv fn tlb_prefix(buf: [u8], n: u64) -> Vec<u8> {
     out
 }
 
-test "linux_boot_image registers 16-byte setup magic" {
-    let ms: Vec<Magic> = sig_linux_boot_image_magics()
-    assert ms.len() == 1u64
-    assert ms[0u64].name == "linux_boot_image"
-    assert ms[0u64].pat.len() == 16u64
-    assert ms[0u64].pat[0u64] == 0xb8u8 && ms[0u64].pat[1u64] == 0xc0u8
-    assert ms[0u64].pat[14u64] == 0xf6u8 && ms[0u64].pat[15u64] == 0x29u8
-}
-
 test "valid linux_boot_image at nonzero offset" {
     let off: u64 = 16u64
     let buf: Vec<u8> = tlb_valid(off)

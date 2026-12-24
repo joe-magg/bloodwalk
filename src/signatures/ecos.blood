@@ -5,49 +5,20 @@
 /// from the first magic byte (0 => little, otherwise big), builds the
 /// description, and reports size 0 / confidence LOW.
 ///
-/// The parser re-checks one of the four magic patterns on direct calls.
+/// The scanner has matched one of the four patterns already; nothing else can
+/// be checked.
 namespace bloodwalk
-
-priv fn ecos_bytes_of(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
-
-priv fn ecos_magic_small() -> Vec<u8> {
-    ecos_bytes_of([0x00u8, 0x68u8, 0x1au8, 0x40u8, 0x7fu8, 0x00u8, 0x5au8, 0x33u8])
-}
 
 pub fn sig_ecos_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("ecos", ecos_bytes_of([
-        0x00u8, 0x68u8, 0x1au8, 0x40u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
-        0x7fu8, 0x00u8, 0x5au8, 0x33u8,
-    ])))
-    t.push(mk_magic("ecos", ecos_magic_small()))
-    t.push(mk_magic("ecos", ecos_bytes_of([
-        0x40u8, 0x1au8, 0x68u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
-        0x33u8, 0x5au8, 0x00u8, 0x7fu8,
-    ])))
-    t.push(mk_magic("ecos", ecos_bytes_of([
-        0x40u8, 0x1au8, 0x68u8, 0x00u8, 0x33u8, 0x5au8, 0x00u8, 0x7fu8,
-    ])))
+    t.push(mk_magic("ecos", b"\x00\x68\x1a\x40\x00\x00\x00\x00\x7f\x00\x5a\x33"))
+    t.push(mk_magic("ecos", b"\x00\x68\x1a\x40\x7f\x00\x5a\x33"))
+    t.push(mk_magic("ecos", b"\x40\x1a\x68\x00\x00\x00\x00\x00\x33\x5a\x00\x7f"))
+    t.push(mk_magic("ecos", b"\x40\x1a\x68\x00\x33\x5a\x00\x7f"))
     t
 }
 
 pub fn sig_ecos_parse(data: [u8], off: u64) -> Option<Hit> {
-    let has_magic: bool = starts_with(data, off, ecos_bytes_of([
-        0x00u8, 0x68u8, 0x1au8, 0x40u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
-        0x7fu8, 0x00u8, 0x5au8, 0x33u8,
-    ]))
-        || starts_with(data, off, ecos_magic_small())
-        || starts_with(data, off, ecos_bytes_of([
-            0x40u8, 0x1au8, 0x68u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
-            0x33u8, 0x5au8, 0x00u8, 0x7fu8,
-        ]))
-        || starts_with(data, off, ecos_bytes_of([
-            0x40u8, 0x1au8, 0x68u8, 0x00u8, 0x33u8, 0x5au8, 0x00u8, 0x7fu8,
-        ]))
-    if !has_magic { return .None }
-
     let .Some(first) = get_u8(data, off) else { return .None }
     let endianness: str = if first == 0u8 { "little" } else { "big" }
     let description: str = "eCos kernel exception handler, MIPS ${endianness} endian"

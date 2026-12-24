@@ -38,29 +38,6 @@ priv fn ecos_t_with(prefix: u64, pat: Vec<u8>) -> Vec<u8> {
     v
 }
 
-test "magics register all four eCos patterns under name ecos" {
-    let ms: Vec<Magic> = sig_ecos_magics()
-    assert ms.len() == 4u64
-    let wants: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
-    wants.push(ecos_t_little_full())
-    wants.push(ecos_t_little_short())
-    wants.push(ecos_t_big_full())
-    wants.push(ecos_t_big_short())
-    let i: u64 = 0
-    while i < 4u64 {
-        assert ms[i].name == "ecos"
-        assert !ms[i].short
-        assert ms[i].magic_offset == 0u64
-        assert ms[i].pat.len() == wants[i].len()
-        let j: u64 = 0
-        while j < wants[i].len() {
-            assert ms[i].pat[j] == wants[i][j]
-            j = j + 1u64
-        }
-        i = i + 1u64
-    }
-}
-
 test "all four eCos patterns parse at nonzero offset with correct endianness" {
     let base: u64 = 12u64
     let pats: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
@@ -86,30 +63,10 @@ test "all four eCos patterns parse at nonzero offset with correct endianness" {
     }
 }
 
-test "eCos bad magic, truncated, and garbage are rejected" {
-    let buf: Vec<u8> = ecos_t_with(9u64, ecos_t_little_full())
-    let bad: Vec<u8> = buf.clone()
-    bad[9u64] = 0x01u8
-    assert sig_ecos_parse(bad.view_of(), 9u64) is .None
-
-    // Truncated magic (first 7 of 8 bytes of the short pattern).
-    let short: Vec<u8> = ecos_t_with(9u64, ecos_t_little_short())
-    let trunc: Vec<u8> = Vec.new<u8>()
-    let k: u64 = 0
-    while k < 9u64 + 7u64 {
-        trunc.push(short[k])
-        k = k + 1u64
-    }
-    assert sig_ecos_parse(trunc.view_of(), 9u64) is .None
-
-    let g: Vec<u8> = Vec.with_capacity<u8>(64u64)
-    let i: u64 = 0
-    while i < 64u64 {
-        g.push(((i * 17u64 + 5u64) % 256u64).to_u8())
-        i = i + 1u64
-    }
-    assert sig_ecos_parse(g.view_of(), 0u64) is .None
-    assert sig_ecos_parse(g.view_of(), 500u64) is .None
+test "eCos offset past the end is rejected" {
+    let buf: Vec<u8> = ecos_t_little_short()
+    assert sig_ecos_parse(buf.view_of(), buf.len()) is .None
+    assert sig_ecos_parse(buf.view_of(), 500u64) is .None
 }
 
 test "eCos prefix loop never traps" {

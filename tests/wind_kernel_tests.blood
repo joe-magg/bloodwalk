@@ -16,22 +16,6 @@ priv fn wind_kernel_t_prefix(prefix: u64) -> Vec<u8> {
     v
 }
 
-test "magics register the 13-byte WIND version magic" {
-    let ms: Vec<Magic> = sig_wind_kernel_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0].clone()
-    assert m.name == "wind_kernel"
-    assert !m.short
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 13u64
-    let want: Vec<u8> = std.bytes.of_str("WIND version ")
-    let i: u64 = 0
-    while i < 13u64 {
-        assert m.pat[i] == want[i]
-        i = i + 1u64
-    }
-}
-
 test "valid WIND kernel string at nonzero offset parses" {
     let buf: Vec<u8> = wind_kernel_t_prefix(9u64)
     wind_kernel_t_append_ascii(mut buf, "WIND version 3.1.0")

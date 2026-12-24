@@ -46,22 +46,10 @@ priv fn cpio_t_valid(base: u64, crc: bool) -> Vec<u8> {
     v
 }
 
-test "cpio magic registration has both ASCII magics non-short" {
-    let ms = sig_cpio_magics()
-    assert ms.len() == 2u64
-    assert ms[0].name == "cpio"
-    assert ms[0].short == false
-    assert ms[0].magic_offset == 0u64
-    assert ms[0].pat.len() == 6u64
-    assert ms[0].pat[5] == 0x31u8
-    assert ms[1].name == "cpio"
-    assert ms[1].pat[5] == 0x32u8
-}
-
 test "cpio minimal valid archive at nonzero offset" {
     let base: u64 = 5u64
     let v: Vec<u8> = cpio_t_valid(base, false)
-    match sig_cpio_parse(v.view_of(), base) {
+    match parse_slice("cpio", v.view_of(), base) {
         .Some(h) => {
             assert h.name == "cpio"
             assert h.offset == base
@@ -76,7 +64,7 @@ test "cpio minimal valid archive at nonzero offset" {
 test "cpio CRC variant magic is accepted" {
     let base: u64 = 9u64
     let v: Vec<u8> = cpio_t_valid(base, true)
-    match sig_cpio_parse(v.view_of(), base) {
+    match parse_slice("cpio", v.view_of(), base) {
         .Some(h) => {
             assert h.offset == base
             assert h.size == 244u64
@@ -99,39 +87,39 @@ test "cpio trailer-only, missing trailer, bad hex and bad name rejected" {
         tr[j] = v1[base + 120u64 + j]
         j = j + 1u64
     }
-    assert sig_cpio_parse(tr.view_of(), 0u64) is .None
+    assert parse_slice("cpio", tr.view_of(), 0u64) is .None
 
     // First entry only, no trailer.
     let v2: Vec<u8> = cpio_t_valid(base, false)
-    assert sig_cpio_parse(v2.view_of()[0u64..base + 120u64], base) is .None
+    assert parse_slice("cpio", v2.view_of()[0u64..base + 120u64], base) is .None
 
     // Invalid hex in file size field.
     let v3: Vec<u8> = cpio_t_valid(base, false)
     cpio_t_put_bytes(mut v3, base + 54u64, "zzzzzzzz")
-    assert sig_cpio_parse(v3.view_of(), base) is .None
+    assert parse_slice("cpio", v3.view_of(), base) is .None
 
     // Invalid hex in file name size field.
     let v4: Vec<u8> = cpio_t_valid(base, false)
     cpio_t_put_bytes(mut v4, base + 94u64, "0000000g")
-    assert sig_cpio_parse(v4.view_of(), base) is .None
+    assert parse_slice("cpio", v4.view_of(), base) is .None
 
     // Zero file name size must not trap.
     let v5: Vec<u8> = cpio_t_valid(base, false)
     cpio_t_put_bytes(mut v5, base + 94u64, "00000000")
-    assert sig_cpio_parse(v5.view_of(), base) is .None
+    assert parse_slice("cpio", v5.view_of(), base) is .None
 
     // Invalid UTF-8 file name.
     let v6: Vec<u8> = cpio_t_valid(base, false)
     v6[base + 110u64] = 0xffu8
-    assert sig_cpio_parse(v6.view_of(), base) is .None
+    assert parse_slice("cpio", v6.view_of(), base) is .None
 
     // Wrong magic for second entry.
     let v7: Vec<u8> = cpio_t_valid(base, false)
     cpio_t_put_bytes(mut v7, base + 120u64, "070703")
-    assert sig_cpio_parse(v7.view_of(), base) is .None
+    assert parse_slice("cpio", v7.view_of(), base) is .None
 
     // Offset past end of buffer.
-    assert sig_cpio_parse(v7.view_of(), v7.len() + 1u64) is .None
+    assert parse_slice("cpio", v7.view_of(), v7.len() + 1u64) is .None
 }
 
 test "cpio every truncated prefix never traps" {
@@ -141,7 +129,7 @@ test "cpio every truncated prefix never traps" {
     let k: u64 = 0
     while k < full {
         let sub = v.view_of()[0u64..k]
-        match sig_cpio_parse(sub, base) {
+        match parse_slice("cpio", sub, base) {
             .Some(h) => {
                 // Once the trailer header/name are fully present the parser
                 // accepts even without the final padding bytes (Rust does not
@@ -153,7 +141,7 @@ test "cpio every truncated prefix never traps" {
         }
         k = k + 1u64
     }
-    match sig_cpio_parse(v.view_of(), base) {
+    match parse_slice("cpio", v.view_of(), base) {
         .Some(h) => {
             assert h.offset == base
             assert h.size == 244u64
@@ -171,7 +159,7 @@ test "cpio garbage bytes at every offset never trap" {
     }
     let off: u64 = 0
     while off <= 320u64 {
-        assert sig_cpio_parse(g.view_of(), off) is .None
+        assert parse_slice("cpio", g.view_of(), off) is .None
         off = off + 1u64
     }
 }

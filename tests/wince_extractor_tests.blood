@@ -60,25 +60,13 @@ priv fn xwince_image(off: u64, count: u64, base: u64, first_addr: u64) -> Vec<u8
     buf
 }
 
-test "ext_wince dry validates 6-block image without writing" {
+test "ext_wince carves each block as ADDRESS_HEX.bin" {
     provide { std.sys.MemFs } {
         let off: u64 = 20u64
         let buf: Vec<u8> = xwince_image(off, 6u64, 0x10000u64, 0x10000u64)
-        let r: ExtrResult = ext_wince(buf.view_of(), off, 123u64, "/out_wince", true)
+        let r: ExtrResult = extract_bytes("wince", buf.view_of(), off, "/out_wince_wet")
         assert r.success
-        assert r.size == 123u64
-        assert r.out_dir == "/out_wince"
         assert !r.do_not_recurse
-        assert !std.sys.Fs.exists("/out_wince/10000.bin")?
-    }
-}
-
-test "ext_wince wet carves each block as ADDRESS_HEX.bin" {
-    provide { std.sys.MemFs } {
-        let off: u64 = 20u64
-        let buf: Vec<u8> = xwince_image(off, 6u64, 0x10000u64, 0x10000u64)
-        let r: ExtrResult = ext_wince(buf.view_of(), off, 123u64, "/out_wince_wet", false)
-        assert r.success
         assert r.size == 123u64
         let k: u64 = 0u64
         while k < 6u64 {
@@ -116,21 +104,21 @@ test "ext_wince rejects too few blocks, address mismatch and truncation" {
     provide { std.sys.MemFs } {
         let off: u64 = 16u64
         let five: Vec<u8> = xwince_image(off, 5u64, 0x10000u64, 0x10000u64)
-        let r1: ExtrResult = ext_wince(five.view_of(), off, 0u64, "/out", true)
+        let r1: ExtrResult = extract_bytes("wince", five.view_of(), off, "/out")
         assert !r1.success
 
         let mismatch: Vec<u8> = xwince_image(off, 6u64, 0x10000u64, 0x20000u64)
-        let r2: ExtrResult = ext_wince(mismatch.view_of(), off, 0u64, "/out", true)
+        let r2: ExtrResult = extract_bytes("wince", mismatch.view_of(), off, "/out")
         assert !r2.success
 
         let full: Vec<u8> = xwince_image(off, 6u64, 0x10000u64, 0x10000u64)
         let cut: Vec<u8> = full.view_of()[0u64..off + 40u64].to_vec()
-        let r3: ExtrResult = ext_wince(cut.view_of(), off, 0u64, "/out", false)
+        let r3: ExtrResult = extract_bytes("wince", cut.view_of(), off, "/out")
         assert !r3.success
         assert !std.sys.Fs.exists("/out/10000.bin")?
 
         let junk: Vec<u8> = xwince_zeros(64u64)
-        let r4: ExtrResult = ext_wince(junk.view_of(), 0u64, 0u64, "/out", true)
+        let r4: ExtrResult = extract_bytes("wince", junk.view_of(), 0u64, "/out")
         assert !r4.success
     }
 }

@@ -11,7 +11,7 @@ namespace bloodwalk
 
 pub fn sig_arcadyan_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("arcadyan", [0x00u8, 0xd5u8, 0x08u8, 0x00u8]))
+    t.push(mk_magic("arcadyan", b"\x00\xd5\x08\x00"))
     t
 }
 
@@ -29,9 +29,7 @@ pub fn sig_arcadyan_parse(data: [u8], off: u64) -> Option<Hit> {
     if deobf.len() <= 4u64 { return .None }
     let plain: std.ReadMap = std.ReadMap.from_bytes(std.bytes.Bytes.from_vec(move deobf))
     defer close_input(move plain)
-    let (ok, consumed, out_len) =
-        lzma_auto_decompress_count(plain, 4u64, LZDEC_UNKNOWN)
-    let _ = consumed
+    let (ok, _consumed, out_len) = lzma_auto_decompress_count(plain, 4u64)
     if !ok || out_len == 0u64 { return .None }
 
     .Some(Hit {

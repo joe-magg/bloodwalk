@@ -127,6 +127,8 @@ def gen_trx(outdir):
     write(outdir, "trx_p3_oob.bin", trx(version=2, total=64, parts=(32, 40, 65, 0)))
     write(outdir, "trx_v2_p4_oob.bin",
           trx(version=2, total=64, parts=(32, 40, 0, 500)))
+    write(outdir, "trx_part_at_end.bin", trx(version=2, total=64, parts=(32, 64, 0, 0)))
+    write(outdir, "trx_only_part_at_end.bin", trx(version=2, total=64, parts=(64, 0, 0, 0)))
     write(outdir, "trx_out_of_order_first.bin",
           trx(version=2, total=64, parts=(40, 32, 0, 0)))
     write(outdir, "trx_out_of_order_late.bin",

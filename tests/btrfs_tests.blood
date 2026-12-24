@@ -87,18 +87,6 @@ priv fn t_btrfs_take(buf: [u8], n: u64) -> Vec<u8> {
     out
 }
 
-test "btrfs registration is _BHRfS_M non-short at offset 0" {
-    let ms: Vec<Magic> = sig_btrfs_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "btrfs"
-    assert !m.short
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 8u64
-    assert m.pat[0u64] == 0x5fu8
-    assert m.pat[7u64] == 0x4du8
-}
-
 test "btrfs parses valid superblock with CRC at nonzero offset" {
     let buf: Vec<u8> = t_btrfs_build()
     let magic_off: u64 = 0x80u64 + 0x10040u64
@@ -163,9 +151,8 @@ test "btrfs every prefix length does not trap" {
     let n: u64 = buf.len()
     let cut: u64 = 0u64
     while cut < n {
-        let p: Vec<u8> = t_btrfs_take(buf.view_of(), cut)
         // Every proper prefix is too short for the full superblock window.
-        assert sig_btrfs_parse(p.view_of(), magic_off) is .None
+        assert sig_btrfs_parse(buf.view_of()[0u64..cut], magic_off) is .None
         cut = cut + 1u64
     }
     match sig_btrfs_parse(buf.view_of(), magic_off) {

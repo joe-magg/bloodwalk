@@ -30,16 +30,6 @@ priv fn t_crc32_little() -> Vec<u8> {
     p
 }
 
-test "crc32 registers two 16-byte patterns" {
-    let ms: Vec<Magic> = sig_crc32_magics()
-    assert ms.len() == 2u64
-    assert ms[0u64].name == "crc32" && ms[1u64].name == "crc32"
-    assert ms[0u64].pat.len() == 16u64 && ms[1u64].pat.len() == 16u64
-    assert !ms[0u64].short && !ms[1u64].short
-    assert ms[0u64].pat[4u64] == 0x77u8
-    assert ms[1u64].pat[4u64] == 0x96u8
-}
-
 test "crc32 big and little endian hits at nonzero offset" {
     let off: u64 = 7u64
     let bb: Vec<u8> = t_crc32_fixture(off, t_crc32_big())

@@ -35,22 +35,10 @@ priv fn extvx_build(start: u64, big: bool, count: u64, stype: u64) -> Vec<u8> {
     buf
 }
 
-test "ext_vxworks_symtab dry reports size and do_not_recurse without writing" {
+test "ext_vxworks_symtab writes pretty JSON in serde field order" {
     provide { std.sys.MemFs } {
         let buf: Vec<u8> = extvx_build(5u64, false, 250u64, 0x500u64)
-        let r: ExtrResult = ext_vxworks_symtab(buf.view_of(), 5u64, 4000u64, "/out", true)
-        assert r.success
-        assert r.size == 4000u64
-        assert r.do_not_recurse
-        assert r.out_dir == "/out"
-        assert !(std.sys.Fs.exists("/out/symtab.json")?)
-    }
-}
-
-test "ext_vxworks_symtab wet writes pretty JSON in serde field order" {
-    provide { std.sys.MemFs } {
-        let buf: Vec<u8> = extvx_build(5u64, false, 250u64, 0x500u64)
-        let r: ExtrResult = ext_vxworks_symtab(buf.view_of(), 5u64, 4000u64, "/out", false)
+        let r: ExtrResult = extract_bytes("vxworks_symtab", buf.view_of(), 5u64, "/out")
         assert r.success
         assert r.size == 4000u64
         assert r.do_not_recurse
@@ -66,7 +54,7 @@ test "ext_vxworks_symtab wet writes pretty JSON in serde field order" {
 test "ext_vxworks_symtab big-endian types map to symtype strings" {
     provide { std.sys.MemFs } {
         let buf: Vec<u8> = extvx_build(4u64, true, 250u64, 0x700u64)
-        let r: ExtrResult = ext_vxworks_symtab(buf.view_of(), 4u64, 4000u64, "/out", false)
+        let r: ExtrResult = extract_bytes("vxworks_symtab", buf.view_of(), 4u64, "/out")
         assert r.success
         assert r.size == 4000u64
         let data: Vec<u8> = std.sys.Fs.read("/out/symtab.json")?
@@ -79,25 +67,25 @@ test "ext_vxworks_symtab big-endian types map to symtype strings" {
 test "ext_vxworks_symtab requires 250 valid entries and never traps" {
     provide { std.sys.MemFs } {
         let less: Vec<u8> = extvx_build(5u64, false, 249u64, 0x500u64)
-        let rl: ExtrResult = ext_vxworks_symtab(less.view_of(), 5u64, 0u64, "/out", true)
+        let rl: ExtrResult = extract_bytes("vxworks_symtab", less.view_of(), 5u64, "/out")
         assert !rl.success
         assert rl.size == 0u64
 
         // 251 entries but the last one has name_ptr == 0: stops at 250 anyway.
         let mut_buf: Vec<u8> = extvx_build(5u64, false, 251u64, 0x500u64)
         extvx_put_u32(mut mut_buf, 5u64 + 250u64 * 16u64, 0u64, false)
-        let r2: ExtrResult = ext_vxworks_symtab(mut_buf.view_of(), 5u64, 0u64, "/out", true)
+        let r2: ExtrResult = extract_bytes("vxworks_symtab", mut_buf.view_of(), 5u64, "/out")
         assert r2.success
         assert r2.size == 4000u64
 
         // Invalid entry in the middle stops the walk before 250.
         let bad_mid: Vec<u8> = extvx_build(5u64, false, 250u64, 0x500u64)
         extvx_put_u32(mut bad_mid, 5u64 + 100u64 * 16u64 + 8u64, 0x600u64, false)
-        assert !ext_vxworks_symtab(bad_mid.view_of(), 5u64, 0u64, "/out", true).success
+        assert !extract_bytes("vxworks_symtab", bad_mid.view_of(), 5u64, "/out").success
 
         // Huge offset and garbage never trap.
-        assert !ext_vxworks_symtab(less.view_of(), 18446744073709551615u64, 0u64, "/out", true).success
+        assert !extract_bytes("vxworks_symtab", less.view_of(), 18446744073709551615u64, "/out").success
         let junk: Vec<u8> = [0x11u8, 0x22u8, 0x33u8, 0x44u8]
-        assert !ext_vxworks_symtab(junk.view_of(), 0u64, 0u64, "/out", true).success
+        assert !extract_bytes("vxworks_symtab", junk.view_of(), 0u64, "/out").success
     }
 }

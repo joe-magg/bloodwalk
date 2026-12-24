@@ -1,21 +1,6 @@
-/// Internal GIF carve extractor: port of binwalk 3.1.0 extractors/gif.rs.
-///
-/// Validation and sizing come from sig_gif_parse (the extractor dry-run).
-/// Output: `image.gif`. `do_not_recurse` is true (upstream gif_extractor).
+/// Port of binwalk extractors/gif.rs: carves what `sig_gif_parse` measured.
 namespace bloodwalk
 
-pub fn ext_gif(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
-    let _ = size
-    let fail: ExtrResult = ExtrResult { success: false, size: 0u64, out_dir: outdir.clone(), do_not_recurse: true }
-
-    let hit_opt: Option<Hit> = sig_gif_parse(data, off)
-    let .Some(hit) = hit_opt else { return fail }
-    let total: u64 = hit.size
-
-    if dry {
-        return ExtrResult { success: true, size: total, out_dir: outdir.clone(), do_not_recurse: true }
-    }
-
-    let wrote: bool = carve_slice(outdir, "image.gif", data, off, total)
-    ExtrResult { success: wrote, size: total, out_dir: outdir.clone(), do_not_recurse: true }
+pub fn ext_gif(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    carve_hit(sig_gif_parse(input.view_of(), off), "image.gif", input, outdir, true)
 }

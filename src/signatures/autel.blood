@@ -10,14 +10,10 @@
 /// Confidence is CONF_MED.
 namespace bloodwalk
 
-priv fn autel_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
-
 pub fn sig_autel_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
     // "ECC0101\x00"
-    t.push(mk_magic("autel", autel_bytes([
-        0x45u8, 0x43u8, 0x43u8, 0x30u8, 0x31u8, 0x30u8, 0x31u8, 0x00u8
-    ])))
+    t.push(mk_magic("autel", b"\x45\x43\x43\x30\x31\x30\x31\x00"))
     t
 }
 

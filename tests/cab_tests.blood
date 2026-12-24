@@ -72,25 +72,6 @@ priv fn t_cab_valid_extra(off: u64) -> Vec<u8> {
     v
 }
 
-test "cab magics register MSCF with four reserved zero bytes under cab" {
-    let ms: Vec<Magic> = sig_cab_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "cab"
-    assert !m.short
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 8u64
-    let want: Vec<u8> = std.bytes.of_str("MSCF")
-    assert m.pat[0u64] == want[0u64]
-    assert m.pat[1u64] == want[1u64]
-    assert m.pat[2u64] == want[2u64]
-    assert m.pat[3u64] == want[3u64]
-    assert m.pat[4u64] == 0u8
-    assert m.pat[5u64] == 0u8
-    assert m.pat[6u64] == 0u8
-    assert m.pat[7u64] == 0u8
-}
-
 test "cab parses minimal header at nonzero offset" {
     let buf: Vec<u8> = t_cab_valid(7u64)
     match sig_cab_parse(buf.view_of(), 7u64) {

@@ -1,7 +1,7 @@
 /// ext: port of binwalk signatures/ext.rs (+ structures/ext.rs)
 ///
 /// Registration: six non-short magics, each 8 bytes: 0x53 0xEF followed by
-/// all combinations of state (u16le 1..3), errors (u16le 1..3) and minor
+/// all combinations of state (u16le 1..2), errors (u16le 1..3) and minor
 /// revision 0 (u16le 0). Magic lives at offset 1080 in the image; the parser
 /// recovers image start as `off - 1080` (guarded against underflow).
 /// Validation requires at least 2048 bytes from image start (1024-byte
@@ -17,40 +17,15 @@
 /// arguments in that order).
 namespace bloodwalk
 
-priv fn ext_bytes_of(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
-
-priv fn ext_safe_add(a: u64, b: u64) -> Option<u64> {
-    try {
-        let r: u64 = a.checked_add(b)?
-        .Some(r)
-    } catch { std.Overflow { .. } => .None }
-}
-
-priv fn ext_safe_mul(a: u64, b: u64) -> Option<u64> {
-    try {
-        let r: u64 = a.checked_mul(b)?
-        .Some(r)
-    } catch { std.Overflow { .. } => .None }
-}
-
 pub fn sig_ext_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    // 0x53 0xEF, state (1..3) u16le, errors (1..3) u16le, minor (0) u16le.
-    t.push(mk_magic("ext", ext_bytes_of([
-        0x53u8, 0xefu8, 0x01u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8])))
-    t.push(mk_magic("ext", ext_bytes_of([
-        0x53u8, 0xefu8, 0x01u8, 0x00u8, 0x02u8, 0x00u8, 0x00u8, 0x00u8])))
-    t.push(mk_magic("ext", ext_bytes_of([
-        0x53u8, 0xefu8, 0x01u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8])))
-    t.push(mk_magic("ext", ext_bytes_of([
-        0x53u8, 0xefu8, 0x02u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8])))
-    t.push(mk_magic("ext", ext_bytes_of([
-        0x53u8, 0xefu8, 0x02u8, 0x00u8, 0x02u8, 0x00u8, 0x00u8, 0x00u8])))
-    t.push(mk_magic("ext", ext_bytes_of([
-        0x53u8, 0xefu8, 0x02u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8])))
-    t
+    [
+        mk_magic("ext", b"\x53\xef\x01\x00\x01\x00\x00\x00"),
+        mk_magic("ext", b"\x53\xef\x01\x00\x02\x00\x00\x00"),
+        mk_magic("ext", b"\x53\xef\x01\x00\x03\x00\x00\x00"),
+        mk_magic("ext", b"\x53\xef\x02\x00\x01\x00\x00\x00"),
+        mk_magic("ext", b"\x53\xef\x02\x00\x02\x00\x00\x00"),
+        mk_magic("ext", b"\x53\xef\x02\x00\x03\x00\x00\x00"),
+    ]
 }
 
 pub fn sig_ext_parse(data: [u8], off: u64) -> Option<Hit> {
@@ -61,11 +36,9 @@ pub fn sig_ext_parse(data: [u8], off: u64) -> Option<Hit> {
     let base: u64 = off - ext_magic_offset
 
     // Rust requires ext_data.len() >= 1024 + 1024.
-    let .Some(required_end) = ext_safe_add(base,
-        ext_superblock_offset + ext_superblock_size) else { return .None }
-    if required_end > data.len() { return .None }
+    if !has_bytes(data, base, ext_superblock_offset + ext_superblock_size) { return .None }
 
-    let .Some(sb) = ext_safe_add(base, ext_superblock_offset) else { return .None }
+    let sb: u64 = base + ext_superblock_offset
     let .Some(inodes_count) = get_u32le(data, sb) else { return .None }
     let .Some(blocks_count) = get_u32le(data, sb + 4u64) else { return .None }
     let .Some(reserved_blocks_count) = get_u32le(data, sb + 8u64) else { return .None }
@@ -96,7 +69,7 @@ pub fn sig_ext_parse(data: [u8], off: u64) -> Option<Hit> {
     let block_size: u64 = if log_block_size == 0u64 { 1024u64 }
         else if log_block_size == 1u64 { 2048u64 }
         else { 4096u64 }
-    let .Some(image_size) = ext_safe_mul(block_size, blocks_count) else { return .None }
+    let image_size: u64 = block_size * blocks_count
 
     // Exact Rust argument order (labels appear shifted relative to fields).
     let desc: str = "EXT filesystem for ${os}, inodes: ${inodes_count}, block size: ${block_size}, block count: ${free_blocks_count}, free blocks: ${reserved_blocks_count}, reserved blocks: ${blocks_count}, total size: ${image_size} bytes"

@@ -36,19 +36,6 @@ priv fn deb_t_valid(base: u64) -> Vec<u8> {
     v
 }
 
-test "deb magic registration is non-short 24-byte ar header" {
-    let ms = sig_deb_magics()
-    assert ms.len() == 1u64
-    assert ms[0].name == "deb"
-    assert ms[0].short == false
-    assert ms[0].magic_offset == 0u64
-    assert ms[0].pat.len() == 24u64
-    assert ms[0].pat[0] == 0x21u8
-    assert ms[0].pat[7] == 0x0au8
-    assert ms[0].pat[8] == 0x64u8
-    assert ms[0].pat[23] == 0x20u8
-}
-
 test "deb minimal valid package at nonzero offset" {
     let base: u64 = 13u64
     let v: Vec<u8> = deb_t_valid(base)

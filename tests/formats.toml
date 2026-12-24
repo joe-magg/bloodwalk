@@ -1,7 +1,8 @@
 # Which samples and sources belong to which format. `tests/t NAME` runs one.
 #
 # samples: globs below $BW_SAMPLES. `generated/G/...` is written by
-#          tests/samples/G.py; every generated file must match some format.
+#          tests/samples/G.py, into ~/.cache/bloodwalk-tests; every generated file
+#          must match some format.
 # perf:    large files in $BW_TOOLCHAIN/samples-perf whose extraction is costed.
 # sources: files besides src/signatures/NAME.blood, src/extractors/NAME.blood and
 #          tests/NAME*_tests.blood that affect only the formats listing them.
@@ -15,7 +16,7 @@ samples = ["generated/platform/android*"]
 samples = ["generated/disk/apfs*", "vendor/tool-apfs*"]
 [arcadyan]
 samples = ["generated/lzma_xz/arcadyan*", "upstream/arcadyan.bin"]
-sources = ["src/lzmadec.blood"]
+sources = ["src/extractors/lzma.blood", "src/lzmadec.blood"]
 [autel]
 samples = ["generated/vendor/autel*"]
 [binhdr]
@@ -64,11 +65,11 @@ samples = ["generated/disk/fat*", "realfs/fat.img", "crafted/*fat*"]
 samples = ["generated/media/gif*", "corpus/gif*", "crafted/gif*"]
 [gpg]
 samples = ["generated/deflate/gpg*"]
-sources = ["src/inflate.blood"]
+sources = ["src/extractors/zlib.blood", "src/inflate.blood", "tests/inflate_tests.blood"]
 [gzip]
 samples = ["generated/deflate/gzip*", "generated/deflate_params/w*", "deflate-ext/gz*", "corpus/gzip*", "upstream/gzip.bin", "crafted/gz_trail.bin"]
 perf = ["a.gz", "3000-small.tar"]
-sources = ["src/inflate.blood"]
+sources = ["src/extractors/zlib.blood", "src/inflate.blood", "tests/inflate_tests.blood"]
 [iso9660]
 samples = ["generated/disk/iso*", "realfs/iso.img", "corpus/iso*"]
 [jboot]
@@ -163,16 +164,20 @@ samples = ["generated/exec/wind*"]
 [xz]
 samples = ["generated/lzma_xz/xz*", "generated/lzma_params/xz*", "corpus/xz*", "crafted/bad_xz.bin"]
 perf = ["a.xz"]
-sources = ["src/lzmadec.blood"]
+sources = ["src/extractors/lzma.blood", "src/lzmadec.blood"]
 [yaffs]
 samples = ["generated/fsb/yaffs*", "upstream/yaffs2.bin"]
 [zip]
 samples = ["generated/archive/zip*", "corpus/zip*", "upstream/zip*", "crafted/t.zip"]
 [zlib]
 samples = ["generated/deflate/zlib*", "deflate-ext/zl*", "crafted/a.zlib"]
-sources = ["src/inflate.blood"]
+sources = ["src/inflate.blood", "tests/inflate_tests.blood"]
 [zstd]
 samples = ["generated/compmisc/zstd*", "corpus/zstd*"]
+
+# The scan and extraction loops.
+[extraction]
+samples = ["generated/extraction/*"]
 
 # Whole images: many formats at once, and formats 3.1.0 does not know.
 [firmware]

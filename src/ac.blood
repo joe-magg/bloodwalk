@@ -1,10 +1,6 @@
-/// Aho-Corasick multi-pattern byte search for bwalk's scan engine.
-/// Pure data structure + search helpers (no needs/fails).
-///
-/// Build an automaton once from the full `Magic` list with `ac_build`; short
-/// magics are skipped here (they only match at fixed offsets and are handled
-/// separately by `scan`). Pattern indices in results are positions in the
-/// original `magics` slice.
+/// Aho-Corasick multi-pattern byte search for the scan engine: `ac_build` makes
+/// an automaton from a list of patterns, `ac_advance` runs it. Patterns are
+/// identified by their position in that list.
 namespace bloodwalk
 
 /// One outgoing goto edge in the trie.
@@ -13,6 +9,10 @@ pub struct AcEdge {
     b: u8
     to: u64
 }
+
+priv const AC_DEEP: u8 = 0u8
+priv const AC_SHALLOW: u8 = 1u8
+priv const AC_ACCEPT: u8 = 2u8
 
 /// Built automaton as a dense DFA: `next[state * 256 + byte]` is the following
 /// state, with failure links already folded in. `out[state]` lists the patterns
@@ -23,10 +23,6 @@ pub struct AcEdge {
 /// So where no pattern is under way (`kind` is AC_SHALLOW: at most one byte
 /// matched), the search skips to the next two bytes that start a pattern, whose
 /// bits are set in `pairs`; `mids` does the same for bytes two and three.
-priv const AC_DEEP: u8 = 0u8
-priv const AC_SHALLOW: u8 = 1u8
-priv const AC_ACCEPT: u8 = 2u8
-
 pub struct AcState {
     next: Vec<u32>
     kind: Vec<u8>
@@ -45,9 +41,7 @@ priv fn ac_edge_find(edges: [AcEdge], b: u8) -> Option<u64> {
     .None
 }
 
-/// Build an Aho-Corasick automaton over all non-short `Magic` patterns.
-/// `pat_len[pi]` is the pattern length for original pattern index `pi`
-/// (0 for skipped/empty patterns).
+/// Build the automaton. An empty pattern never matches.
 pub fn ac_build(magics: [Magic]) -> AcState {
     let goto: Vec<Vec<AcEdge>> = Vec.new<Vec<AcEdge>>()
     let flink: Vec<u64> = Vec.new<u64>()
@@ -56,31 +50,14 @@ pub fn ac_build(magics: [Magic]) -> AcState {
     goto.push(Vec.new<AcEdge>())
     flink.push(0u64)
     out.push(Vec.new<u64>())
-    let n: u64 = magics.len()
-    let z: u64 = 0
-    while z < n {
-        pat_len.push(0u64)
-        z = z + 1u64
-    }
 
-    // Insert every non-short, non-empty pattern into the trie.
-    let pi: u64 = 0
-    while pi < n {
-        let m: Magic = magics[pi].clone()
-        if m.short {
-            pi = pi + 1u64
-            continue
-        }
-        let pat: [u8] = m.pat.view_of()
-        if pat.len() == 0u64 {
-            pi = pi + 1u64
-            continue
-        }
-        pat_len[pi] = pat.len()
+    // Insert every pattern into the trie.
+    for pi in 0u64..magics.len() {
+        let pat: [u8] = magics[pi].pat.view_of()
+        pat_len.push(pat.len())
+        if pat.len() == 0u64 { continue }
         let s: u64 = 0
-        let j: u64 = 0
-        while j < pat.len() {
-            let b: u8 = pat[j]
+        for b in pat {
             let found = ac_edge_find(goto[s].view_of(), b)
             match found {
                 .Some(nx) => { s = nx }
@@ -93,10 +70,8 @@ pub fn ac_build(magics: [Magic]) -> AcState {
                     s = ns
                 }
             }
-            j = j + 1u64
         }
         out[s].push(pi)
-        pi = pi + 1u64
     }
 
     let nstates: u64 = goto.len()
@@ -256,20 +231,4 @@ pub fn ac_advance(data: [u8], ac: AcState, from: u64, node: u64) -> (u64, u64) {
         s = to
     }
     (n, s)
-}
-
-/// All overlapping matches at offsets >= `from` as (match_offset, pattern
-/// index), in discovery order: by match end, then as listed in `out`.
-pub fn ac_find_all(data: [u8], ac: AcState, from: u64) -> Vec<(u64, u64)> {
-    let res: Vec<(u64, u64)> = Vec.new<(u64, u64)>()
-    let i: u64 = from
-    let node: u64 = 0u64
-    while i < data.len() {
-        let (at, reached): (u64, u64) = ac_advance(data, ac, i, node)
-        if at >= data.len() { break }
-        node = reached
-        i = at + 1u64
-        for pi in ac.out[node].view_of() { res.push((i - ac.pat_len[pi], pi)) }
-    }
-    res
 }

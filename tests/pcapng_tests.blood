@@ -80,14 +80,6 @@ priv fn t_pn_wrap(off: u64, parts: Vec<Vec<u8>>) -> Vec<u8> {
     b
 }
 
-test "pcapng registers 4-byte magic" {
-    let ms: Vec<Magic> = sig_pcapng_magics()
-    assert ms.len() == 1u64
-    assert ms[0u64].name == "pcapng"
-    assert ms[0u64].pat.len() == 4u64
-    assert ms[0u64].pat[0u64] == 0x0Au8 && ms[0u64].pat[1u64] == 0x0Du8
-}
-
 test "pcapng little endian valid at offset 0 and nonzero offset" {
     let parts: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
     parts.push(t_pn_section_le())

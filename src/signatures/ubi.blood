@@ -36,31 +36,13 @@
 ///     at the match offset, which cannot reject any scan-reachable input.
 namespace bloodwalk
 
-priv fn ubi_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+priv const UBI_VOL_MAGIC: [u8; 5] = b"UBI!\x01"
+priv const UBI_EC_MAGIC: [u8; 8] = b"UBI#\x01\x00\x00\x00"
+priv const UBIFS_MAGIC: [u8; 4] = b"\x31\x18\x10\x06"
 
-priv fn ubi_ec_magic_bytes() -> Vec<u8> {
-    ubi_bytes([0x55u8, 0x42u8, 0x49u8, 0x23u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8]) // "UBI#\x01\x00\x00\x00"
-}
+pub fn sig_ubi_magics() -> Vec<Magic> { [mk_magic("ubi", b"UBI#\x01\x00\x00\x00")] }
 
-priv fn ubi_vol_magic_bytes() -> Vec<u8> {
-    ubi_bytes([0x55u8, 0x42u8, 0x49u8, 0x21u8, 0x01u8]) // "UBI!\x01"
-}
-
-priv fn ubi_fs_magic_bytes() -> Vec<u8> {
-    ubi_bytes([0x31u8, 0x18u8, 0x10u8, 0x06u8])
-}
-
-pub fn sig_ubi_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("ubi", ubi_ec_magic_bytes()))
-    t
-}
-
-pub fn sig_ubifs_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("ubifs", ubi_fs_magic_bytes()))
-    t
-}
+pub fn sig_ubifs_magics() -> Vec<Magic> { [mk_magic("ubifs", b"\x31\x18\x10\x06")] }
 
 /// UBI checksum: (!crc32(data)) & 0xFFFFFFFF.
 priv fn ubi_crc(data: [u8], off: u64, n: u64) -> u64 {
@@ -76,7 +58,7 @@ priv struct UbiEcHeader {
 
 /// Port of structures/ubi.rs parse_ubi_ec_header.
 priv fn ubi_parse_ec_header(data: [u8], off: u64) -> Option<UbiEcHeader> {
-    if !starts_with(data, off, ubi_ec_magic_bytes().view_of()) { return .None }
+    if !starts_with(data, off, UBI_EC_MAGIC) { return .None }
     if !has_bytes(data, off, 64u64) { return .None }
 
     let .Some(version) = get_u8(data, off + 4u64) else { return .None }
@@ -112,7 +94,7 @@ priv fn ubi_parse_ec_header(data: [u8], off: u64) -> Option<UbiEcHeader> {
 
 /// Port of structures/ubi.rs parse_ubi_volume_header (returns true on Ok).
 priv fn ubi_parse_volume_header(data: [u8], off: u64) -> bool {
-    if !starts_with(data, off, ubi_vol_magic_bytes().view_of()) { return false }
+    if !starts_with(data, off, UBI_VOL_MAGIC) { return false }
     if !has_bytes(data, off, 64u64) { return false }
 
     let .Some(pad1) = get_u32be(data, off + 16u64) else { return false }
@@ -128,67 +110,62 @@ priv fn ubi_parse_volume_header(data: [u8], off: u64) -> bool {
     calc_crc == stored_crc
 }
 
-/// Port of signatures/ubi.rs get_ubi_image_size over data[off..].
-priv fn ubi_image_size(input: std.ReadMap, off: u64) -> Option<u64> {
+/// Offsets of all valid volume headers from the first erase block on. Every erase
+/// block of a truncated image is tried and rejected in turn, so searching the rest
+/// of the file for each of them would take quadratic time.
+pub struct UbiVolumes {
+    searched: bool
+    offsets: Vec<u64>
+}
+
+pub fn ubi_volumes_new() -> UbiVolumes { UbiVolumes { searched: false, offsets: Vec.new<u64>() } }
+
+/// `off` must not decrease between calls with the same `volumes`.
+priv fn ubi_find_volumes(input: std.ReadMap, off: u64, mut volumes: UbiVolumes) {
+    if volumes.searched { return }
+    volumes.searched = true
     let data: [u8] = input.view_of()
-    let vol_magic: Vec<u8> = ubi_vol_magic_bytes()
-
-    let block_count: u64 = 0u64
-    let prev_vol_offset: u64 = 0u64
-    let best_leb_size: u64 = 0u64
-    let best_leb_count: u64 = 0u64
-    let cand_sizes: Vec<u64> = Vec.new<u64>()
-    let cand_counts: Vec<u64> = Vec.new<u64>()
-
-    // Overlapping scan for every "UBI!\x01" occurrence.
     let from: u64 = off
-    while find_input(input, from, vol_magic.view_of()) is .Some(at) {
-        let pos: u64 = at - off
-        if ubi_parse_volume_header(data, off + pos) {
-            block_count = block_count + 1u64
-
-            // Distance between two consecutive valid volume headers.
-            if prev_vol_offset != 0u64 {
-                let this_leb: u64 = pos - prev_vol_offset
-                let found: bool = false
-                let j: u64 = 0u64
-                while j < cand_sizes.len() {
-                    if cand_sizes[j] == this_leb {
-                        cand_counts[j] = cand_counts[j] + 1u64
-                        found = true
-                        break
-                    }
-                    j = j + 1u64
-                }
-                if !found {
-                    cand_sizes.push(this_leb)
-                    cand_counts.push(1u64)
-                }
-            }
-            prev_vol_offset = pos
-        }
+    while find_input(input, from, UBI_VOL_MAGIC) is .Some(at) {
+        if ubi_parse_volume_header(data, at) { volumes.offsets.push(at) }
         from = at + 1u64
     }
+}
 
-    // Pick the most common LEB size (strictly greater; first seen on ties).
-    let k: u64 = 0u64
-    while k < cand_sizes.len() {
-        if cand_counts[k] > best_leb_count {
-            best_leb_size = cand_sizes[k]
-            best_leb_count = cand_counts[k]
+/// Port of signatures/ubi.rs get_ubi_image_size over the headers from `off` on.
+priv fn ubi_image_size(offsets: [u64], off: u64) -> Option<u64> {
+    let block_count: u64 = 0u64
+    let previous: u64 = off
+    // Distances between consecutive valid volume headers, and how often each occurs.
+    let distances: Map<u64, u64> = Map.new<u64, u64>()
+
+    for at in offsets {
+        if at < off { continue }
+        if block_count > 0u64 {
+            let distance: u64 = at - previous
+            distances.insert(distance, (distances.get_cloned(distance) ?? 0u64) + 1u64)
         }
-        k = k + 1u64
+        block_count = block_count + 1u64
+        previous = at
     }
 
-    if best_leb_size != 0u64 && block_count != 0u64 {
-        if block_count > 18446744073709551615u64 / best_leb_size { return .None }
-        return .Some(block_count * best_leb_size)
+    // The most common distance is the LEB size; the first seen wins a tie.
+    let leb_size: u64 = 0u64
+    let best: u64 = 0u64
+    for distance in distances.keys_view() {
+        let count: u64 = distances.get_cloned(distance) ?? 0u64
+        if count > best {
+            leb_size = distance
+            best = count
+        }
     }
-    .None
+    // Cannot overflow: the distances add up to at most the file size, so many
+    // blocks and a large winning distance exclude each other.
+    if leb_size == 0u64 { .None } else { .Some(block_count * leb_size) }
 }
 
 /// Port of signatures/ubi.rs ubi_parser.
-pub fn sig_ubi_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+pub fn sig_ubi_parse(input: std.ReadMap, off: u64, mut volumes: UbiVolumes) -> Option<Hit> {
     let data: [u8] = input.view_of()
     if off >= data.len() { return .None }
     let .Some(ec) = ubi_parse_ec_header(data, off) else { return .None }
@@ -197,7 +174,8 @@ pub fn sig_ubi_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     // Rust: file_data.len() > offset + data_offset (and same for volume).
     if !(ec.data_offset < avail && ec.volume_offset < avail) { return .None }
 
-    let .Some(image_size) = ubi_image_size(input, off) else { return .None }
+    ubi_find_volumes(input, off, mut volumes)
+    let .Some(image_size) = ubi_image_size(volumes.offsets, off) else { return .None }
     let desc: str = "UBI image, version: ${ec.version}, image size: ${image_size} bytes"
     .Some(Hit {
         name: "ubi",
@@ -212,7 +190,7 @@ pub fn sig_ubi_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
 /// parse_ubi_superblock_header.
 pub fn sig_ubifs_parse(data: [u8], off: u64) -> Option<Hit> {
     if off >= data.len() { return .None }
-    if !starts_with(data, off, ubi_fs_magic_bytes().view_of()) { return .None }
+    if !starts_with(data, off, UBIFS_MAGIC) { return .None }
     if !has_bytes(data, off, 128u64) { return .None }
 
     let .Some(stored_crc) = get_u32le(data, off + 4u64) else { return .None }

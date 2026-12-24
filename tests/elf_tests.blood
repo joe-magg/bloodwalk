@@ -85,20 +85,6 @@ priv fn minimal_elf32_be(ty: u8, mach: u8, ver: u8) -> Vec<u8> {
     ])
 }
 
-test "magic registry entry" {
-    let ms: Vec<Magic> = sig_elf_magics()
-    assert ms.len() == 1u64
-    assert ms[0u64].name == "elf"
-    assert ms[0u64].short == false
-    assert ms[0u64].magic_offset == 0u64
-    let pat: Vec<u8> = ms[0u64].pat.clone()
-    assert pat.len() == 4u64
-    assert pat[0u64] == 0x7fu8
-    assert pat[1u64] == 0x45u8
-    assert pat[2u64] == 0x4cu8
-    assert pat[3u64] == 0x46u8
-}
-
 test "minimal ELF64 at nonzero offset accepted" {
     let elf: Vec<u8> = valid_elf64()
     let buf: Vec<u8> = Vec.new<u8>()

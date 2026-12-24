@@ -454,6 +454,13 @@ def make_romfs():
     bad[12] ^= 1
     write("romfs_bad_crc.bin", bytes(bad))
 
+    # The checksum holds over whole words, but the size is no multiple of 4.
+    odd = bytearray(good)
+    odd[8:16] = struct.pack(">II", len(good) - 2, 0)
+    total = sum(struct.unpack(f">{len(odd) // 4}I", odd))
+    odd[12:16] = struct.pack(">I", -total & 0xFFFFFFFF)
+    write("romfs_size_not_words.bin", bytes(odd))
+
     small = bytearray(good)
     put(small, 8, struct.pack(">I", 16))
     write("romfs_size_16.bin", bytes(small))
@@ -504,12 +511,14 @@ def ext_magic_bytes(state, errors, minor=0):
     return struct.pack("<HHHH", 0xEF53, state, errors, minor)[:8]
 
 
-def ext_build(base=0, length=None, blocks_count=500, inodes_count=100,
-              reserved=50, free_blocks=400, first_data=0, log_block=1,
+def ext_build(base=0, length=None, blocks_count=6, inodes_count=100,
+              reserved=1, free_blocks=4, first_data=0, log_block=1,
               state=1, errors=1, minor=0, creator_os=0, rev_level=1,
               file_length=None, magic_override=None):
     if length is None:
-        length = 2048
+        # All of it: a hit that ends past the file is dropped, whatever it says.
+        size = blocks_count * (1024 << log_block)
+        length = size if 2048 <= size <= 1 << 16 else 2048
     total = base + length if file_length is None else file_length
     b = bytearray(b"\x33" * total)
     put(b, base + 1024, b"\x00" * min(1024, max(0, total - (base + 1024))))
@@ -540,7 +549,7 @@ def make_ext():
             write(f"ext_magic_s{state}_e{errors}.bin",
                   ext_build(state=state, errors=errors))
 
-    write("ext_embed.bin", ext_build(base=13, length=2048))
+    write("ext_embed.bin", ext_build(base=13))
     write("ext_os_hurd.bin", ext_build(creator_os=1))
     write("ext_os_masix.bin", ext_build(creator_os=2))
     write("ext_os_freebsd.bin", ext_build(creator_os=3))
@@ -591,12 +600,12 @@ def make_ext():
                     "-O", "none,^has_journal,^metadata_csum,^64bit",
                     "-E", "lazy_itable_init=0,nodiscard,root_owner=0:0",
                     "-U", "00000000-0000-0000-0000-000000000000",
-                    "-L", "vol", "-d", src, out, "1024",
+                    "-L", "vol", "-d", src, out, "240k",
                 ]
                 p = subprocess.run(cmd, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, timeout=30)
                 if p.returncode == 0 and os.path.exists(out):
-                    data = open(out, "rb").read(131072)
+                    data = open(out, "rb").read()
                     write(f"ext_real_{fs}_{bs}.img", data)
             finally:
                 if os.path.exists(out):
@@ -611,12 +620,12 @@ def make_ext():
                     mk, "-q", "-F", "-b", "1024", "-I", "128",
                     "-E", "lazy_itable_init=0,nodiscard,root_owner=0:0,revision=0",
                     "-U", "00000000-0000-0000-0000-000000000000",
-                    "-d", src, out, "1024",
+                    "-d", src, out, "240k",
                 ]
                 p = subprocess.run(cmd, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, timeout=30)
                 if p.returncode == 0 and os.path.exists(out):
-                    data = open(out, "rb").read(131072)
+                    data = open(out, "rb").read()
                     write("ext_real_ext2_r0.img", data)
             finally:
                 if os.path.exists(out):

@@ -1,109 +1,89 @@
 # bloodwalk
 
-[Binwalk](https://github.com/ReFirmLabs/binwalk) v3.1.0 rewritten in
-[Blood](https://github.com/anomalyco/blood): finds file signatures embedded in
-firmware and other binary blobs, and optionally extracts them.
+Finds the files hidden inside firmware and other binary images, and extracts them.
+It is [Binwalk](https://github.com/ReFirmLabs/binwalk) 3.1.0 rewritten in
+[Blood](https://github.com/anomalyco/blood), with the same options and results. On
+real firmware it is usually more than twice as fast, and it needs less memory.
 
     bloodwalk firmware.bin                 # scan
-    bloodwalk -eM firmware.bin             # extract, recursively
+    bloodwalk -eM firmware.bin             # extract, and scan what was extracted
     bloodwalk -l log.json firmware.bin     # JSON log
     bloodwalk -E firmware.bin              # entropy graph
-    bloodwalk -L                           # supported signatures
-
-Options match Binwalk 3.1.0. Like Binwalk, it extracts many formats with external
-tools (`7z`, `tar`, `sasquatch`, `dtc`, ...); `-L` shows which. A format whose
-tool is missing is still identified, but its extraction fails.
+    bloodwalk -L                           # supported formats
 
 ## Install
 
-The easiest way to get bloodwalk with all of its tools is a container image. From
-a clone of this repository, with Docker or Podman installed:
+**Download:** the [latest release](https://github.com/joe-magg/bloodwalk/releases/latest)
+runs on any 64-bit Intel or AMD Linux system.
+
+**Extraction tools:** like Binwalk, bloodwalk extracts many formats with other
+programs, such as `7z` and `sasquatch`; `bloodwalk -L` lists them. Without them it
+still scans everything, but cannot extract those formats. On Ubuntu 24.04, this
+installs them all, from a clone of this repository:
+
+    sudo dependencies/ubuntu.sh
+
+**Container:** or, also from a clone, build an image that has everything, with
+Docker or Podman:
 
     sudo ./build_docker.sh
     sudo docker run --rm -t -v "$PWD":/analysis bloodwalk -eM firmware.bin
 
-The image works in `/analysis` as user 1000; add `-u 1001`, for example, to write
-files as another user. On systems with SELinux, such as Fedora, write
-`/analysis:Z`, which relabels the directory for the container.
+See [dependencies][tools] for other systems, SELinux and Podman, and
+[Contributing][contributing] to build from source.
 
-Podman needs no `sudo`, but one more option:
+## Speed and memory
 
-    ./build_docker.sh
-    podman run --rm -t --userns=keep-id -v "$PWD":/analysis:Z bloodwalk -eM firmware.bin
+Time, and highest memory use of any file in the test:
 
-To install the tools directly on Ubuntu or a similar system, run
-`sudo dependencies/ubuntu.sh`, then build bloodwalk as below. See
-[dependencies](dependencies/README.md).
-
-## Performance
-
-Against Binwalk 3.1.0 on a Ryzen 7 3700X, with 32 firmware images (2-42 MB):
-
-| | bloodwalk | Binwalk |
+| | bloodwalk | Binwalk 3.1.0 |
 |---|---|---|
-| Scan all | 0.75 s | 1.63 s |
-| Extract all (`-eM`) | 23.0 s | 70.8 s |
-| Highest memory, scanning | 35 MB | 72 MB |
-| Highest memory, extracting | 59 MB | 117 MB |
+| Scan 33 firmware images | 0.68 s, 31 MB | 1.65 s, 72 MB |
+| Extract them (`-eM`) | 22.5 s, 32 MB | 71.7 s, 117 MB |
+| Scan 2,393 small test files | 6.8 s, 20 MB | 14.6 s, 25 MB |
+| Extract them (`-eM`) | 13.4 s, 20 MB | 28.1 s, 617 MB |
+| Entropy graphs of the 3 largest images | 0.14 s, 15 MB | 0.37 s, 60 MB |
+| Scan 1 GB of random data | 0.75 s, 12 MB | 5.5 s, 1,032 MB |
+| Scan 1 GB of zeros | 0.18 s, 12 MB | 3.9 s, 1,032 MB |
+| Scan a 10 MB gzip file | 0.06 s, 7 MB | 0.09 s, 18 MB |
+| Scan a 10 MB bzip2 file | 0.85 s, 12 MB | 0.93 s, 21 MB |
+| Scan a 6 MB LZMA file | **0.30 s**, 19 MB | 0.25 s, 22 MB |
+| Scan a 2 MB LZMA kernel | **0.10 s**, 13 MB | 0.09 s, 18 MB |
 
-Memory excludes the external tools, which take most of the remaining extraction
-time. Files are not kept in memory, so size matters little: a 2 GB image scans in
-about 14 MB. Scanning large LZMA streams is slower than Binwalk, by about 15%.
+**Where bloodwalk is slower:** scanning LZMA data, by up to 20%. Firmware that is
+mostly LZMA scans at about the same speed in both; one of the 33 images took 9%
+longer. Of the small test files, 2 took slightly longer to scan and 8 to extract,
+mostly UBI and JFFS2 images, by at most 20 ms.
 
-## Build
+**About these numbers:**
 
-Needs [Blood](https://github.com/anomalyco/blood) 0.0.19, Clang 16 or newer, Git,
-and a CPU no older than Intel Haswell or AMD Zen:
+- They come from one computer (Ryzen 7 3700X, Fedora 44) and from files that we
+  chose. Yours will differ.
+- The images are real firmware, but most of the small files were made to test
+  bloodwalk, and many are damaged on purpose.
+- Extraction time includes the external tools, which are the same for both and
+  usually take most of it. Memory does not include them.
+- 10 damaged files are left out, because Binwalk crashed on them or was stopped after
+  20 seconds. bloodwalk finished all of them.
+- Images and large files are the median of 3 runs. Small files ran once.
 
-    blood pkg fetch    # once
-    blood build --release bloodwalk.main -o bloodwalk
+`tests/bench` makes these measurements, except those of 1 GB files. The results for
+each file are in `tests/bench-results`.
 
-## Test
+## More
 
-`blood test .` runs the unit tests. `tests/t` also compares bloodwalk with the
-real Binwalk 3.1.0, one format at a time (`tests/t zip`), for whatever your
-changes affect (`tests/t`), or in full (`tests/t --all`). It needs:
-
-- Linux, Python 3.11 or newer, and `binwalk` 3.1.0 at `/usr/bin/binwalk` (or `$BW_REF`);
-- a directory of samples, `$BW_SAMPLES`. Most are generated by the scripts in
-  `tests/samples/`; `tests/fetch` downloads real files from their makers.
-
-`env.sh` sets these up from a toolchain directory next to the repository.
-
-`tests/bench` measures time and memory and saves the results in
-`tests/bench-results/`, so builds can be compared later.
-
-## Differences from Binwalk 3.1.0
-
-bloodwalk recognises the same files, takes the same options and returns the same
-exit codes as Binwalk 3.1.0. It differs where Binwalk 3.1.0 has a bug, and in two
-other ways.
-
-Bugs that bloodwalk does not have:
-
-| | Binwalk 3.1.0 | bloodwalk |
-|---|---|---|
-| Order of results | can change from run to run | always the same |
-| Two equally good matches in one place | picks one at random | always picks the same one |
-| Recursive extraction (`-M`) | can miss some files | reports everything |
-| JSON log of more than one file | is not valid JSON | is always valid |
-| JSON log file that already exists | is added to, giving invalid JSON | is replaced |
-| Some damaged files | runs forever or crashes | skips or rejects them |
-| RomFS links pointing outside the image | contain the path of your output folder | stay inside the extracted files |
-
-Other differences:
-
-- **Entropy graph:** it has no title or axis labels, and shows exact values where
-  Binwalk 3.1.0 rounds them to whole numbers.
-- **Memory:** large files are not loaded into memory. bloodwalk uses much less of
-  it, but crashes if a file is cut short while it is being scanned.
-
-Binwalk 3.1.0 is from October 2024 and is still its latest release. The Binwalk
-developers have since fixed some of these bugs in their unreleased code, including
-the JSON log and some of the endless loops. A future version of bloodwalk may
-follow a newer Binwalk release.
+- [Differences from Binwalk 3.1.0][differences]: mostly bugs that bloodwalk does not
+  have.
+- [Contributing][contributing]: building, and adding a format.
+- [Tests][tests]: how bloodwalk is compared with Binwalk.
 
 ## License
 
 MIT, see `LICENSE`. This is a port of Binwalk, whose MIT license and copyright
-notice are in `LICENSE-binwalk`.
+notice are in `LICENSE-binwalk`. In a release, `THIRD-PARTY-LICENSES.txt` has
+it, and those of Blood and musl, parts of which are in the program.
+
+[tools]: https://github.com/joe-magg/bloodwalk/blob/main/dependencies/README.md
+[contributing]: https://github.com/joe-magg/bloodwalk/blob/main/CONTRIBUTING.md
+[differences]: https://github.com/joe-magg/bloodwalk/blob/main/docs/README.md
+[tests]: https://github.com/joe-magg/bloodwalk/blob/main/tests/README.md

@@ -15,18 +15,10 @@
 /// <machine>"; confidence = CONFIDENCE_MEDIUM.
 namespace bloodwalk
 
-priv fn sig_pe_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
-
 pub fn sig_pe_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("pe", sig_pe_bytes([
-        0x4du8, 0x5au8, 0x90u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8,
-        0x04u8, 0x00u8, 0x00u8, 0x00u8, 0xffu8, 0xffu8, 0x00u8, 0x00u8,
-    ])))
-    t.push(mk_magic("pe", sig_pe_bytes([
-        0x4du8, 0x5au8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
-        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
-    ])))
+    t.push(mk_magic("pe", b"\x4d\x5a\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00"))
+    t.push(mk_magic("pe", b"\x4d\x5a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"))
     t
 }
 
@@ -65,28 +57,13 @@ priv fn pe_machine_name(machine: u64) -> Option<str> {
 }
 
 /// True when all 14 reserved DOS header words checked by Rust are zero
-/// (e_res_1..e_res_4 at 28..34, e_res_5..e_res_14 at 40..58).
+/// (e_res_1..e_res_4 at 28..36, e_res_5..e_res_14 at 40..60).
+/// The 64-byte DOS header must be in bounds.
 priv fn pe_reserved_zero(data: [u8], base: u64) -> bool {
-    let offsets: Vec<u64> = Vec.new<u64>()
-    offsets.push(28u64)
-    offsets.push(30u64)
-    offsets.push(32u64)
-    offsets.push(34u64)
-    offsets.push(40u64)
-    offsets.push(42u64)
-    offsets.push(44u64)
-    offsets.push(46u64)
-    offsets.push(48u64)
-    offsets.push(50u64)
-    offsets.push(52u64)
-    offsets.push(54u64)
-    offsets.push(56u64)
-    offsets.push(58u64)
-    let i: u64 = 0u64
-    while i < offsets.len() {
-        let .Some(v) = get_u16le(data, base + offsets[i]) else { return false }
-        if v != 0u64 { return false }
-        i = i + 1u64
+    for at in 28u64..60u64 {
+        // e_oemid and e_oeminfo
+        if at >= 36u64 && at < 40u64 { continue }
+        if data[base + at] != 0u8 { return false }
     }
     true
 }

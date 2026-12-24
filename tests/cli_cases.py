@@ -1,5 +1,5 @@
 """Command-line behaviour: output text, exit codes, files, JSON and entropy logs."""
-import json, os, re, shutil, subprocess, tempfile
+import bz2, gzip, io, json, lzma, os, random, re, shutil, subprocess, tarfile, tempfile, zlib
 import harness as H
 
 C = os.path.join(H.SAMPLES, "corpus")
@@ -12,6 +12,8 @@ SAME = [
     (["-L"],), (["-qL"],), (["-E", GZ],), (["-eM", ZIP],), (["--search-all", "--quiet", GZ],),
     (["--bad", GZ],), (["--carve", GZ],), (["--stdin"],), (["-E", "--png", "x", GZ],), (["-x", "a", "-y", "b", GZ],), (["-eE", GZ],), (["-q", "-q", GZ],), ([GZ, ZIP],),
     (["-t", "0", GZ],), ([],), (["-y", "gzip", GZ],), (["nonexistent"],), (["-e", "nonexistent"],), (["-E", "nonexistent"],), (["/etc"],),
+    (["-eCout", GZ],), (["-eC=out", GZ],), (["-e", "-C", "x//y/", GZ],), (["-e", GZ + "/"],), (["//" + GZ],), (["/" + GZ],),
+    ([GZ, "-y", "zip", "-y", "gzip"],), ([GZ, "-x", "zip", "-x", "gzip"],),
     (["-l", "/nonexistent/x", GZ],), (["-e", "-C", "/proc/x", GZ],), (["-e", "-t", "0", GZ],), (["-E", "-t", "0", GZ],), (["-L", "-t", "0"],),
     ([GZ, "-y", ""],), ([GZ, "-y", "gzip,"],), ([GZ, "-x", ""],), ([b"\xff.gz"],), (["-t", "x", GZ],), (["-l"],), (["-E", "-l", "/nonexistent/x", GZ],),
 ]
@@ -68,6 +70,60 @@ def full(tool, args):
         shutil.rmtree(d, ignore_errors=True)
 
 
+def text_sample(tool, data, args=()):
+    """Odd characters from inside a file, in the display and in the log."""
+    with tempfile.TemporaryDirectory(prefix="bwt-") as d:
+        path = os.path.join(d, "sample.bin")
+        with open(path, "wb") as f:
+            f.write(data)
+        status, lines = same(tool, [*args, path], {})
+        return (status, lines) if status != "ok" else same_log(tool, [*args, path])
+
+
+def many_hits(tool):
+    """Work must grow with the number of hits, not with its square."""
+    member = gzip.compress(b"x" * 30, mtime=0)
+    with tempfile.TemporaryDirectory(prefix="bwt-") as d:
+        cost = []
+        for n in (4000, 16000):
+            path = os.path.join(d, f"{n}.bin")
+            with open(path, "wb") as f:
+                f.write(member * n)
+            cost.append(H.cost([tool, "-e", path], d)[0])
+    return ("ok", []) if cost[1] < 5 * cost[0] else ("FAIL", [f"  4 times the hits took {cost[1] / cost[0]:.1f} times the work"])
+
+
+def progress(tool):
+    """An interrupted run has shown and logged the files it finished."""
+    with tempfile.TemporaryDirectory(prefix="bwt-") as d:
+        path = os.path.join(d, "many.tar")
+        member = gzip.compress(b"x" * 30, mtime=0)
+        with tarfile.open(path, "w") as t:
+            for i in range(20000):
+                info = tarfile.TarInfo(f"{i}.gz")
+                info.size = len(member)
+                t.addfile(info, io.BytesIO(member))
+        p = subprocess.Popen([tool, "-eM", "-l", "log", path], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        seen = b""
+        while seen.count(b"\nDECIMAL") < 4 and (piece := os.read(p.stdout.fileno(), 4096)):
+            seen += piece
+        entries = open(os.path.join(d, "log")).read().count('"Analysis"')
+        p.stdout.close()  # which it must notice, and stop
+        err = p.stderr.read()
+        code = p.wait(timeout=30)
+        good = code == 255 and err and 3 < entries < 20000
+        return ("ok", []) if good else ("FAIL", [f"  exit {code}, {entries} log entries, {err!r}"])
+
+
+def closed_pipe(tool):
+    """Nobody reads the output: say so instead of being killed by a signal."""
+    r, w = os.pipe()
+    os.close(r)
+    p = subprocess.run([tool, GZ], stdout=w, stderr=subprocess.PIPE, timeout=30)
+    os.close(w)
+    return ("ok", []) if p.returncode == 255 and p.stderr else ("FAIL", [f"  exit {p.returncode}, {p.stderr!r}"])
+
+
 def log_text(tool, args, script=None):
     d = os.path.realpath(tempfile.mkdtemp(prefix="bwt-"))
     try:
@@ -95,7 +151,7 @@ def recursive_log(tool):
 
 def unreadable(tool):
     """Files whose names are not UTF-8 are reported, not skipped."""
-    path = os.path.join(H.SAMPLES, "generated", "archive", "zip_name_not_utf8.zip")
+    path = os.path.join(H.generated("archive"), "zip_name_not_utf8.zip")
     names = lambda t: sorted(re.findall(r"(?:read|open file) .*?/0/(\S*?):?(?: .*)?$", once(t, ["-eM", path], {})[3], re.M))
     mine = names(tool)
     for _ in range(8):
@@ -104,10 +160,31 @@ def unreadable(tool):
     return "DIFF", [f"  {names(H.REF)} vs {mine}"]
 
 
+def no_room(tool, compress, padding):
+    """Writing fails halfway through what is extracted. Also when a scan rejects
+    the stream afterwards, or finds more behind it."""
+    def once_limited(t):
+        with tempfile.TemporaryDirectory(prefix="bwt-") as d:
+            with open(os.path.join(d, "x.bin"), "wb") as f:
+                f.write(compress(random.Random(1).randbytes(1 << 10) * (1 << 10)) + padding)
+            # At most 100 KB per file; without the signal, write() returns an error.
+            p = subprocess.run(["bash", "-c", 'trap "" XFSZ; ulimit -f 100; exec "$@"', "-", t, "-e", "x.bin"], cwd=d, capture_output=True, text=True, timeout=30)
+            return p.returncode, re.findall(r"^\[.\] .*|^\d+ +0x\w+", p.stdout, re.M), {k: v for k, v in H.tree(os.path.join(d, "extractions")).items() if not k.endswith("x.bin")}
+    mine = once_limited(tool)
+    if compress is bz2.compress:
+        # Deviation: upstream calls this a success, leaving part of the file.
+        return ("ok", []) if "[-] Extraction of bzip2 data at offset 0x0 failed!" in mine[1] and list(mine[2]) == ["x.bin.extracted"] else ("FAIL", [f"  {mine}"])
+    for _ in range(8):
+        ref = once_limited(H.REF)
+        if mine == ref:
+            return "ok", []
+    return "DIFF", [f"  {ref}", f"  {mine}"]
+
+
 def missing_tool(tool):
     """A tool that is not installed is named, as upstream does."""
     code, out, files, err = once(tool, ["-e", ZIP], {"PATH": "/nonexistent"})
-    good = "7z" in err and once(H.REF, ["-e", ZIP], {"PATH": "/nonexistent"})[:3] == (code, out, files)
+    good = "7z" in err and any(once(H.REF, ["-e", ZIP], {"PATH": "/nonexistent"})[:3] == (code, out, files) for _ in range(8))  # the oracle can lose results
     return ("ok", []) if good else ("FAIL", [f"  {err!r}"])
 
 
@@ -130,7 +207,16 @@ def cases(tool):
         yield "twice: " + args[0], lambda a=args: same_twice(tool, a)
     for args in (["-L"], [GZ], ["nonexistent"]):
         yield "full disk: " + os.path.basename(args[0]), lambda a=args: full(tool, a)
+    spaces = "".join(map(chr, [9, 10, 11, 12, 13, 0x85, 0xA0, 0x1680, *range(0x2000, 0x200E), 0x2028, 0x2029, 0x202E, 0x202F, 0x205F, 0x3000, 0xFEFF]))
+    wind = ("xxWIND version " + "".join(f"{i}{c}" for i, c in enumerate(spaces)) + "\x1b[31m\"\\\x7f end").encode() + bytes(64)
+    yield "Unicode whitespace and control characters", lambda: text_sample(tool, wind)
+    yield "closed pipe", lambda: closed_pipe(tool)
+    yield "very many hits", lambda: many_hits(tool)
+    yield "progress of an interrupted run", lambda: progress(tool)
     yield "recursive log is valid JSON", lambda: recursive_log(tool)
     yield "names that are not UTF-8", lambda: unreadable(tool)
+    for name, compress in (("gzip", gzip.compress), ("bzip2", bz2.compress), ("lzma", lambda b: lzma.compress(b, lzma.FORMAT_ALONE)), ("xz", lzma.compress), ("zlib", zlib.compress)):
+        yield f"no room to extract {name}", lambda c=compress: no_room(tool, c, b"")
+        yield f"no room to extract {name}, more behind it", lambda c=compress: no_room(tool, c, b"Copyright 2020 Somebody")
     yield "missing tool", lambda: missing_tool(tool)
     yield "any number of threads", lambda: threads(tool)

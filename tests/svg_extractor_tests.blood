@@ -14,26 +14,13 @@ priv fn xtsvg_body() -> Vec<u8> {
     std.bytes.of_str("<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>")
 }
 
-test "ext_svg dry-run computes total size and writes nothing" {
+test "ext_svg writes image.svg with exact source slice" {
     provide { std.sys.MemFs } {
         let body: Vec<u8> = xtsvg_body()
         let buf: Vec<u8> = xtsvg_prefixed(4u64, body.view_of())
-        let r: ExtrResult = ext_svg(buf.view_of(), 4u64, 0u64, "/out_svg", true)
+        let r: ExtrResult = extract_bytes("svg", buf.view_of(), 4u64, "/out_svgw")
         assert r.success
-        assert r.size == body.len()
-        assert r.out_dir == "/out_svg"
         assert r.do_not_recurse
-        let exists: bool = std.sys.Fs.exists("/out_svg/image.svg")?
-        assert !exists
-    }
-}
-
-test "ext_svg dry=false writes image.svg with exact source slice" {
-    provide { std.sys.MemFs } {
-        let body: Vec<u8> = xtsvg_body()
-        let buf: Vec<u8> = xtsvg_prefixed(4u64, body.view_of())
-        let r: ExtrResult = ext_svg(buf.view_of(), 4u64, 0u64, "/out_svgw", false)
-        assert r.success
         assert r.size == body.len()
         let data: Vec<u8> = std.sys.Fs.read("/out_svgw/image.svg")?
         assert data.len() == body.len()
@@ -49,19 +36,19 @@ test "ext_svg requires head xmlns tag and matching close tag" {
     provide { std.sys.MemFs } {
         // No xmlns head attribute -> no head tag counted.
         let nohead: Vec<u8> = std.bytes.of_str("<svg width=\"1\"></svg>")
-        let r1: ExtrResult = ext_svg(nohead.view_of(), 0u64, 0u64, "/out_svgf", true)
+        let r1: ExtrResult = extract_bytes("svg", nohead.view_of(), 0u64, "/out_svgf")
         assert !r1.success
 
         // No closing tag.
         let noclose: Vec<u8> = std.bytes.of_str("<svg xmlns=\"http://www.w3.org/2000/svg\">")
-        let r2: ExtrResult = ext_svg(noclose.view_of(), 0u64, 0u64, "/out_svgf", true)
+        let r2: ExtrResult = extract_bytes("svg", noclose.view_of(), 0u64, "/out_svgf")
         assert !r2.success
 
         // Two head tags -> break/reject.
         let two: Vec<u8> = std.bytes.of_str(
             "<svg xmlns=\"http://www.w3.org/2000/svg\"><svg xmlns=\"http://www.w3.org/2000/svg\"></svg></svg>"
         )
-        let r3: ExtrResult = ext_svg(two.view_of(), 0u64, 0u64, "/out_svgf", false)
+        let r3: ExtrResult = extract_bytes("svg", two.view_of(), 0u64, "/out_svgf")
         assert !r3.success
         let exists: bool = std.sys.Fs.exists("/out_svgf/image.svg")?
         assert !exists
@@ -69,7 +56,7 @@ test "ext_svg requires head xmlns tag and matching close tag" {
         let junk: Vec<u8> = Vec.new<u8>()
         let k: u64 = 0u64
         while k < 32u64 { junk.push(0x41u8); k = k + 1u64 }
-        let r4: ExtrResult = ext_svg(junk.view_of(), 0u64, 0u64, "/out_svgf", true)
+        let r4: ExtrResult = extract_bytes("svg", junk.view_of(), 0u64, "/out_svgf")
         assert !r4.success
     }
 }

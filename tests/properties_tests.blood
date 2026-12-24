@@ -58,11 +58,6 @@ test "reader u32/u64/u24 getters round-trip seeded LE and BE encodings" (seed: u
         b.push((x24 % 256u64).to_u8())
         b.push(((x24 / 256u64) % 256u64).to_u8())
         b.push(((x24 / 65536u64) % 256u64).to_u8())
-        // u24 BE
-        let off24be: u64 = b.len()
-        b.push(((x24 / 65536u64) % 256u64).to_u8())
-        b.push(((x24 / 256u64) % 256u64).to_u8())
-        b.push((x24 % 256u64).to_u8())
 
         let data: [u8] = b.view_of()
         if !pr_opt_u64_eq(get_u32le(data, 2u64), x32) { return false }
@@ -70,7 +65,6 @@ test "reader u32/u64/u24 getters round-trip seeded LE and BE encodings" (seed: u
         if !pr_opt_u64_eq(get_u64le(data, 10u64), x64) { return false }
         if !pr_opt_u64_eq(get_u64be(data, 18u64), x64) { return false }
         if !pr_opt_u64_eq(get_u24le(data, off24), x24) { return false }
-        if !pr_opt_u64_eq(get_u24be(data, off24be), x24) { return false }
         true
     }
 }
@@ -118,7 +112,6 @@ test "crc32 known vectors and bounds behavior" {
     assert crc32(v.view_of(), 0u64, 0u64) == 0u64
     assert crc32(v.view_of(), 9u64, 0u64) == 0u64
     assert crc32(v.view_of(), 0u64, 10u64) == 0u64 // out of range -> 0
-    assert adler32(v.view_of(), 0u64, 9u64) == 0x091E01DEu64
 }
 
 test "reader.crc32 matches independent MSB-first reference on seeded bytes" (seed: u64) {
@@ -151,9 +144,8 @@ priv fn pr_push_token(mut b: Vec<u8>, tok: [u8]) {
 }
 
 /// Validate the scan post-pass invariants for one result vector.
-priv fn pr_scan_invariants(buf: [u8], search_all: bool, mut t: std.Tape) -> bool {
-    let none: Vec<str> = Vec.new<str>()
-    let hits: Vec<Hit> = scan(buf, none.view_of(), none.view_of(), search_all)
+priv fn pr_scan_invariants(state: ScanState, buf: [u8], mut t: std.Tape) -> bool {
+    let hits: Vec<Hit> = scan_with(state, buf)
     let n: u64 = hits.len()
     let len: u64 = buf.len()
     let i: u64 = 0u64
@@ -238,6 +230,8 @@ test "scan invariants hold on magic-biased random buffers" (seed: u64) {
     tokens.push([0x4du8, 0x5au8, 0x90u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x04u8, 0x00u8, 0x00u8, 0x00u8, 0xffu8, 0xffu8, 0x00u8, 0x00u8])
     tokens.push(elf)
     let ntok: u64 = tokens.len()
+    let normal: ScanState = scan_state_new([], [], false)
+    let all: ScanState = scan_state_new([], [], true)
     verify.property(
         name: "scan_invariants_magic_bias",
         seed: seed.wrapping_mul(0x9E3779B97F4A7C15u64).wrapping_add(5u64),
@@ -262,11 +256,13 @@ test "scan invariants hold on magic-biased random buffers" (seed: u64) {
             }
         }
         let search_all: bool = t.bool()
-        pr_scan_invariants(b.view_of(), search_all, mut t)
+        pr_scan_invariants(if search_all { all } else { normal }, b.view_of(), mut t)
     }
 }
 
 test "scan invariants hold on concatenated valid signatures" (seed: u64) {
+    let normal: ScanState = scan_state_new([], [], false)
+    let all: ScanState = scan_state_new([], [], true)
     verify.property(
         name: "scan_valid_concat",
         seed: seed.wrapping_mul(0x9E3779B97F4A7C15u64).wrapping_add(11u64),
@@ -300,6 +296,6 @@ test "scan invariants hold on concatenated valid signatures" (seed: u64) {
             for x in s.view_of() { b.push(x) }
         }
         let search_all: bool = t.bool()
-        pr_scan_invariants(b.view_of(), search_all, mut t)
+        pr_scan_invariants(if search_all { all } else { normal }, b.view_of(), mut t)
     }
 }

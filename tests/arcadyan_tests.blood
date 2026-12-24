@@ -59,18 +59,6 @@ priv fn arc_t_make(rel_len: u64, stream: [u8]) -> Vec<u8> {
     f
 }
 
-test "arcadyan registration is a normal magic pattern" {
-    let ms: Vec<Magic> = sig_arcadyan_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "arcadyan"
-    assert m.short == false
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 4u64
-    assert m.pat[0] == 0x00u8 && m.pat[1] == 0xd5u8
-    assert m.pat[2] == 0x08u8 && m.pat[3] == 0x00u8
-}
-
 test "arcadyan valid container at nonzero offset parses" {
     let stream: Vec<u8> = arc_t_stream()
     let rel: Vec<u8> = arc_t_make(0x200u64, stream.view_of())

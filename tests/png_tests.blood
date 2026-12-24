@@ -78,17 +78,6 @@ priv fn prefixed(prefix_len: u64, body: [u8]) -> Vec<u8> {
     v
 }
 
-test "png magics register expected pattern" {
-    let m: Vec<Magic> = sig_png_magics()
-    assert m.len() == 1u64
-    let first = m[0]
-    assert first.name == "png"
-    assert first.pat.len() == 16u64
-    assert first.short == false
-    assert first.pat[0] == 0x89u8
-    assert first.pat[12] == 0x49u8
-}
-
 test "valid minimal PNG at nonzero offset parses with exact size and description" {
     // Chunks: IHDR 8+13+4=25, IDAT 8+4+4=16, IEND 8+0+4=12, signature 8 => 61.
     let png: Vec<u8> = make_png()

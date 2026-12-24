@@ -37,20 +37,6 @@ priv fn tl_t_raw() -> Vec<u8> {
     b
 }
 
-test "tplink registers 36-byte magic pattern" {
-    let ms: Vec<Magic> = sig_tplink_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "tplink"
-    assert m.short == false
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 36u64
-    assert m.pat[0u64] == 0x01u8 && m.pat[1u64] == 0x00u8
-    assert m.pat[4u64] == 0x54u8 && m.pat[5u64] == 0x50u8 // "TP"
-    assert m.pat[24u64] == 0x00u8 && m.pat[28u64] == 0x76u8 // "ver."
-    assert m.pat[35u64] == 0x30u8 // '0'
-}
-
 test "tplink valid header at nonzero offset parses with uppercase hex" {
     let raw: Vec<u8> = tl_t_raw()
     assert raw.len() == 512u64

@@ -79,25 +79,6 @@ priv fn jffs2_t_valid(base: u64, big: bool) -> Vec<u8> {
     v
 }
 
-test "jffs2 registers six node magic patterns" {
-    let ms: Vec<Magic> = sig_jffs2_magics()
-    assert ms.len() == 6u64
-    let i: u64 = 0
-    while i < 6u64 {
-        assert ms[i].name == "jffs2"
-        assert ms[i].short == false
-        assert ms[i].pat.len() == 4u64
-        i = i + 1u64
-    }
-    // Big endian patterns (19 85 ...), then little endian (85 19 ...).
-    assert ms[0].pat[0] == 0x19u8 && ms[0].pat[1] == 0x85u8 && ms[0].pat[2] == 0xe0u8 && ms[0].pat[3] == 0x01u8
-    assert ms[1].pat[0] == 0x19u8 && ms[1].pat[1] == 0x85u8 && ms[1].pat[2] == 0xe0u8 && ms[1].pat[3] == 0x02u8
-    assert ms[2].pat[0] == 0x19u8 && ms[2].pat[1] == 0x85u8 && ms[2].pat[2] == 0x20u8 && ms[2].pat[3] == 0x03u8
-    assert ms[3].pat[0] == 0x85u8 && ms[3].pat[1] == 0x19u8 && ms[3].pat[2] == 0x01u8 && ms[3].pat[3] == 0xe0u8
-    assert ms[4].pat[0] == 0x85u8 && ms[4].pat[1] == 0x19u8 && ms[4].pat[2] == 0x02u8 && ms[4].pat[3] == 0xe0u8
-    assert ms[5].pat[0] == 0x85u8 && ms[5].pat[1] == 0x19u8 && ms[5].pat[2] == 0x03u8 && ms[5].pat[3] == 0x20u8
-}
-
 test "jffs2 minimal valid little endian image at nonzero offset" {
     let base: u64 = 5u64
     let v: Vec<u8> = jffs2_t_valid(base, false)

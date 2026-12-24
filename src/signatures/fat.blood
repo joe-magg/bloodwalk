@@ -11,21 +11,7 @@
 /// total_sectors_32 * bytes_per_sector, and must be > 0.
 namespace bloodwalk
 
-priv fn fat_safe_mul(a: u64, b: u64) -> Option<u64> {
-    try {
-        let r: u64 = a.checked_mul(b)?
-        .Some(r)
-    } catch { std.Overflow { .. } => .None }
-}
-
-pub fn sig_fat_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    let p: Vec<u8> = Vec.new<u8>()
-    p.push(0x55u8)
-    p.push(0xaau8)
-    t.push(mk_short_magic("fat", p, 0x01feu64))
-    t
-}
+pub fn sig_fat_magics() -> Vec<Magic> { [mk_short_magic("fat", b"\x55\xaa", 0x01feu64)] }
 
 pub fn sig_fat_parse(data: [u8], off: u64) -> Option<Hit> {
     let fat_magic_offset: u64 = 0x01feu64
@@ -72,7 +58,7 @@ pub fn sig_fat_parse(data: [u8], off: u64) -> Option<Hit> {
 
     let is_fat32: bool = fat_size_16 == 0u64
     let sectors: u64 = if total_sectors_16 != 0u64 { total_sectors_16 } else { total_sectors_32 }
-    let .Some(total_size) = fat_safe_mul(sectors, bytes_per_sector) else { return .None }
+    let total_size: u64 = sectors * bytes_per_sector
     if total_size == 0u64 { return .None }
 
     let fat_type: str = if is_fat32 { "FAT32" } else { "FAT12/16" }

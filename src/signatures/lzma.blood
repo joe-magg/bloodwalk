@@ -1,62 +1,20 @@
 /// lzma: port of binwalk 3.1.0 signatures/lzma.rs (+ structures/lzma.rs).
 ///
-/// Magic table: 4 LZMA properties bytes (0x5D, 0x6E, 0x6D, 0x6C) crossed with
-/// 12 common dictionary sizes (u32 little-endian), giving 48 5-byte patterns.
-///
-/// Validation mirrors upstream: the 14-byte LZMA-Alone header (properties,
-/// dictionary size u32 LE, decompressed size u64 LE, null byte) must pass
-/// parse_lzma_header, then the stream is fully decoded with the same auto
-/// decoder as the extractor (count-only mode) and must end with non-empty
-/// output. The reported size is the exact consumed compressed byte count and
-/// the description includes properties, dictionary size, compressed size and
-/// uncompressed size (-1 for the streamed unknown-size sentinel).
+/// The header (properties, dictionary size, decompressed size) has no real magic,
+/// so the patterns are the common combinations of its first two fields, and the
+/// stream is decoded in full to validate it and to learn its compressed size.
 namespace bloodwalk
-
-priv fn lzma_dict_supported(d: u64) -> bool {
-    if d == 0x10000000u64 { return true }
-    if d == 0x20000000u64 { return true }
-    if d == 0x01000000u64 { return true }
-    if d == 0x02000000u64 { return true }
-    if d == 0x04000000u64 { return true }
-    if d == 0x00800000u64 { return true }
-    if d == 0x00400000u64 { return true }
-    if d == 0x00200000u64 { return true }
-    if d == 0x00100000u64 { return true }
-    if d == 0x00080000u64 { return true }
-    if d == 0x00020000u64 { return true }
-    if d == 0x00010000u64 { return true }
-    false
-}
-
-priv fn lzma_prop_supported(p: u64) -> bool {
-    p == 0x5du64 || p == 0x6eu64 || p == 0x6du64 || p == 0x6cu64
-}
 
 pub fn sig_lzma_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    let properties: [u8; 4] = [0x5Du8, 0x6Eu8, 0x6Du8, 0x6Cu8]
-    let dicts: [u64; 12] = [
-        0x10000000u64,
-        0x20000000u64,
-        0x01000000u64,
-        0x02000000u64,
-        0x04000000u64,
-        0x00800000u64,
-        0x00400000u64,
-        0x00200000u64,
-        0x00100000u64,
-        0x00080000u64,
-        0x00020000u64,
-        0x00010000u64,
+    let dictionary_sizes: [u32; 12] = [
+        0x10000000u32, 0x20000000u32, 0x01000000u32, 0x02000000u32, 0x04000000u32, 0x00800000u32,
+        0x00400000u32, 0x00200000u32, 0x00100000u32, 0x00080000u32, 0x00020000u32, 0x00010000u32,
     ]
-    for p in properties {
-        for d in dicts {
-            let pat: Vec<u8> = Vec.new<u8>()
-            pat.push(p)
-            pat.push((d % 256u64).to_u8())
-            pat.push(((d / 256u64) % 256u64).to_u8())
-            pat.push(((d / 65536u64) % 256u64).to_u8())
-            pat.push(((d / 16777216u64) % 256u64).to_u8())
+    for properties in [0x5Du8, 0x6Eu8, 0x6Du8, 0x6Cu8] {
+        for size in dictionary_sizes {
+            let pat: Vec<u8> = [properties].to_vec()
+            pat.push_u32_le(size)
             t.push(mk_magic("lzma", pat))
         }
     }
@@ -66,49 +24,30 @@ pub fn sig_lzma_magics() -> Vec<Magic> {
 pub fn sig_lzma_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     let data: [u8] = input.view_of()
     let .Some(decompressed_size) = sig_lzma_header(data, off) else { return .None }
-    let (ok, consumed, out_len) =
-        lzma_auto_decompress_count(input, off, LZDEC_UNKNOWN)
+    let (ok, consumed, out_len) = lzma_auto_decompress_count(input, off)
     if !ok || out_len == 0u64 { return .None }
     .Some(sig_lzma_hit(data, off, decompressed_size, consumed))
 }
 
-/// The decompressed size field of a plausible header.
+/// The decompressed size field of a plausible header: between 256 bytes and 4 GiB,
+/// or all ones for unknown, and followed by a zero byte.
 pub fn sig_lzma_header(data: [u8], off: u64) -> Option<u64> {
-    if !has_bytes(data, off, 14u64) { return .None }
-
-    let .Some(properties) = get_u8(data, off) else { return .None }
-    let .Some(dictionary_size) = get_u32le(data, off + 1u64) else { return .None }
+    if !has_bytes(data, off, 14u64) || data[off + 13u64] != 0u8 { return .None }
     let .Some(decompressed_size) = get_u64le(data, off + 5u64) else { return .None }
-    let .Some(null_byte) = get_u8(data, off + 13u64) else { return .None }
-
-    // The magic table only registers these property/dictionary combinations.
-    if !lzma_prop_supported(properties.to_u64()) { return .None }
-    if !lzma_dict_supported(dictionary_size) { return .None }
-
-    if null_byte != 0u8 { return .None }
     if decompressed_size < 256u64 { return .None }
-    if decompressed_size != 0xffffffffffffffffu64 && decompressed_size > 0xffffffffu64 {
-        return .None
-    }
-
+    if decompressed_size > 0xFFFFFFFFu64 && decompressed_size != std.u64.MAX { return .None }
     .Some(decompressed_size)
 }
 
 /// The hit for a stream already known to be valid, of `consumed` bytes.
 pub fn sig_lzma_hit(data: [u8], off: u64, decompressed_size: u64, consumed: u64) -> Hit {
-    let properties: u8 = data[off]
     let dictionary_size: u64 = get_u32le(data, off + 1u64) ?? 0u64
-    let usize_text: str = if decompressed_size == 0xffffffffffffffffu64 {
-        "-1"
-    } else {
-        "${decompressed_size}"
-    }
-    let desc: str = "LZMA compressed data, properties: 0x${hex_upper(properties.to_u64())}, dictionary size: ${dictionary_size} bytes, compressed size: ${consumed} bytes, uncompressed size: ${usize_text} bytes"
+    let uncompressed: str = if decompressed_size == std.u64.MAX { "-1" } else { "${decompressed_size}" }
     Hit {
         name: "lzma",
         offset: off,
         size: consumed,
-        description: desc,
+        description: "LZMA compressed data, properties: 0x${hex_upper(data[off].to_u64())}, dictionary size: ${dictionary_size} bytes, compressed size: ${consumed} bytes, uncompressed size: ${uncompressed} bytes",
         confidence: CONF_HIGH,
     }
 }

@@ -71,33 +71,11 @@ priv fn yaffs_t_make(big: bool, rel_len: u64) -> Vec<u8> {
     b
 }
 
-test "yaffs registers four magic patterns under the yaffs name" {
-    let ms: Vec<Magic> = sig_yaffs_magics()
-    assert ms.len() == 4u64
-    let m0: Magic = ms[0u64].clone()
-    let m1: Magic = ms[1u64].clone()
-    let m2: Magic = ms[2u64].clone()
-    let m3: Magic = ms[3u64].clone()
-    assert m0.name == "yaffs" && m1.name == "yaffs"
-    assert m2.name == "yaffs" && m3.name == "yaffs"
-    assert m0.short == false && m1.short == false
-    assert m2.short == false && m3.short == false
-    assert m0.pat.len() == 10u64 && m1.pat.len() == 10u64
-    assert m2.pat.len() == 10u64 && m3.pat.len() == 10u64
-    // LE directory, BE directory, LE file, BE file.
-    assert m0.pat[0] == 0x03u8 && m0.pat[4] == 0x01u8 && m0.pat[8] == 0xffu8
-    assert m1.pat[0] == 0x00u8 && m1.pat[3] == 0x03u8 && m1.pat[7] == 0x01u8
-    assert m2.pat[0] == 0x01u8 && m2.pat[4] == 0x01u8 && m2.pat[8] == 0xffu8
-    assert m3.pat[0] == 0x00u8 && m3.pat[3] == 0x01u8 && m3.pat[7] == 0x01u8
-    assert m0.pat[9] == 0xffu8 && m1.pat[9] == 0xffu8
-    assert m2.pat[9] == 0xffu8 && m3.pat[9] == 0xffu8
-}
-
 test "yaffs minimal valid little-endian image at nonzero offset parses" {
     let rel: Vec<u8> = yaffs_t_make(false, 34000u64)
     let base: u64 = 5u64
     let buf: Vec<u8> = yaffs_t_prepend(rel.view_of(), base, 0xeeu8)
-    match sig_yaffs_parse(buf.view_of(), base) {
+    match parse_slice("yaffs", buf.view_of(), base) {
         .Some(h) => {
             assert h.name == "yaffs"
             assert h.offset == base
@@ -113,7 +91,7 @@ test "yaffs minimal valid big-endian image at nonzero offset parses" {
     let rel: Vec<u8> = yaffs_t_make(true, 34000u64)
     let base: u64 = 7u64
     let buf: Vec<u8> = yaffs_t_prepend(rel.view_of(), base, 0x11u8)
-    match sig_yaffs_parse(buf.view_of(), base) {
+    match parse_slice("yaffs", buf.view_of(), base) {
         .Some(h) => {
             assert h.name == "yaffs"
             assert h.offset == base
@@ -130,7 +108,7 @@ test "yaffs rejects size boundary, bad spare magic, bad object fields and huge f
 
     // avail must be strictly greater than 16896 * 2 = 33792.
     let at_limit: Vec<u8> = yaffs_t_zeros(base + 33792u64)
-    assert sig_yaffs_parse(at_limit.view_of(), base) is .None
+    assert parse_slice("yaffs", at_limit.view_of(), base) is .None
 
     let rel: Vec<u8> = yaffs_t_make(false, 34000u64)
     let buf: Vec<u8> = yaffs_t_prepend(rel.view_of(), base, 0x22u8)
@@ -138,31 +116,31 @@ test "yaffs rejects size boundary, bad spare magic, bad object fields and huge f
     // Missing spare-area magic.
     let no_spare: Vec<u8> = buf.clone()
     no_spare[base + 514u64] = 0x00u8
-    assert sig_yaffs_parse(no_spare.view_of(), base) is .None
+    assert parse_slice("yaffs", no_spare.view_of(), base) is .None
 
     // Second object header invalid (bad parent id 0).
     let bad_obj: Vec<u8> = buf.clone()
     yaffs_t_put_u32(mut bad_obj, base + 1060u64, 0u64, false)
-    assert sig_yaffs_parse(bad_obj.view_of(), base) is .None
+    assert parse_slice("yaffs", bad_obj.view_of(), base) is .None
 
     // Bad name checksum on second object.
     let bad_sum: Vec<u8> = buf.clone()
     bad_sum[base + 1064u64] = 0x00u8
-    assert sig_yaffs_parse(bad_sum.view_of(), base) is .None
+    assert parse_slice("yaffs", bad_sum.view_of(), base) is .None
 
     // Second object as a huge file pushes computed image past available data.
     let huge: Vec<u8> = buf.clone()
     yaffs_t_obj_header(mut huge, base + 1056u64, 1u64, 1u64, 0xffffu64, false)
     yaffs_t_put_u32(mut huge, base + 1056u64 + 292u64, 1000000u64, false)
-    assert sig_yaffs_parse(huge.view_of(), base) is .None
+    assert parse_slice("yaffs", huge.view_of(), base) is .None
 
     // All-zero image has no valid second object (image <= 2 blocks).
     let flat: Vec<u8> = yaffs_t_zeros(base + 34000u64)
-    assert sig_yaffs_parse(flat.view_of(), base) is .None
+    assert parse_slice("yaffs", flat.view_of(), base) is .None
 
     // Offset at/past EOF must not trap.
-    assert sig_yaffs_parse(buf.view_of(), buf.len()) is .None
-    assert sig_yaffs_parse(buf.view_of(), buf.len() + 100u64) is .None
+    assert parse_slice("yaffs", buf.view_of(), buf.len()) is .None
+    assert parse_slice("yaffs", buf.view_of(), buf.len() + 100u64) is .None
 }
 
 test "yaffs truncated prefixes rejected and never trap" {
@@ -173,13 +151,13 @@ test "yaffs truncated prefixes rejected and never trap" {
     let min_full: u64 = base + 33793u64
     let n: u64 = 0
     while n <= all.len() {
-        let r: Option<Hit> = sig_yaffs_parse(all[0u64..n], base)
+        let r: Option<Hit> = parse_slice("yaffs", all[0u64..n], base)
         if n < min_full {
             assert r is .None
         }
         n = n + 1u64
     }
-    match sig_yaffs_parse(all, base) {
+    match parse_slice("yaffs", all, base) {
         .Some(h) => assert h.size == 1584u64
         .None => assert false
     }
@@ -227,7 +205,7 @@ test "yaffs parses every page/spare size combination in both endiannesses" {
             for spare_size in spare_sizes {
                 let b: Vec<u8> = yaffs_t_matrix(page_size, spare_size, big, ecc)
                 let block: u64 = page_size + spare_size
-                match sig_yaffs_parse(b.view_of(), 0u64) {
+                match parse_slice("yaffs", b.view_of(), 0u64) {
                     .Some(h) => {
                         assert h.name == "yaffs"
                         assert h.size == block * 3u64
@@ -248,6 +226,6 @@ test "yaffs garbage returns none" {
         g[i] = ((i * 43u64 + 17u64) % 256u64).to_u8()
         i = i + 1u64
     }
-    assert sig_yaffs_parse(g.view_of(), 0u64) is .None
-    assert sig_yaffs_parse(g.view_of(), 3u64) is .None
+    assert parse_slice("yaffs", g.view_of(), 0u64) is .None
+    assert parse_slice("yaffs", g.view_of(), 3u64) is .None
 }

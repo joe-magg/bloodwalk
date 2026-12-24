@@ -1,53 +1,21 @@
-/// Internal LZMA/XZ extractor: port of binwalk 3.1.0 extractors/lzma.rs.
-///
-/// The auto decoder handles both LZMA-Alone and .xz streams, stops at the end
-/// of the first stream, and ignores trailing bytes. Success requires StreamEnd
-/// with non-empty output; `size` is the exact consumed compressed byte count.
-/// `dry=true` decodes in count-only mode without writing; `dry=false` streams
-/// decoded windows to `outdir/decompressed.bin` in ~4 MiB pieces.
+/// Port of binwalk extractors/lzma.rs. The decoder detects LZMA and XZ, stops at
+/// the end of the first stream, and ignores what follows. Streams without output
+/// are rejected.
 namespace bloodwalk
 
+/// Output is written in pieces of about this size.
 priv const EXT_LZMA_FLUSH: u64 = 262144u64
 
-pub fn ext_lzma(input: std.ReadMap, off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    let _ = size
-    let fail: ExtrResult = ExtrResult {
-        success: false,
-        size: 0u64,
-        out_dir: outdir.clone(),
-        do_not_recurse: false,
-    }
-    if dry {
-        let (ok, consumed, out_len) =
-            lzma_auto_decompress_count(input, off, LZDEC_UNKNOWN)
-        if !ok || out_len == 0u64 { return fail }
-        return ExtrResult {
-            success: true,
-            size: consumed,
-            out_dir: outdir.clone(),
-            do_not_recurse: false,
-        }
-    }
-    let stream: LzStream = lzma_stream_start(data, off)
-    while true {
+pub fn ext_lzma(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    let fail: ExtrResult = extr_result(false, 0u64)
+    let stream: LzStream = lzma_stream_start(input.view_of(), off)
+    loop {
         let step: LzStreamStep = lzma_stream_next(input, mut stream, EXT_LZMA_FLUSH)
-        if step.out.len() > 0u64 {
-            if !append_file_under(outdir, "decompressed.bin", step.out.view_of()) {
-                fail.write_failed = true
-                return fail
-            }
-        }
-        if step.done {
-            if !step.ok || step.out_len == 0u64 { return fail }
-            return ExtrResult {
-                success: true,
-                size: step.consumed,
-                out_dir: outdir.clone(),
-                do_not_recurse: false,
-            }
+        if step.out.len() > 0u64 && !append_file_under(outdir, "decompressed.bin", step.out.view_of()) {
+            fail.write_failed = true
+            return fail
         }
         if !step.ok { return fail }
+        if step.done { return if step.out_len > 0u64 { extr_result(true, step.consumed) } else { fail } }
     }
-    fail
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LZMA and XZ streams across encoder settings: every lc/lp/pb, dictionaries
+"""LZMA and XZ streams across encoder settings: every header Binwalk looks for, every lc/lp/pb, dictionaries
 smaller than the data (so the window wraps), known and unknown sizes, filters,
 check types, several blocks and streams, and damaged copies of each kind."""
 import lzma, os, random, sys
@@ -7,8 +7,8 @@ import lzma, os, random, sys
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 r = random.Random(11)
-here = os.path.dirname(os.path.abspath(__file__))
-text = open(os.path.join(here, "archive.py"), "rb").read() * 40
+words = [r.randbytes(r.randrange(1, 9)).hex().encode() for _ in range(900)]
+text = b" ".join(r.choice(words) for _ in range(2200)) * 40
 
 
 def data(kind, n):
@@ -30,17 +30,29 @@ def save(name, blob, damage=0):
             f.write(b)
 
 
+# Binwalk looks for these four property bytes with these dictionary sizes only.
 i = 0
+for lc, lp, pb in ((3, 0, 2), (2, 2, 2), (1, 2, 2), (0, 2, 2)):
+    for dictionary in (1 << 28, 1 << 29, 1 << 24, 1 << 25, 1 << 26, 1 << 23, 1 << 22, 1 << 21, 1 << 20, 1 << 19, 1 << 17, 1 << 16):
+        # Encoding with less than the header says: the encoder allocates all of it.
+        f = {"id": lzma.FILTER_LZMA1, "dict_size": min(dictionary, 1 << 23), "lc": lc, "lp": lp, "pb": pb,
+             "mode": r.choice([lzma.MODE_FAST, lzma.MODE_NORMAL]), "nice_len": r.choice([5, 32, 273])}
+        d = data(i % 4, r.choice([3000, 40_000, 400_000]))
+        s = lzma.compress(d, format=lzma.FORMAT_ALONE, filters=[f])
+        s = s[:1] + dictionary.to_bytes(4, "little") + s[5:]
+        if i % 2:  # known size as well as an end marker
+            s = s[:5] + len(d).to_bytes(8, "little") + s[13:]
+        save(f"lzma-{s[0]:x}-{dictionary:x}", r.randbytes(i % 3 * 5) + s + r.randbytes(i % 2 * 9), damage=2 if i % 3 == 0 else 0)
+        i += 1
+
+# The other properties occur inside XZ.
 for pb in range(5):
     for lp in range(5):
         for lc in range(5 - lp):
-            f = {"id": lzma.FILTER_LZMA1, "dict_size": 1 << r.choice([16, 17, 20, 23]), "lc": lc, "lp": lp, "pb": pb,
+            f = {"id": lzma.FILTER_LZMA2, "dict_size": 1 << r.choice([12, 16, 17, 20]), "lc": lc, "lp": lp, "pb": pb,
                  "mode": r.choice([lzma.MODE_FAST, lzma.MODE_NORMAL]), "nice_len": r.choice([5, 32, 273])}
-            d = data(i % 4, r.choice([300, 40_000, 400_000]))
-            s = lzma.compress(d, format=lzma.FORMAT_ALONE, filters=[f])
-            if i % 2:  # known size as well as an end marker
-                s = s[:5] + len(d).to_bytes(8, "little") + s[13:]
-            save(f"lzma-{pb}{lp}{lc}", r.randbytes(i % 3 * 5) + s + r.randbytes(i % 2 * 9), damage=2 if i % 3 == 0 else 0)
+            s = lzma.compress(data(i % 4, r.choice([300, 40_000, 400_000])), format=lzma.FORMAT_XZ, filters=[f])
+            save(f"xz-{lc}{lp}{pb}", s, damage=2 if i % 3 == 0 else 0)
             i += 1
 
 X = [None, lzma.FILTER_X86, lzma.FILTER_ARM, lzma.FILTER_ARMTHUMB, lzma.FILTER_POWERPC, lzma.FILTER_SPARC, lzma.FILTER_IA64, lzma.FILTER_DELTA]

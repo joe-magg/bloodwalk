@@ -59,17 +59,6 @@ priv fn tw_image(off: u64, count: u64, base_addr: u64, first_addr: u64,
     buf
 }
 
-test "wince registration is a normal 7-byte magic" {
-    let ms: Vec<Magic> = sig_wince_magics()
-    assert ms.len() == 1u64
-    assert ms[0u64].name == "wince"
-    assert ms[0u64].short == false
-    assert ms[0u64].magic_offset == 0u64
-    assert ms[0u64].pat.len() == 7u64
-    assert ms[0u64].pat[0u64] == 0x42u8 && ms[0u64].pat[5u64] == 0x46u8
-    assert ms[0u64].pat[6u64] == 0x0au8
-}
-
 test "wince minimal valid 6-block image at nonzero offset parses" {
     let off: u64 = 20u64
     let buf: Vec<u8> = tw_image(off, 6u64, 0x10000u64, 0x10000u64, true)

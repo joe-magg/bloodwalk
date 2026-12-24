@@ -90,6 +90,8 @@ test "parse_args follows clap conventions" {
     assert p.include.len() == 3u64 && p.log_file == "-" && p.directory == "extractions"
     assert parse_args(["--", "-odd"]).value()?.file_name == "-odd"
     assert parse_args(["-qL"]).value()?.list
+    let q: Options = parse_args(["-eCout", "-x", "a,b", "-x", "c", "--", "f"]).value()?
+    assert q.extract && q.directory == "out" && q.exclude.len() == 3u64
 }
 
 test "parse_args rejects what clap rejects" {
@@ -107,9 +109,10 @@ test "parse_args rejects what clap rejects" {
 test "path and output-directory naming helpers match Binwalk layout" {
     assert path_basename("/a/b/fw.zip") == "fw.zip"
     assert path_basename("fw.zip") == "fw.zip"
-    assert path_basename("/a/b/") == ""
+    assert path_basename("/a/b/") == "b"
+    assert path_basename("/") == ""
     assert extraction_base_path("/tmp/out", "/in/fw.zip") == "/tmp/out/fw.zip"
-    assert extraction_base_path("/tmp/out/", "/in/fw.zip") == "/tmp/out/fw.zip"
+    assert extraction_base_path("/tmp/out/", "/in/fw.zip") == "/tmp/out//fw.zip"
     assert extraction_output_dir("/tmp/out/fw.zip", 0u64) == "/tmp/out/fw.zip.extracted/0"
     assert extraction_output_dir("/tmp/out/fw.zip", 26u64) == "/tmp/out/fw.zip.extracted/1A"
     assert extraction_output_dir("/x/y", 255u64) == "/x/y.extracted/FF"
@@ -147,13 +150,13 @@ test "format_results_with_extractions inserts status block before footer" {
     hs.push(Hit { name: "zip", offset: 0u64, size: 32u64, description: "ZIP", confidence: CONF_HIGH })
     let xs: Vec<HitExtraction> = Vec.new<HitExtraction>()
     xs.push(HitExtraction { attempted: true, success: true, output_dir: "/o", do_not_recurse: false })
-    let out: str = format_results_with_extractions("/x.bin", hs.view_of(), xs.view_of(), 80u64, false, true)
+    let out: str = format_results("/x.bin", hs.view_of(), xs.view_of(), 80u64, false, true)
     let dash: str = repeat_text("-", 80u64)
     assert out.contains("ZIP\n${dash}\n[+] Extraction of zip data at offset 0x0 completed successfully\n${dash}\n\n")
-    let colored: str = format_results_with_extractions("/x.bin", hs.view_of(), xs.view_of(), 80u64, true, true)
+    let colored: str = format_results("/x.bin", hs.view_of(), xs.view_of(), 80u64, true, true)
     assert colored.contains("\x1b[1;32m[+] Extraction of zip data at offset 0x0 completed successfully\x1b[0m\n")
-    // Without extraction_attempted no status block is added.
-    let plain: str = format_results("/x.bin", hs.view_of(), 80u64, false)
+    // Without -e no status block is added.
+    let plain: str = format_results("/x.bin", hs.view_of(), [], 80u64, false, false)
     assert !plain.contains("[+] Extraction")
 }
 
@@ -163,7 +166,7 @@ test "signature list has exact registry totals and Rust sorted layout" {
     let sorted: Vec<SignatureListEntry> = sorted_signature_list_entries()
     assert sorted.len() == 85u64
     assert sorted[0u64].description == "7-zip archive data"
-    let text: str = format_signature_list(sorted.view_of(), 80u64, false)
+    let text: str = signature_list_text(80u64, false)
     let dash: str = repeat_text("-", 80u64)
     let header: str = "${pad_to_length("Signature Description", COLUMN1_WIDTH)}${pad_to_length("Signature Name", COLUMN2_WIDTH)}Extraction Utility"
     assert text.starts_with("${dash}\n${header}\n${dash}\n")

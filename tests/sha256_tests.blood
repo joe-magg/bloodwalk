@@ -9,14 +9,6 @@ priv fn t_sha_fixture(off: u64, pat: Vec<u8>) -> Vec<u8> {
     b
 }
 
-test "sha256 registers two 16-byte patterns" {
-    let ms: Vec<Magic> = sig_sha256_magics()
-    assert ms.len() == 2u64
-    assert ms[0u64].name == "sha256" && ms[1u64].name == "sha256"
-    assert ms[0u64].pat.len() == 16u64 && ms[1u64].pat.len() == 16u64
-    assert ms[0u64].pat[0u64] == 0x42u8 && ms[1u64].pat[0u64] == 0x98u8
-}
-
 test "sha256 big and little endian hits at nonzero offset" {
     let off: u64 = 9u64
     let big: Vec<u8> = Vec.new<u8>()

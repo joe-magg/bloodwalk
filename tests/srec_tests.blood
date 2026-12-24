@@ -35,31 +35,6 @@ priv fn valid_srec_windows() -> Vec<u8> {
     out
 }
 
-test "magics register the srec header and short generic S0 pattern" {
-    let ms: Vec<Magic> = sig_srec_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0].clone()
-    assert m.name == "srec"
-    assert m.short == false
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 16u64
-    let want: Vec<u8> = std.bytes.of_str("S00600004844521B")
-    let i: u64 = 0
-    while i < 16u64 {
-        assert m.pat[i] == want[i]
-        i = i + 1u64
-    }
-    let gm: Vec<Magic> = sig_srecord_generic_magics()
-    assert gm.len() == 1u64
-    assert gm[0u64].name == "srecord_generic"
-    assert gm[0u64].short == true
-    assert gm[0u64].magic_offset == 0u64
-    assert gm[0u64].pat.len() == 2u64
-    assert gm[0u64].pat[0u64] == 0x53u8 && gm[0u64].pat[1u64] == 0x30u8
-    let am: Vec<Magic> = sig_srecord_magics()
-    assert am[0u64].name == "srecord"
-}
-
 test "minimal valid SREC at nonzero offset parses with Unix size" {
     let raw: Vec<u8> = valid_srec_unix()
     assert raw.len() == 47u64

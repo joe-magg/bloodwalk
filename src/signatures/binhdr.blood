@@ -16,11 +16,9 @@
 /// Hit.size stays 0 (Rust default) and confidence is CONF_MED.
 namespace bloodwalk
 
-priv fn binhdr_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
-
 pub fn sig_binhdr_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("binhdr", binhdr_bytes([0x55u8, 0x32u8, 0x4eu8, 0x44u8]))) // "U2ND"
+    t.push(mk_magic("binhdr", b"U2ND"))
     t
 }
 

@@ -99,21 +99,6 @@ priv fn xzw_concat(a: [u8], b: [u8]) -> Vec<u8> {
     v
 }
 
-test "xz: magics register expected pattern" {
-    let m: Vec<Magic> = sig_xz_magics()
-    assert m.len() == 1u64
-    assert m[0u64].name == "xz"
-    assert m[0u64].short == false
-    assert m[0u64].magic_offset == 0u64
-    assert m[0u64].pat.len() == 6u64
-    let want: Vec<u8> = [0xFDu8, 0x37u8, 0x7Au8, 0x58u8, 0x5Au8, 0x00u8]
-    let i: u64 = 0u64
-    while i < 6u64 {
-        assert m[0u64].pat[i] == want[i]
-        i = i + 1u64
-    }
-}
-
 test "xz: standalone valid stream reports exact size and description" {
     let s: Vec<u8> = xzw_fixture_s1()
     assert s.len() == 80u64

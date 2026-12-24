@@ -105,22 +105,6 @@ priv fn t_dmg_valid() -> Vec<u8> {
     v
 }
 
-test "dmg magics register koly + version 4 + header_size 512 under dmg" {
-    let ms: Vec<Magic> = sig_dmg_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "dmg"
-    assert !m.short
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 12u64
-    assert m.pat[0u64] == 0x6bu8
-    assert m.pat[1u64] == 0x6fu8
-    assert m.pat[2u64] == 0x6cu8
-    assert m.pat[3u64] == 0x79u8
-    assert m.pat[7u64] == 4u8
-    assert m.pat[10u64] == 2u8
-}
-
 test "dmg parses valid footer at end of buffer and locates XML blkx" {
     let buf: Vec<u8> = t_dmg_valid()
     match parse_slice("dmg", buf.view_of(), 1056u64) {

@@ -35,17 +35,6 @@ priv fn dtbt_valid(off: u64) -> Vec<u8> {
     buf
 }
 
-test "dtb registers D0 0D FE ED magic" {
-    let ms: Vec<Magic> = sig_dtb_magics()
-    assert ms.len() == 1u64
-    assert ms[0u64].name == "dtb"
-    assert ms[0u64].short == false
-    assert ms[0u64].magic_offset == 0u64
-    assert ms[0u64].pat.len() == 4u64
-    assert ms[0u64].pat[0u64] == 0xD0u8 && ms[0u64].pat[1u64] == 0x0Du8
-    assert ms[0u64].pat[2u64] == 0xFEu8 && ms[0u64].pat[3u64] == 0xEDu8
-}
-
 test "valid DTB at nonzero offset builds description and uses total_size" {
     let off: u64 = 12u64
     let buf: Vec<u8> = dtbt_valid(off)

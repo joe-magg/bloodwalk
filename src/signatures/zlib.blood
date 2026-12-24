@@ -1,33 +1,20 @@
-/// zlib: port of binwalk signatures/zlib.rs (+ extractors/zlib.rs dry run).
-///
-/// Magic table: 78 9C, 78 DA, 78 5E; registered short (magic_offset 0) in
-/// magic.rs. Like Rust's zlib_parser/zlib_decompress, the parser ignores the
-/// zlib header contents and the trailing Adler-32 value: it only dry-runs the
-/// raw DEFLATE stream at off + 2 with flate2/miniz_oxide semantics and
-/// requires a non-empty output. Total size = 2 + consumed deflate bytes + 4.
+/// zlib: port of binwalk signatures/zlib.rs (+ the dry run of extractors/zlib.rs).
+/// Neither the header nor the Adler-32 checksum is verified, only that the
+/// deflate stream between them decodes to something.
 namespace bloodwalk
-
-priv fn zlib_bytes_of(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
 
 pub fn sig_zlib_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_short_magic("zlib", zlib_bytes_of([0x78u8, 0x9cu8]), 0u64))
-    t.push(mk_short_magic("zlib", zlib_bytes_of([0x78u8, 0xdau8]), 0u64))
-    t.push(mk_short_magic("zlib", zlib_bytes_of([0x78u8, 0x5eu8]), 0u64))
+    t.push(mk_short_magic("zlib", b"\x78\x9C".to_vec(), 0u64))
+    t.push(mk_short_magic("zlib", b"\x78\xDA".to_vec(), 0u64))
+    t.push(mk_short_magic("zlib", b"\x78\x5E".to_vec(), 0u64))
     t
 }
 
 pub fn sig_zlib_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
-    let data: [u8] = input.view_of()
-    if off > data.len() || data.len() - off < 2u64 { return .None }
-    let deflate_start: u64 = off + 2u64
-    if deflate_start >= data.len() { return .None }
-
-    let inf: DfResult = deflate_inflate(input, deflate_start)
+    if !has_bytes(input.view_of(), off, 3u64) { return .None }
+    let inf: DfResult = deflate_inflate(input, off + 2u64)
     if !inf.ok || inf.out_len == 0u64 { return .None }
-
     .Some(sig_zlib_hit(off, 2u64 + inf.consumed + 4u64))
 }
 

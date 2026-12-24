@@ -93,3 +93,19 @@ pub fn find_input(input: std.ReadMap, from: u64, pat: [u8]) -> Option<u64> {
     }
     find_from(data, at, pat)
 }
+
+/// `text_end` up to the end of an input, for text that may be large.
+pub fn text_end_input(input: std.ReadMap, from: u64) -> u64 {
+    let data: [u8] = input.view_of()
+    let at: u64 = from
+    while at < data.len() && data.len() - at > RELEASE_STEP {
+        let stop: u64 = at + RELEASE_STEP
+        // Do not split a character. More than 3 continuation bytes are malformed.
+        for _k in 0u64..3u64 { if (data[stop] & 0xC0u8) == 0x80u8 { stop = stop - 1u64 } }
+        let end: u64 = text_end(data, at, stop)
+        if end < stop { return end }
+        release_pages(input)
+        at = stop
+    }
+    text_end(data, at, data.len())
+}

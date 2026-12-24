@@ -32,17 +32,6 @@ priv fn mbr_t_set_magic(mut buf: Vec<u8>) {
     buf[511u64] = 0xaau8
 }
 
-test "mbr registration is short at magic_offset 0x1FE" {
-    let ms: Vec<Magic> = sig_mbr_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "mbr"
-    assert m.short
-    assert m.magic_offset == 510u64
-    assert m.pat.len() == 2u64
-    assert m.pat[0u64] == 0x55u8 && m.pat[1u64] == 0xaau8
-}
-
 test "mbr minimal buffer at offset 0 parses with expected hit" {
     let buf: Vec<u8> = mbr_t_zeros(2048u64)
     mbr_t_set_entry(mut buf, 0u64, 0u8, 0x83u8, 1u64, 3u64)

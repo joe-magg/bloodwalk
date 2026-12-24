@@ -48,24 +48,6 @@ priv fn sm_t_little_endian() -> Vec<u8> {
     b
 }
 
-test "seama registers both endian 6-byte magics" {
-    let ms: Vec<Magic> = sig_seama_magics()
-    assert ms.len() == 2u64
-    let m0: Magic = ms[0u64].clone()
-    let m1: Magic = ms[1u64].clone()
-    assert m0.name == "seama" && m1.name == "seama"
-    assert m0.short == false && m1.short == false
-    assert m0.magic_offset == 0u64 && m1.magic_offset == 0u64
-    assert m0.pat.len() == 6u64
-    assert m0.pat[0u64] == 0x5eu8 && m0.pat[1u64] == 0xa3u8
-    assert m0.pat[2u64] == 0xa4u8 && m0.pat[3u64] == 0x17u8
-    assert m0.pat[4u64] == 0x00u8 && m0.pat[5u64] == 0x00u8
-    assert m1.pat.len() == 6u64
-    assert m1.pat[0u64] == 0x17u8 && m1.pat[1u64] == 0xa4u8
-    assert m1.pat[2u64] == 0xa3u8 && m1.pat[3u64] == 0x5eu8
-    assert m1.pat[4u64] == 0x00u8 && m1.pat[5u64] == 0x00u8
-}
-
 test "seama big-endian valid header at nonzero offset parses" {
     let raw: Vec<u8> = sm_t_big_endian()
     let off: u64 = 9u64

@@ -21,8 +21,6 @@
 /// Size is the computed image size. Confidence is MED as in Rust.
 namespace bloodwalk
 
-priv fn yaffs_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
-
 priv fn yaffs_u16(data: [u8], pos: u64, big: bool) -> Option<u64> {
     if big { get_u16be(data, pos) } else { get_u16le(data, pos) }
 }
@@ -44,39 +42,18 @@ priv fn yaffs_obj_type(data: [u8], base: u64, big: bool) -> Option<u64> {
     .None
 }
 
-/// True if one of the four spare-area ECC magic patterns starts at page_size
-/// within the relative YAFFS data (bounded by `avail` bytes from `base`).
-priv fn yaffs_spare_ecc_magic(data: [u8], base: u64, page_size: u64, avail: u64) -> bool {
-    if page_size > avail { return false }
-    let rem: u64 = avail - page_size
-    let pos: u64 = base + page_size
-    if rem >= 4u64 {
-        if starts_with(data, pos, yaffs_bytes([0x00u8, 0x00u8, 0x10u8, 0x00u8]).view_of()) {
-            return true
-        }
-        if starts_with(data, pos, yaffs_bytes([0x00u8, 0x10u8, 0x00u8, 0x00u8]).view_of()) {
-            return true
-        }
-    }
-    if rem >= 6u64 {
-        if starts_with(data, pos, yaffs_bytes([
-            0xffu8, 0xffu8, 0x00u8, 0x00u8, 0x10u8, 0x00u8
-        ]).view_of()) {
-            return true
-        }
-        if starts_with(data, pos, yaffs_bytes([
-            0xffu8, 0xffu8, 0x00u8, 0x10u8, 0x00u8, 0x00u8
-        ]).view_of()) {
-            return true
-        }
-    }
-    false
+/// True if one of the four spare-area magics follows a page of `page_size`.
+priv fn yaffs_spare_magic(data: [u8], pos: u64) -> bool {
+    starts_with(data, pos, b"\x00\x00\x10\x00")
+        || starts_with(data, pos, b"\x00\x10\x00\x00")
+        || starts_with(data, pos, b"\xff\xff\x00\x00\x10\x00")
+        || starts_with(data, pos, b"\xff\xff\x00\x10\x00\x00")
 }
 
-priv fn yaffs_page_size(data: [u8], base: u64, avail: u64) -> Option<u64> {
+priv fn yaffs_page_size(data: [u8], base: u64) -> Option<u64> {
     let page_sizes: [u64; 6] = [512u64, 1024u64, 2048u64, 4096u64, 8192u64, 16384u64]
     for page_size in page_sizes {
-        if yaffs_spare_ecc_magic(data, base, page_size, avail) {
+        if yaffs_spare_magic(data, base + page_size) {
             return .Some(page_size)
         }
     }
@@ -98,8 +75,10 @@ priv fn yaffs_spare_size(data: [u8], base: u64, avail: u64, page_size: u64,
     .None
 }
 
-priv fn yaffs_image_size(data: [u8], base: u64, avail: u64, page_size: u64,
+priv fn yaffs_image_size(input: std.ReadMap, base: u64, avail: u64, page_size: u64,
         spare_size: u64, big: bool) -> Option<u64> {
+    let data: [u8] = input.view_of()
+    let released: u64 = base
     let FILE_TYPE: u64 = 1u64
     let block_size: u64 = page_size + spare_size
     let image_size: u64 = 0u64
@@ -109,6 +88,7 @@ priv fn yaffs_image_size(data: [u8], base: u64, avail: u64, page_size: u64,
 
     while next_obj_off < avail && (!have_prev || prev_obj_off < next_obj_off) {
         let obj_base: u64 = base + next_obj_off
+        release_behind(input, mut released, obj_base)
         match yaffs_obj_type(data, obj_base, big) {
             .None => break,
             .Some(obj_type) => {
@@ -144,23 +124,16 @@ priv fn yaffs_image_size(data: [u8], base: u64, avail: u64, page_size: u64,
 }
 
 pub fn sig_yaffs_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("yaffs", yaffs_bytes([
-        0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0xffu8, 0xffu8
-    ])))
-    t.push(mk_magic("yaffs", yaffs_bytes([
-        0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0xffu8, 0xffu8
-    ])))
-    t.push(mk_magic("yaffs", yaffs_bytes([
-        0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0xffu8, 0xffu8
-    ])))
-    t.push(mk_magic("yaffs", yaffs_bytes([
-        0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0xffu8, 0xffu8
-    ])))
-    t
+    [
+        mk_magic("yaffs", b"\x03\x00\x00\x00\x01\x00\x00\x00\xff\xff"),
+        mk_magic("yaffs", b"\x00\x00\x00\x03\x00\x00\x00\x01\xff\xff"),
+        mk_magic("yaffs", b"\x01\x00\x00\x00\x01\x00\x00\x00\xff\xff"),
+        mk_magic("yaffs", b"\x00\x00\x00\x01\x00\x00\x00\x01\xff\xff"),
+    ]
 }
 
-pub fn sig_yaffs_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_yaffs_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     let MAX_OBJ_SIZE: u64 = 16896u64
     let MIN_NUMBER_OF_OBJS: u64 = 2u64
     if off >= data.len() { return .None }
@@ -172,11 +145,11 @@ pub fn sig_yaffs_parse(data: [u8], off: u64) -> Option<Hit> {
     let .Some(first) = get_u8(data, off) else { return .None }
     let big: bool = first == 0u8
 
-    let .Some(page_size) = yaffs_page_size(data, off, avail) else { return .None }
+    let .Some(page_size) = yaffs_page_size(data, off) else { return .None }
     let .Some(spare_size) = yaffs_spare_size(data, off, avail, page_size, big) else {
         return .None
     }
-    let .Some(image_size) = yaffs_image_size(data, off, avail, page_size, spare_size, big) else {
+    let .Some(image_size) = yaffs_image_size(input, off, avail, page_size, spare_size, big) else {
         return .None
     }
 

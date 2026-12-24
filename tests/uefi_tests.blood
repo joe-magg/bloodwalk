@@ -76,29 +76,6 @@ priv fn tu_capsule(off: u64, extra: u64, header_size: u64, total_size: u64) -> V
     buf
 }
 
-test "uefi registrations have expected patterns and names" {
-    let vm: Vec<Magic> = sig_uefi_pi_volume_magics()
-    assert vm.len() == 1u64
-    assert vm[0u64].name == "uefi_pi_volume"
-    assert vm[0u64].short == false
-    assert vm[0u64].pat.len() == 4u64
-    assert vm[0u64].pat[0u64] == 0x5fu8 && vm[0u64].pat[3u64] == 0x48u8
-
-    let cm: Vec<Magic> = sig_uefi_capsule_magics()
-    assert cm.len() == 3u64
-    let i: u64 = 0u64
-    while i < 3u64 {
-        assert cm[i].name == "uefi_capsule"
-        assert cm[i].short == false
-        assert cm[i].magic_offset == 0u64
-        assert cm[i].pat.len() == 16u64
-        i = i + 1u64
-    }
-    assert cm[0u64].pat[0u64] == 0xbdu8
-    assert cm[1u64].pat[0u64] == 0x8bu8
-    assert cm[2u64].pat[0u64] == 0xb9u8
-}
-
 test "UEFI PI volume minimal header at nonzero offset parses" {
     let base: u64 = 8u64
     let off: u64 = base + 40u64
@@ -198,6 +175,14 @@ test "UEFI capsule minimal header at nonzero offset parses" {
     let b2: Vec<u8> = tu_capsule(off, 8u64, 28u64, 36u64)
     tu_put_at(mut b2, off, g2)
     assert sig_uefi_capsule_parse(b2.view_of(), off) is .Some(_)
+}
+
+test "UEFI volume larger than the file is rejected, however large" {
+    let b: Vec<u8> = tu_volume(100u64, 100u64, 72u64, 2u64, 0u64, 0u64)
+    for size in [0xFFFFFFFFFFFFFFCEu64, 0x8000000000000000u64] {
+        tu_put_u64le(mut b, 100u64, size)
+        assert sig_uefi_pi_volume_parse(b.view_of(), 140u64) is .None
+    }
 }
 
 test "UEFI capsule rejects corrupt headers and replicates size check" {

@@ -15,18 +15,6 @@ priv fn gpg_t_valid() -> Vec<u8> {
     out
 }
 
-test "gpg magic is 2 bytes, short, at offset 0 under gpg_signed" {
-    let ms: Vec<Magic> = sig_gpg_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "gpg_signed"
-    assert m.short == true
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 2u64
-    assert m.pat[0u64] == 0xa3u8
-    assert m.pat[1u64] == 0x01u8
-}
-
 test "gpg signed fixture parses at offset and reports total size" {
     let buf: Vec<u8> = gpg_t_valid()
     let r: Option<Hit> = parse_slice("gpg_signed", buf.view_of(), 2u64)

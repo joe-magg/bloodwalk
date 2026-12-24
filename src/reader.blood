@@ -1,7 +1,6 @@
 /// Bounds-checked byte reader helpers shared by all signature parsers.
-/// Port of the Rust `structures::common::parse` integer types (u8/u16/u24/
-/// u32/u64, both endiannesses) plus CRC32/adler32 checksums. Every getter
-/// returns Option: None = out of bounds (parser rejects the candidate).
+/// The integer types are those of the Rust `structures::common::parse`. A getter
+/// returns None when out of bounds, and the parser then rejects the candidate.
 namespace bloodwalk
 
 @inline
@@ -16,77 +15,37 @@ pub fn get_u8(data: [u8], off: u64) -> Option<u8> {
 
 @inline
 pub fn get_u16le(data: [u8], off: u64) -> Option<u64> {
-    if !has_bytes(data, off, 2) { return .None }
-    .Some(data[off].to_u64() + data[off + 1u64].to_u64() * 256u64)
+    if has_bytes(data, off, 2u64) { .Some(std.bytes.load_u16_le(data, off).to_u64()) } else { .None }
 }
 
 @inline
 pub fn get_u16be(data: [u8], off: u64) -> Option<u64> {
-    if !has_bytes(data, off, 2) { return .None }
-    .Some(data[off].to_u64() * 256u64 + data[off + 1u64].to_u64())
+    if has_bytes(data, off, 2u64) { .Some(std.bytes.load_u16_be(data, off).to_u64()) } else { .None }
 }
 
 @inline
 pub fn get_u24le(data: [u8], off: u64) -> Option<u64> {
-    if !has_bytes(data, off, 3) { return .None }
-    .Some(data[off].to_u64() + data[off + 1u64].to_u64() * 256u64
-        + data[off + 2u64].to_u64() * 65536u64)
-}
-
-@inline
-pub fn get_u24be(data: [u8], off: u64) -> Option<u64> {
-    if !has_bytes(data, off, 3) { return .None }
-    .Some(data[off].to_u64() * 65536u64 + data[off + 1u64].to_u64() * 256u64
-        + data[off + 2u64].to_u64())
+    if has_bytes(data, off, 3u64) { .Some(std.bytes.load_u24_le(data, off).to_u64()) } else { .None }
 }
 
 @inline
 pub fn get_u32le(data: [u8], off: u64) -> Option<u64> {
-    if !has_bytes(data, off, 4) { return .None }
-    .Some(data[off].to_u64() + data[off + 1u64].to_u64() * 256u64
-        + data[off + 2u64].to_u64() * 65536u64
-        + data[off + 3u64].to_u64() * 16777216u64)
+    if has_bytes(data, off, 4u64) { .Some(std.bytes.load_u32_le(data, off).to_u64()) } else { .None }
 }
 
 @inline
 pub fn get_u32be(data: [u8], off: u64) -> Option<u64> {
-    if !has_bytes(data, off, 4) { return .None }
-    .Some(data[off].to_u64() * 16777216u64 + data[off + 1u64].to_u64() * 65536u64
-        + data[off + 2u64].to_u64() * 256u64 + data[off + 3u64].to_u64())
+    if has_bytes(data, off, 4u64) { .Some(std.bytes.load_u32_be(data, off).to_u64()) } else { .None }
 }
 
 @inline
 pub fn get_u64le(data: [u8], off: u64) -> Option<u64> {
-    if !has_bytes(data, off, 8) { return .None }
-    let v: u64 = 0
-    let i: u64 = 0
-    while i < 8u64 {
-        v = v + data[off + i].to_u64() * pow256(i)
-        i = i + 1u64
-    }
-    .Some(v)
+    if has_bytes(data, off, 8u64) { .Some(std.bytes.load_u64_le(data, off)) } else { .None }
 }
 
 @inline
 pub fn get_u64be(data: [u8], off: u64) -> Option<u64> {
-    if !has_bytes(data, off, 8) { return .None }
-    let v: u64 = 0
-    let i: u64 = 0
-    while i < 8u64 {
-        v = v * 256u64 + data[off + i].to_u64()
-        i = i + 1u64
-    }
-    .Some(v)
-}
-
-priv fn pow256(i: u64) -> u64 {
-    let v: u64 = 1
-    let n: u64 = i
-    while n > 0u64 {
-        v = v * 256u64
-        n = n - 1u64
-    }
-    v
+    if has_bytes(data, off, 8u64) { .Some(std.bytes.load_u64_be(data, off)) } else { .None }
 }
 
 /// True if `pat` occurs at `off` (and fits entirely).
@@ -103,27 +62,40 @@ pub fn find_from(data: [u8], from: u64, pat: [u8]) -> Option<u64> {
     if at == data.len() { .None } else { .Some(at) }
 }
 
-/// Read a NUL-terminated string at `off`; stops at NUL, NUL is excluded.
-/// Non-UTF8 bytes terminate the string early (descriptions are display text).
+/// The first NUL or byte of malformed UTF-8 in `data[from .. to]`, or `to`. Goes by blocks,
+/// because parsers often look for text in binary data without a NUL nearby.
+pub fn text_end(data: [u8], from: u64, to: u64) -> u64 {
+    let at: u64 = from
+    while at < to {
+        let stop: u64 = if to - at > 4096u64 { at + 4096u64 } else { to }
+        // Do not split a character. More than 3 continuation bytes are malformed.
+        for _k in 0u64..3u64 { if stop < to && (data[stop] & 0xC0u8) == 0x80u8 { stop = stop - 1u64 } }
+        let end: u64 = std.bytes.find_byte(data, at, stop, 0u8)
+        try { std.bytes.validate_utf8(data[at..end])? } catch {
+            std.Malformed { at: bad } => {
+                // A character cut short is reported at what follows it, which can
+                // be the NUL or the start of valid text.
+                let cut_short: bool = at + bad == end || data[at + bad] < 0x80u8
+                return if cut_short { at + bad - 1u64 } else { at + bad }
+            }
+        }
+        if end < stop { return end }
+        at = stop
+    }
+    to
+}
+
+/// Whether the text before `end`, found by `text_end`, is complete.
+pub fn ends_text(data: [u8], end: u64) -> bool { end >= data.len() || data[end] == 0u8 }
+
+/// Port of `common::get_cstring` on up to `max` bytes at `off`: the text before
+/// the first NUL, or "" if that is not valid UTF-8.
 pub fn cstring(data: [u8], off: u64, max: u64) -> str {
     if off >= data.len() { return "" }
     let stop: u64 = if max < data.len() - off { off + max } else { data.len() }
-    let end: u64 = std.bytes.find_byte(data, off, stop, 0u8)
+    let end: u64 = text_end(data, off, stop)
+    if end < stop && !ends_text(data, end) { return "" }
     try { std.text.from_utf8_slice(data[off..end])? } catch { std.Malformed { .. } => "" }
-}
-
-/// Adler32 (mod 65521), matching the `adler32` crate semantics.
-pub fn adler32(data: [u8], off: u64, n: u64) -> u64 {
-    if !has_bytes(data, off, n) { return 1 }
-    let a: u64 = 1
-    let b: u64 = 0
-    let i: u64 = 0
-    while i < n {
-        a = (a + data[off + i].to_u64()) % 65521u64
-        b = (b + a) % 65521u64
-        i = i + 1u64
-    }
-    b * 65536u64 + a
 }
 
 /// Format an epoch timestamp the way Binwalk's `epoch_to_string` does:

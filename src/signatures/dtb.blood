@@ -26,13 +26,11 @@
 /// total size: N bytes`.
 namespace bloodwalk
 
-priv fn dtb_bytes(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
+priv const DTB_MAGIC: [u8; 4] = b"\xd0\x0d\xfe\xed"
 
 pub fn sig_dtb_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("dtb", dtb_bytes([0xD0u8, 0x0Du8, 0xFEu8, 0xEDu8])))
+    t.push(mk_magic("dtb", DTB_MAGIC.to_vec()))
     t
 }
 
@@ -41,12 +39,8 @@ priv const DTB_EXPECTED_VERSION: u64 = 17u64
 priv const DTB_EXPECTED_COMPAT_VERSION: u64 = 16u64
 
 pub fn sig_dtb_parse(data: [u8], off: u64) -> Option<Hit> {
-    let HEADER_SIZE: u64 = DTB_HEADER_SIZE
-    let EXPECTED_VERSION: u64 = DTB_EXPECTED_VERSION
-    let EXPECTED_COMPAT_VERSION: u64 = DTB_EXPECTED_COMPAT_VERSION
-
-    if !has_bytes(data, off, HEADER_SIZE) { return .None }
-    if !starts_with(data, off, dtb_bytes([0xD0u8, 0x0Du8, 0xFEu8, 0xEDu8])) {
+    if !has_bytes(data, off, DTB_HEADER_SIZE) { return .None }
+    if !starts_with(data, off, DTB_MAGIC) {
         return .None
     }
 
@@ -60,13 +54,13 @@ pub fn sig_dtb_parse(data: [u8], off: u64) -> Option<Hit> {
     let .Some(strings_size) = get_u32be(data, off + 32u64) else { return .None }
     let .Some(struct_size) = get_u32be(data, off + 36u64) else { return .None }
 
-    if version != EXPECTED_VERSION || min_compatible != EXPECTED_COMPAT_VERSION {
+    if version != DTB_EXPECTED_VERSION || min_compatible != DTB_EXPECTED_COMPAT_VERSION {
         return .None
     }
     // Rust: (dt_struct_offset & STRUCT_ALIGNMENT) == 0, STRUCT_ALIGNMENT = 4.
     if (struct_offset & 4u64) != 0u64 { return .None }
     if mem_offset % 8u64 != 0u64 { return .None }
-    if struct_offset < HEADER_SIZE || strings_offset < HEADER_SIZE || mem_offset < HEADER_SIZE {
+    if struct_offset < DTB_HEADER_SIZE || strings_offset < DTB_HEADER_SIZE || mem_offset < DTB_HEADER_SIZE {
         return .None
     }
 

@@ -19,34 +19,18 @@
 ///   (Rust relies on the scanner's magic match).
 namespace bloodwalk
 
-priv fn linux_kernel_bytes(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
-
 pub fn sig_linux_kernel_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("linux_kernel", linux_kernel_bytes([
-        0x4cu8, 0x69u8, 0x6eu8, 0x75u8, 0x78u8, 0x20u8,
-        0x76u8, 0x65u8, 0x72u8, 0x73u8, 0x69u8, 0x6fu8, 0x6eu8, 0x20u8,
-    ])))
+    t.push(mk_magic("linux_kernel", b"Linux version "))
     t
 }
 
 /// Rust has_linux_symbol_table: count overlapping occurrences of
 /// NUL '0' NUL '1' ... NUL '9' NUL (21 bytes); true iff exactly one.
 priv fn linux_kernel_has_symtab(input: std.ReadMap) -> bool {
-    let data: [u8] = input.view_of()
-    let pat: Vec<u8> = Vec.new<u8>()
-    let d: u64 = 0x30u64 // '0'
-    while d <= 0x39u64 { // '9'
-        pat.push(0x00u8)
-        pat.push(d.to_u8())
-        d = d + 1u64
-    }
-    pat.push(0x00u8)
-
-    let .Some(first) = find_input(input, 0u64, pat.view_of()) else { return false }
-    find_input(input, first + 1u64, pat.view_of()) is .None
+    let pat: [u8] = b"\x000\x001\x002\x003\x004\x005\x006\x007\x008\x009\x00"
+    let .Some(first) = find_input(input, 0u64, pat) else { return false }
+    find_input(input, first + 1u64, pat) is .None
 }
 
 pub fn sig_linux_kernel_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
@@ -56,8 +40,7 @@ pub fn sig_linux_kernel_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     if file_size <= 102400u64 { return .None }
 
     // Verify the registered magic is present at off.
-    let magic: Vec<u8> = std.bytes.of_str("Linux version ")
-    if !starts_with(data, off, magic.view_of()) { return .None }
+    if !starts_with(data, off, b"Linux version ") { return .None }
 
     // NUL-terminated UTF-8 version string from off to end of file.
     let version: str = cstring(data, off, data.len() - off)

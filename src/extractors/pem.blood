@@ -1,83 +1,31 @@
-/// Internal PEM carve extractor: port of binwalk extractors/pem.rs
-/// (+ signatures/pem.rs get_pem_size validation path).
-///
-/// Rust has two internal extractors (pem_certificate_extractor and
-/// pem_key_extractor) that both call pem_carver with a fixed output name:
-/// certificates -> `pem.crt`, public/private keys -> `pem.key`. This single
-/// `ext_pem` entry point (matching the format list) classifies the BEGIN
-/// prefix at `off`: `-----BEGIN CERTIFICATE-----` writes `pem.crt`; any other
-/// `-----BEGIN ` key block writes `pem.key`. Unknown prefixes fail.
-///
-/// Size mirrors get_pem_size(): scan forward from off for the earliest of the
-/// seven END markers (PUBLIC KEY, CERTIFICATE, PRIVATE KEY, EC/RSA/DSA PRIVATE
-/// KEY, OPENSSH PRIVATE KEY), size = marker start + marker length relative to
-/// off, plus any immediately following CR/LF bytes. The END marker does not
-/// have to match the BEGIN type (Rust behavior). Base64 validation is done by
-/// the signature parser, not by the extractor (same as Rust).
-///
-/// `do_not_recurse` is true (both Rust PEM extractors).
-/// dry=true validates and reports size without writing.
+/// Port of binwalk extractors/pem.rs. The size runs to the end of the first END
+/// line of any type, matching or not, and the line breaks after it. The contents
+/// are checked by the signature parser, not here.
 namespace bloodwalk
 
-priv fn ext_pem_is_certificate(data: [u8], off: u64) -> bool {
-    starts_with(data, off, std.bytes.of_str("-----BEGIN CERTIFICATE-----").view_of())
-}
-
-priv fn ext_pem_is_key(data: [u8], off: u64) -> bool {
-    let p: Vec<u8> = std.bytes.of_str("-----BEGIN ")
-    starts_with(data, off, p.view_of())
-}
-
 priv fn ext_pem_size(data: [u8], off: u64) -> Option<u64> {
-    if off >= data.len() { return .None }
-    let markers: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
-    markers.push(std.bytes.of_str("-----END PUBLIC KEY-----"))
-    markers.push(std.bytes.of_str("-----END CERTIFICATE-----"))
-    markers.push(std.bytes.of_str("-----END PRIVATE KEY-----"))
-    markers.push(std.bytes.of_str("-----END EC PRIVATE KEY-----"))
-    markers.push(std.bytes.of_str("-----END RSA PRIVATE KEY-----"))
-    markers.push(std.bytes.of_str("-----END DSA PRIVATE KEY-----"))
-    markers.push(std.bytes.of_str("-----END OPENSSH PRIVATE KEY-----"))
-
-    let i: u64 = off
-    while i < data.len() {
-        for m in markers.view_of() {
-            if starts_with(data, i, m.view_of()) {
-                let pem_size: u64 = (i - off) + m.len()
-                while off + pem_size < data.len() {
-                    let b: u8 = data[off + pem_size]
-                    if b == 0x0Du8 || b == 0x0Au8 {
-                        pem_size = pem_size + 1u64
-                    } else {
-                        break
-                    }
-                }
-                return .Some(pem_size)
-            }
+    let from: u64 = off
+    while find_from(data, from, std.bytes.of_str("-----END ")) is .Some(at) {
+        for kind in ["PUBLIC KEY", "CERTIFICATE", "PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY", "DSA PRIVATE KEY", "OPENSSH PRIVATE KEY"] {
+            let marker: str = "-----END ${kind}-----"
+            if !starts_with(data, at, std.bytes.of_str(marker)) { continue }
+            let end: u64 = at + marker.len()
+            while end < data.len() && (data[end] == 0x0Du8 || data[end] == 0x0Au8) { end = end + 1u64 }
+            return .Some(end - off)
         }
-        i = i + 1u64
+        from = at + 1u64
     }
     .None
 }
 
-pub fn ext_pem(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
-    let _ = size
-    let fail: ExtrResult = ExtrResult { success: false, size: 0u64, out_dir: outdir.clone(), do_not_recurse: true }
-    if off > data.len() { return fail }
-
-    let is_cert: bool = ext_pem_is_certificate(data, off)
-    let is_key: bool = ext_pem_is_key(data, off)
-    if !is_cert && !is_key { return fail }
-    let outname: str = if is_cert { "pem.crt" } else { "pem.key" }
-
-    let pem_size: u64 = match ext_pem_size(data, off) {
-        .Some(s) => s,
-        .None => return fail,
-    }
-
-    if dry {
-        return ExtrResult { success: true, size: pem_size, out_dir: outdir.clone(), do_not_recurse: true }
-    }
-    let wrote: bool = carve_slice(outdir, outname, data, off, pem_size)
-    ExtrResult { success: wrote, size: pem_size, out_dir: outdir.clone(), do_not_recurse: true }
+pub fn ext_pem(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
+    let certificate: bool = starts_with(data, off, std.bytes.of_str("-----BEGIN CERTIFICATE-----"))
+    let r: ExtrResult = extr_result(false, 0u64)
+    r.do_not_recurse = true
+    if !starts_with(data, off, std.bytes.of_str("-----BEGIN ")) { return r }
+    let .Some(size) = ext_pem_size(data, off) else { return r }
+    r.success = carve_input(outdir, if certificate { "pem.crt" } else { "pem.key" }, input, off, size)
+    r.size = size
+    r
 }

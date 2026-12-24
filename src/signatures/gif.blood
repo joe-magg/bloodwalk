@@ -8,23 +8,9 @@
 namespace bloodwalk
 
 pub fn sig_gif_magics() -> Vec<Magic> {
-    let p1: Vec<u8> = Vec.new<u8>()
-    p1.push(0x47u8)
-    p1.push(0x49u8)
-    p1.push(0x46u8)
-    p1.push(0x38u8)
-    p1.push(0x37u8)
-    p1.push(0x61u8)
-    let p2: Vec<u8> = Vec.new<u8>()
-    p2.push(0x47u8)
-    p2.push(0x49u8)
-    p2.push(0x46u8)
-    p2.push(0x38u8)
-    p2.push(0x39u8)
-    p2.push(0x61u8)
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("gif", p1))
-    t.push(mk_magic("gif", p2))
+    t.push(mk_magic("gif", b"GIF87a".to_vec()))
+    t.push(mk_magic("gif", b"GIF89a".to_vec()))
     t
 }
 

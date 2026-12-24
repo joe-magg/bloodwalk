@@ -1,4 +1,6 @@
 .blood/
+/bloodwalk
+/dist/
 bloodwalk-test
 extractions/
 *.raw
@@ -6,3 +8,4 @@ __pycache__/
 .claude/
 *.md
 !README.md
+!CONTRIBUTING.md

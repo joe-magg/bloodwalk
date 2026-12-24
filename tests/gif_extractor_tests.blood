@@ -28,27 +28,13 @@ priv fn xtgif_prefixed(prefix: u64, body: [u8]) -> Vec<u8> {
     v
 }
 
-test "ext_gif dry-run reports 29-byte GIF and writes nothing" {
+test "ext_gif writes image.gif with exact source slice" {
     provide { std.sys.MemFs } {
         let body: Vec<u8> = xtgif_body()
-        assert body.len() == 29u64
         let buf: Vec<u8> = xtgif_prefixed(4u64, body.view_of())
-        let r: ExtrResult = ext_gif(buf.view_of(), 4u64, 29u64, "/out_gif", true)
+        let r: ExtrResult = extract_bytes("gif", buf.view_of(), 4u64, "/out_gifw")
         assert r.success
-        assert r.size == 29u64
-        assert r.out_dir == "/out_gif"
         assert r.do_not_recurse
-        let exists: bool = std.sys.Fs.exists("/out_gif/image.gif")?
-        assert !exists
-    }
-}
-
-test "ext_gif dry=false writes image.gif with exact source slice" {
-    provide { std.sys.MemFs } {
-        let body: Vec<u8> = xtgif_body()
-        let buf: Vec<u8> = xtgif_prefixed(4u64, body.view_of())
-        let r: ExtrResult = ext_gif(buf.view_of(), 4u64, 29u64, "/out_gifw", false)
-        assert r.success
         assert r.size == 29u64
         let data: Vec<u8> = std.sys.Fs.read("/out_gifw/image.gif")?
         assert data.len() == 29u64
@@ -77,7 +63,7 @@ test "ext_gif handles global/local color tables and rejects bad input" {
         while l < 6u64 { d.push(0u8); l = l + 1u64 }
         d.push(0x02u8); d.push(0x01u8); d.push(0x00u8); d.push(0x00u8)
         d.push(0x3bu8)
-        let r: ExtrResult = ext_gif(d.view_of(), 0u64, 0u64, "/out_gifg", true)
+        let r: ExtrResult = extract_bytes("gif", d.view_of(), 0u64, "/out_gifg")
         assert r.success
         assert r.size == 46u64
 
@@ -85,15 +71,15 @@ test "ext_gif handles global/local color tables and rejects bad input" {
         let cut: Vec<u8> = Vec.new<u8>()
         let i: u64 = 0u64
         while i < d.len() - 1u64 { cut.push(d[i]); i = i + 1u64 }
-        let bad: ExtrResult = ext_gif(cut.view_of(), 0u64, 0u64, "/out_gifg", true)
+        let bad: ExtrResult = extract_bytes("gif", cut.view_of(), 0u64, "/out_gifg")
         assert !bad.success
 
         let junk: Vec<u8> = Vec.new<u8>()
         let k: u64 = 0u64
         while k < 32u64 { junk.push(0x41u8); k = k + 1u64 }
-        let jr: ExtrResult = ext_gif(junk.view_of(), 0u64, 0u64, "/out_gifg", false)
+        let jr: ExtrResult = extract_bytes("gif", junk.view_of(), 0u64, "/out_gifj")
         assert !jr.success
-        let exists: bool = std.sys.Fs.exists("/out_gifg/image.gif")?
+        let exists: bool = std.sys.Fs.exists("/out_gifj/image.gif")?
         assert !exists
     }
 }

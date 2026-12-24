@@ -1,81 +1,35 @@
-/// 7z: port of binwalk signatures/sevenzip.rs (+ structures/sevenzip.rs)
+/// 7z: port of binwalk signatures/sevenzip.rs (+ structures/sevenzip.rs).
 ///
-/// 7-zip archive data. The 32-byte start header is:
-///   0..6   magic "7z\xbc\xaf\x27\x1c"
-///   6      major version (u8)
-///   7      minor version (u8)
-///   8..12  StartHeaderCRC (u32 LE, CRC32 over bytes 12..32)
-///   12..20 NextHeaderOffset (u64 LE)
-///   20..28 NextHeaderSize (u64 LE)
-///   28..32 NextHeaderCRC (u32 LE)
-///
-/// Validation mirrors the Rust parser: StartHeaderCRC must match, the next
-/// header region at off+32+NextHeaderOffset of length NextHeaderSize must be
-/// fully present, and its CRC32 must match NextHeaderCRC. Total size is
-/// 32 + NextHeaderOffset + NextHeaderSize. Offsets and sizes wrap as 64-bit
-/// integers like the release Rust build; no external 7zz dry run is used.
+/// A 32-byte little-endian start header locates the "next header" at the end of
+/// the archive; both are protected by a CRC. Positions wrap as in upstream's
+/// release build, so a hostile size can be larger than the file: the scanner
+/// checks that.
 namespace bloodwalk
-
-priv fn magic_7z() -> Vec<u8> {
-    let v: Vec<u8> = Vec.new<u8>()
-    v.push(0x37u8)
-    v.push(0x7au8)
-    v.push(0xbcu8)
-    v.push(0xafu8)
-    v.push(0x27u8)
-    v.push(0x1cu8)
-    v
-}
 
 pub fn sig_7z_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("7zip", magic_7z()))
+    t.push(mk_magic("7zip", b"7z\xBC\xAF\x27\x1C".to_vec()))
     t
 }
 
-@overflow(wrap)
-priv fn sevenz_wrap_add(a: u64, b: u64) -> u64 {
-    a + b
-}
-
 pub fn sig_7z_parse(data: [u8], off: u64) -> Option<Hit> {
-    // The 32-byte start header must be present. The Rust structure parser
-    // reads the magic fields but does not compare them.
     if !has_bytes(data, off, 32u64) { return .None }
-
-    let .Some(major_version) = get_u8(data, off + 6u64) else { return .None }
-    let .Some(minor_version) = get_u8(data, off + 7u64) else { return .None }
     let .Some(header_crc) = get_u32le(data, off + 8u64) else { return .None }
     let .Some(next_header_offset) = get_u64le(data, off + 12u64) else { return .None }
     let .Some(next_header_size) = get_u64le(data, off + 20u64) else { return .None }
     let .Some(next_header_crc) = get_u32le(data, off + 28u64) else { return .None }
+    if crc32(data, off + 12u64, 20u64) != header_crc { return .None }
 
-    // Validate the start header CRC over NextHeaderOffset, NextHeaderSize,
-    // and NextHeaderCRC (bytes 12..32 of the header, 20 bytes).
-    let calculated_header_crc: u64 = crc32(data, off + 12u64, 20u64)
-    if calculated_header_crc != header_crc { return .None }
+    let next_header: u64 = (off + 32u64).wrapping_add(next_header_offset)
+    if !has_bytes(data, next_header, next_header_size) { return .None }
+    if crc32(data, next_header, next_header_size) != next_header_crc { return .None }
 
-    // Absolute next-header range, wrapping like Rust usize arithmetic.
-    let next_crc_start: u64 =
-        sevenz_wrap_add(sevenz_wrap_add(off, 32u64), next_header_offset)
-    let next_crc_end: u64 =
-        sevenz_wrap_add(next_crc_start, next_header_size)
-    // Rust slice get(start..end): valid only when start <= end <= data.len().
-    if next_crc_start > next_crc_end || next_crc_end > data.len() { return .None }
-
-    // Validate the next header CRC.
-    let calculated_next_crc: u64 = crc32(data, next_crc_start, next_header_size)
-    if calculated_next_crc != next_header_crc { return .None }
-
-    // Total size of the 7z archive.
-    let total_size: u64 =
-        sevenz_wrap_add(sevenz_wrap_add(32u64, next_header_offset), next_header_size)
-
+    let size: u64 = next_header_offset.wrapping_add(32u64).wrapping_add(next_header_size)
     .Some(Hit {
         name: "7zip",
         offset: off,
-        size: total_size,
-        description: "7-zip archive data, version ${major_version}.${minor_version}, total size: ${total_size} bytes",
+        size: size,
+        description: "7-zip archive data, version ${data[off + 6u64]}.${data[off + 7u64]}, total size: ${size} bytes",
         confidence: CONF_HIGH,
     })
 }

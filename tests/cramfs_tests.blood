@@ -68,7 +68,7 @@ priv fn cramfs_t_valid(base: u64, big: bool) -> Vec<u8> {
 test "cramfs minimal valid little endian image at nonzero offset" {
     let base: u64 = 17u64
     let v: Vec<u8> = cramfs_t_valid(base, false)
-    let r = sig_cramfs_parse(v.view_of(), base + 16u64)
+    let r = parse_slice("cramfs", v.view_of(), base + 16u64)
     match r {
         .Some(h) => {
             assert h.name == "cramfs"
@@ -84,7 +84,7 @@ test "cramfs minimal valid little endian image at nonzero offset" {
 test "cramfs big endian image is accepted and reported" {
     let base: u64 = 9u64
     let v: Vec<u8> = cramfs_t_valid(base, true)
-    match sig_cramfs_parse(v.view_of(), base + 16u64) {
+    match parse_slice("cramfs", v.view_of(), base + 16u64) {
         .Some(h) => {
             assert h.offset == base
             assert h.size == 64u64
@@ -100,7 +100,7 @@ test "cramfs bad checksum is accepted with medium confidence and note" {
     let v: Vec<u8> = cramfs_t_valid(base, false)
     let b: u8 = v[base + 32u64]
     v[base + 32u64] = if b == 0u8 { 1u8 } else { 0u8 }
-    match sig_cramfs_parse(v.view_of(), base + 16u64) {
+    match parse_slice("cramfs", v.view_of(), base + 16u64) {
         .Some(h) => {
             assert h.offset == base
             assert h.size == 64u64
@@ -117,20 +117,20 @@ test "cramfs bad magic, bad size and missing bytes are rejected" {
     // Wrong magic.
     let v1: Vec<u8> = cramfs_t_valid(base, false)
     v1[base] = 0u8
-    assert sig_cramfs_parse(v1.view_of(), base + 16u64) is .None
+    assert parse_slice("cramfs", v1.view_of(), base + 16u64) is .None
 
     // Size must be larger than the 48-byte header.
     let v2: Vec<u8> = cramfs_t_valid(base, false)
     cramfs_t_put_u32le(mut v2, base + 4u64, 48u64)
-    assert sig_cramfs_parse(v2.view_of(), base + 16u64) is .None
+    assert parse_slice("cramfs", v2.view_of(), base + 16u64) is .None
 
     // Reported size larger than available data.
     let v3: Vec<u8> = cramfs_t_valid(base, false)
     cramfs_t_put_u32le(mut v3, base + 4u64, 4096u64)
-    assert sig_cramfs_parse(v3.view_of(), base + 16u64) is .None
+    assert parse_slice("cramfs", v3.view_of(), base + 16u64) is .None
 
     // Magic match too close to start of file (off < 16).
-    assert sig_cramfs_parse(v3.view_of(), 10u64) is .None
+    assert parse_slice("cramfs", v3.view_of(), 10u64) is .None
 }
 
 test "cramfs every truncated prefix returns None without trapping" {
@@ -140,11 +140,11 @@ test "cramfs every truncated prefix returns None without trapping" {
     let k: u64 = 0
     while k < full {
         let sub = v.view_of()[0u64..k]
-        assert sig_cramfs_parse(sub, base + 16u64) is .None
+        assert parse_slice("cramfs", sub, base + 16u64) is .None
         k = k + 1u64
     }
     assert k == full
-    assert sig_cramfs_parse(v.view_of(), base + 16u64) is .Some(_)
+    assert parse_slice("cramfs", v.view_of(), base + 16u64) is .Some(_)
 }
 
 test "cramfs garbage and every offset never trap" {
@@ -156,7 +156,7 @@ test "cramfs garbage and every offset never trap" {
     }
     let off: u64 = 0
     while off <= g.len() + 16u64 {
-        assert sig_cramfs_parse(g.view_of(), off) is .None
+        assert parse_slice("cramfs", g.view_of(), off) is .None
         off = off + 1u64
     }
     assert off == g.len() + 17u64

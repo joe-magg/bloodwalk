@@ -29,8 +29,6 @@
 /// header parser; no scanner-only magic is required.
 namespace bloodwalk
 
-priv fn jffs2_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
-
 @derive(Copy)
 priv struct Jffs2Node {
     size: u64
@@ -38,14 +36,14 @@ priv struct Jffs2Node {
 }
 
 pub fn sig_jffs2_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("jffs2", jffs2_bytes([0x19u8, 0x85u8, 0xe0u8, 0x01u8])))
-    t.push(mk_magic("jffs2", jffs2_bytes([0x19u8, 0x85u8, 0xe0u8, 0x02u8])))
-    t.push(mk_magic("jffs2", jffs2_bytes([0x19u8, 0x85u8, 0x20u8, 0x03u8])))
-    t.push(mk_magic("jffs2", jffs2_bytes([0x85u8, 0x19u8, 0x01u8, 0xe0u8])))
-    t.push(mk_magic("jffs2", jffs2_bytes([0x85u8, 0x19u8, 0x02u8, 0xe0u8])))
-    t.push(mk_magic("jffs2", jffs2_bytes([0x85u8, 0x19u8, 0x03u8, 0x20u8])))
-    t
+    [
+        mk_magic("jffs2", b"\x19\x85\xe0\x01"),
+        mk_magic("jffs2", b"\x19\x85\xe0\x02"),
+        mk_magic("jffs2", b"\x19\x85\x20\x03"),
+        mk_magic("jffs2", b"\x85\x19\x01\xe0"),
+        mk_magic("jffs2", b"\x85\x19\x02\xe0"),
+        mk_magic("jffs2", b"\x85\x19\x03\x20"),
+    ]
 }
 
 /// Raw CRC-32 (IEEE polynomial, reflected 0xEDB88320), initial value 0,
@@ -90,13 +88,7 @@ priv fn jffs2_parse_node(data: [u8], pos: u64) -> Option<Jffs2Node> {
 }
 
 /// Round a node size up to a 4-byte boundary (Rust roundup()).
-priv fn jffs2_roundup(size: u64) -> Option<u64> {
-    let rem: u64 = size % 4u64
-    if rem == 0u64 { return .Some(size) }
-    let add: u64 = 4u64 - rem
-    if size > 18446744073709551615u64 - add { return .None }
-    .Some(size + add)
-}
+priv fn jffs2_roundup(size: u64) -> u64 { (size + 3u64) / 4u64 * 4u64 }
 
 /// Port of signatures/jffs2.rs jffs2_parser.
 pub fn sig_jffs2_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
@@ -108,9 +100,7 @@ pub fn sig_jffs2_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
 
     // Parse the first node header to establish endianness and start offset.
     let .Some(first) = jffs2_parse_node(data, off) else { return .None }
-    let .Some(first_rounded) = jffs2_roundup(first.size) else { return .None }
-    if off > 18446744073709551615u64 - first_rounded { return .None }
-    let jffs2_eof: u64 = off + first_rounded
+    let jffs2_eof: u64 = off + jffs2_roundup(first.size)
 
     // Rust: if jffs2_eof < file_data.len()
     if !(jffs2_eof < data.len()) { return .None }
@@ -119,11 +109,7 @@ pub fn sig_jffs2_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     let node_count: u64 = 1u64
 
     // Search for subsequent nodes using the first node's endianness magic.
-    let magic: Vec<u8> = if first.big {
-        jffs2_bytes([0x19u8, 0x85u8])
-    } else {
-        jffs2_bytes([0x85u8, 0x19u8])
-    }
+    let magic: [u8; 2] = if first.big { b"\x19\x85" } else { b"\x85\x19" }
 
     // Upstream looks at every later magic, but one inside a valid node's data
     // is ignored, and one too far past the known end stops the search.
@@ -132,19 +118,17 @@ pub fn sig_jffs2_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     while true {
         let room: u64 = data.len() - (if jffs2_eof < data.len() { jffs2_eof } else { data.len() })
         let limit: u64 = data.len() - room + (if room < MAX_PAGE_SIZE + 2u64 { room } else { MAX_PAGE_SIZE + 2u64 })
-        let .Some(at) = find_from(data[0u64..limit], pos, magic.view_of()) else { break }
+        let .Some(at) = find_from(data[0u64..limit], pos, magic) else { break }
         release_behind(input, mut mark, at)
         if !has_bytes(data, at, 12u64) { break }
         pos = at + 1u64
         let .Some(node) = jffs2_parse_node(data, at) else { continue }
-        let .Some(rounded) = jffs2_roundup(node.size) else { continue }
         node_count = node_count + 1u64
-        jffs2_eof = at + rounded
+        jffs2_eof = at + jffs2_roundup(node.size)
         if jffs2_eof > pos { pos = jffs2_eof }
     }
 
     if node_count <= MIN_VALID_NODE_COUNT { return .None }
-    if jffs2_eof < off { return .None }
     let size: u64 = jffs2_eof - off
     let endianness: str = if first.big { "big" } else { "little" }
     let desc: str = "JFFS2 filesystem, ${endianness} endian, nodes: ${node_count}, total size: ${size} bytes"

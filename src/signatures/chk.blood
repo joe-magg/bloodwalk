@@ -21,11 +21,11 @@
 /// Size reported is header_size; confidence is MEDIUM.
 namespace bloodwalk
 
-priv fn chk_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+priv const CHK_MAGIC: [u8; 4] = b"*#$^"
 
 pub fn sig_chk_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("chk", chk_bytes([0x2au8, 0x23u8, 0x24u8, 0x5eu8])))
+    t.push(mk_magic("chk", CHK_MAGIC.to_vec()))
     t
 }
 
@@ -34,7 +34,7 @@ pub fn sig_chk_parse(data: [u8], off: u64) -> Option<Hit> {
     let MAX_EXPECTED_HEADER_SIZE: u64 = 100u64
 
     if !has_bytes(data, off, STRUCT_SIZE) { return .None }
-    if !starts_with(data, off, chk_bytes([0x2au8, 0x23u8, 0x24u8, 0x5eu8])) {
+    if !starts_with(data, off, CHK_MAGIC) {
         return .None
     }
 

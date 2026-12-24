@@ -1,0 +1,35 @@
+/// Tests for the scan loop (scan.blood). Expected results are Binwalk 3.1.0's,
+/// except where a test says so.
+namespace bloodwalk
+
+priv fn sct_put(mut data: Vec<u8>, at: u64, bytes: [u8]) { for i in 0u64..bytes.len() { data[at + i] = bytes[i] } }
+
+/// An NTFS header with 512-byte sectors, at 4096, followed by a text at 30000.
+priv fn sct_ntfs_then_text(sector_count: u64) -> Vec<u8> {
+    let data: Vec<u8> = Vec.filled<u8>(40000u64, 0u8)
+    sct_put(mut data, 4096u64, b"\xeb\x52\x90NTFS    \x00\x02")
+    for i in 0u64..8u64 { data[4136u64 + i] = ((sector_count >> (8u64 * i)) & 255u64).to_u8() }
+    sct_put(mut data, 30000u64, b"Copyright 2020 Somebody")
+    data
+}
+
+priv fn sct_found(data: Vec<u8>) -> str {
+    let none: Vec<str> = Vec.new<str>()
+    let out: str = ""
+    for h in scan(data.view_of(), none.view_of(), none.view_of(), false).view_of() { out.push("${h.name}@${h.offset}+${h.size} ") }
+    out
+}
+
+test "scan drops a hit that ends past the file and goes on" {
+    assert sct_found(sct_ntfs_then_text(1000u64)) == "copyright@30000+23 "
+}
+
+test "scan goes on after a header that claims nearly 2^64 bytes, unlike Binwalk" {
+    // 4096 + 512 * (count + 1) == 2^64
+    assert sct_found(sct_ntfs_then_text(36028797018963959u64)) == "copyright@30000+23 "
+}
+
+test "scan of nothing, and of a single byte, finds nothing" {
+    assert sct_found([]) == ""
+    assert sct_found([0x1fu8]) == ""
+}

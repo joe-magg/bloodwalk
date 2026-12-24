@@ -1,43 +1,9 @@
-/// Internal JBOOT extractor: port of binwalk extractors/jboot.rs.
-///
-/// Rust registers only the SCH2 extractor (ARM and STAG have extractor: None).
-/// ext_jboot_sch2 validates the 40-byte SCH2 header and kernel CRC via
-/// sig_jboot_sch2_parse, reports size = 40 + kernel_size, and (dry=false)
-/// carves kernel_size bytes after the header to `outdir/kernel.bin`
-/// (Rust OUTFILE_NAME).
+/// Port of binwalk extractors/jboot.rs. Only SCH2 headers have an extractor.
 namespace bloodwalk
 
-pub fn ext_jboot_sch2(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
-    let _ = size
-    let fail: ExtrResult = ExtrResult {
-        success: false,
-        size: 0u64,
-        out_dir: outdir.clone(),
-        do_not_recurse: false,
-    }
-
-    let hit_opt: Option<Hit> = sig_jboot_sch2_parse(data, off)
-    let .Some(hit) = hit_opt else { return fail }
-    let total_size: u64 = hit.size
-
-    let .Some(kernel_size) = get_u32le(data, off + 8u64) else { return fail }
-    let kernel_start: u64 = off + 40u64
-    if kernel_start > data.len() || kernel_size > data.len() - kernel_start { return fail }
-
-    if dry {
-        return ExtrResult {
-            success: true,
-            size: total_size,
-            out_dir: outdir.clone(),
-            do_not_recurse: false,
-        }
-    }
-
-    let wrote: bool = carve_slice(outdir, "kernel.bin", data, kernel_start, kernel_size)
-    ExtrResult {
-        success: wrote,
-        size: total_size,
-        out_dir: outdir.clone(),
-        do_not_recurse: false,
-    }
+pub fn ext_jboot_sch2(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    let .Some(hit) = sig_jboot_sch2_parse(input.view_of(), off) else { return extr_result(false, 0u64) }
+    let header: u64 = 40u64
+    let ok: bool = carve_input(outdir, "kernel.bin", input, off + header, hit.size - header)
+    extr_result(ok, hit.size)
 }

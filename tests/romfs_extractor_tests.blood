@@ -93,29 +93,16 @@ priv fn extr_eq(a: [u8], b: [u8]) -> bool {
     true
 }
 
-test "ext_romfs dry-run validates tree without writing" {
-    let base: u64 = 9u64
-    let buf: Vec<u8> = extr_build(base)
-    provide { std.sys.MemFs } {
-        let r: ExtrResult = ext_romfs(buf.view_of(), base, 192u64, "/out", true)
-        assert r.success
-        assert r.size == 192u64
-        assert r.out_dir == "/out"
-        assert !r.do_not_recurse
-        assert !std.sys.Fs.exists("/out/vol")?
-        assert !std.sys.Fs.exists("/out/vol/d/f.txt")?
-    }
-}
-
-test "ext_romfs dry=false extracts dir, executable file and symlink, skips device" {
+test "ext_romfs extracts dir, executable file and symlink, skips device" {
     let base: u64 = 4u64
     let buf: Vec<u8> = extr_build(base)
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bw-romfs")?
         defer std.r#test.TempDir.close_quiet(move td)
         let out: str = std.r#test.TempDir.path(td)
-        let r: ExtrResult = ext_romfs(buf.view_of(), base, 192u64, out, false)
+        let r: ExtrResult = extract_bytes("romfs", buf.view_of(), base, out)
         assert r.success
+        assert !r.do_not_recurse
         assert r.size == 192u64
         assert std.sys.Fs.exists("${out}/vol/d")?
         let f: Vec<u8> = std.sys.Fs.read("${out}/vol/d/f.txt")?
@@ -138,12 +125,12 @@ test "ext_romfs rejects bad checksum, truncated and garbage input" {
     let cut: Vec<u8> = full.view_of()[0u64..base + 100u64].to_vec()
     let junk: Vec<u8> = [0x00u8, 0x01u8, 0x02u8, 0x03u8]
     provide { std.sys.MemFs } {
-        let r1: ExtrResult = ext_romfs(bad.view_of(), base, 192u64, "/out", true)
+        let r1: ExtrResult = extract_bytes("romfs", bad.view_of(), base, "/out")
         assert !r1.success
         assert r1.size == 0u64
-        let r2: ExtrResult = ext_romfs(cut.view_of(), base, 100u64, "/out", false)
+        let r2: ExtrResult = extract_bytes("romfs", cut.view_of(), base, "/out")
         assert !r2.success
-        let r3: ExtrResult = ext_romfs(junk.view_of(), 0u64, 4u64, "/out", true)
+        let r3: ExtrResult = extract_bytes("romfs", junk.view_of(), 0u64, "/out")
         assert !r3.success
         assert !std.sys.Fs.exists("/out/vol")?
     }

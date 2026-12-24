@@ -1,9 +1,10 @@
 /// JSON logging: port of `src/json.rs` and the serde shapes of
 /// `AnalysisResults`, `SignatureResult` and `ExtractionResult`.
 ///
-/// Deviation: the log is written once as a valid JSON list. 3.1.0 opens the
-/// file in append mode and then tries to seek back over the closing bracket,
-/// which append mode ignores, so its log is malformed after the second entry.
+/// Deviation: the log is one valid JSON list, replacing any existing file. 3.1.0
+/// opens the file in append mode and then tries to seek back over the closing
+/// bracket, which append mode ignores, so its log is malformed after the second
+/// entry.
 namespace bloodwalk
 
 /// Outcome for one hit. `attempted` is false when it has no extractor or its
@@ -65,7 +66,37 @@ pub fn analysis_json(file_path: str, hits: [Hit], extractions: [HitExtraction], 
     "{\n  \"Analysis\": {\n    \"file_path\": ${json_quote(file_path)},\n    \"file_map\": ${map_text},\n    \"extractions\": ${done_text}\n  }\n}"
 }
 
-/// The complete log file for a run.
-pub fn json_log(entries: Vec<str>) -> str {
-    "[\n${std.text.join(entries, ",\n")}\n]"
+/// The log file, written entry by entry, so that a long run does not hold it in
+/// memory and an interrupted one leaves what it had. No path means no log.
+pub struct JsonLog {
+    path: str
+    entries: u64 = 0
+    failed: bool = false
+}
+
+/// Like upstream, failing to write the log is reported but changes nothing else.
+priv fn JsonLog.write(mut log: JsonLog, text: str) needs { std.sys.Fs, std.sys.Stdio } {
+    if log.path.len() == 0u64 || log.failed { return }
+    let bytes: [u8] = text
+    let ok: bool = if log.entries == 0u64 { write_user_file(log.path, bytes) } else {
+        try {
+            let fd: std.os.Fd = std.sys.Fs.open(log.path, std.sys.OpenHow.Append)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.write_all(fd, bytes)?
+            true
+        } catch { std.sys.IoError { .. } => false }
+    }
+    if ok { return }
+    log.failed = true
+    eemit("error: failed to write log ${log.path}\n")
+}
+
+pub fn JsonLog.add(mut log: JsonLog, entry: str) needs { std.sys.Fs, std.sys.Stdio } {
+    log.write("${if log.entries == 0u64 { "[\n" } else { ",\n" }}${entry}")
+    log.entries = log.entries + 1u64
+}
+
+/// Close the list.
+pub fn JsonLog.finish(mut log: JsonLog) needs { std.sys.Fs, std.sys.Stdio } {
+    if log.entries > 0u64 { log.write("\n]") }
 }

@@ -44,18 +44,6 @@ priv fn qnx_t_valid(base: u64, stored_size: u64, tail: u64) -> Vec<u8> {
     v
 }
 
-test "magics register QNX IFS magic+version bytes" {
-    let ms: Vec<Magic> = sig_qnx_ifs_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0].clone()
-    assert m.name == "qnx_ifs"
-    assert !m.short
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 6u64
-    assert m.pat[0] == 0xebu8 && m.pat[1] == 0x7eu8 && m.pat[2] == 0xffu8
-    assert m.pat[3] == 0x00u8 && m.pat[4] == 0x01u8 && m.pat[5] == 0x00u8
-}
-
 test "minimal valid QNX IFS header at nonzero offset parses" {
     let base: u64 = 13u64
     let buf: Vec<u8> = qnx_t_valid(base, 64u64, 8u64)

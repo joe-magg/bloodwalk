@@ -1,45 +1,9 @@
-/// Internal bzip2 extractor: port of binwalk extractors/bzip2.rs.
-///
-/// Rust's `bzip2_decompressor` loops `bzip2::Decompress` with a 900 KiB
-/// output buffer, validates block/combined CRCs, appends decompressed chunks
-/// to `decompressed.bin`, and on StreamEnd reports
-/// `size = decompressor.total_in()`. This port runs the pure Blood decoder in
-/// bzip2dec.blood with bounded streaming output (no output cap). `dry=true`
-/// validates in count-only mode; `dry=false` streams pieces to
-/// `outdir/decompressed.bin`.
+/// Port of binwalk extractors/bzip2.rs, on top of bzip2dec.blood.
 namespace bloodwalk
 
-pub fn ext_bzip2(input: std.ReadMap, off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    let fail: ExtrResult = ExtrResult {
-        success: false,
-        size: 0u64,
-        out_dir: outdir.clone(),
-        do_not_recurse: false,
-    }
-    let _ = size
-
-    if dry {
-        let (ok, consumed, out_len) = bzip2_decompress_count(input, off, 18446744073709551615u64)
-        let _ = out_len
-        if !ok { return fail }
-        return ExtrResult {
-            success: true,
-            size: consumed,
-            out_dir: outdir.clone(),
-            do_not_recurse: false,
-        }
-    }
-
-    let r: BzResult = bzip2_decompress_stream(input, off, outdir)
-    if !r.ok {
-        fail.write_failed = r.write_failed
-        return fail
-    }
-    ExtrResult {
-        success: true,
-        size: r.consumed,
-        out_dir: outdir.clone(),
-        do_not_recurse: false,
-    }
+pub fn ext_bzip2(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    let bz: BzResult = bzip2_decompress_stream(input, off, outdir)
+    let r: ExtrResult = extr_result(bz.ok, bz.consumed)
+    r.write_failed = bz.write_failed
+    r
 }

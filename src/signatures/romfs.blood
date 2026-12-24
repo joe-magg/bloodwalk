@@ -19,17 +19,7 @@ priv struct RomfsEntry {
     data_offset: u64
 }
 
-priv fn romfs_bytes_of(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
-
-pub fn sig_romfs_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("romfs", romfs_bytes_of([
-        0x2du8, 0x72u8, 0x6fu8, 0x6du8, 0x31u8, 0x66u8, 0x73u8, 0x2du8,
-    ])))
-    t
-}
+pub fn sig_romfs_magics() -> Vec<Magic> { [mk_magic("romfs", b"-rom1fs-")] }
 
 priv fn romfs_align16(x: u64) -> u64 {
     let rem: u64 = x % 16u64
@@ -43,13 +33,9 @@ priv fn romfs_parse_header(data: [u8], off: u64) -> Option<RomfsHeader> {
     // self-contained for direct calls).
     if magic != 0x2d726f6d3166732du64 { return .None }
     let .Some(image_size) = get_u32be(data, off + 8u64) else { return .None }
-    let .Some(_checksum) = get_u32be(data, off + 12u64) else { return .None }
 
     // Rust: header["image_size"] > header_size (16)
     if image_size <= 16u64 { return .None }
-
-    // Volume name is the NUL-terminated string immediately after the 16-byte header.
-    let volume_name: str = cstring(data, off + 16u64, data.len() - (off + 16u64))
 
     // Header checksum is the sum of big-endian u32 words over min(512, image_size)
     // bytes, required to wrap to zero. The byte count must be 4-byte aligned.
@@ -65,10 +51,13 @@ priv fn romfs_parse_header(data: [u8], off: u64) -> Option<RomfsHeader> {
     }
     if sum != 0u64 { return .None }
 
+    // Read only now: nothing limits the length of the name, so reading it for
+    // every rejected header would be slow.
+    let volume_name: str = cstring(data, off + 16u64, data.len() - (off + 16u64))
     let header_size: u64 = 16u64 + romfs_align16(volume_name.len() + 1u64)
     .Some(RomfsHeader {
         image_size: image_size,
-        volume_name: volume_name.clone(),
+        volume_name: volume_name,
         header_size: header_size,
     })
 }
@@ -82,7 +71,6 @@ priv fn romfs_parse_entry(data: [u8], base: u64, img_len: u64, rel: u64) -> Opti
     let .Some(raw_next) = get_u32be(data, base + rel) else { return .None }
     let .Some(info) = get_u32be(data, base + rel + 4u64) else { return .None }
     let .Some(size) = get_u32be(data, base + rel + 8u64) else { return .None }
-    let .Some(_checksum) = get_u32be(data, base + rel + 12u64) else { return .None }
 
     // File name is a NUL-terminated string immediately after the 16-byte entry header.
     let name_start: u64 = base + rel + 16u64
@@ -99,32 +87,22 @@ priv fn romfs_parse_entry(data: [u8], base: u64, img_len: u64, rel: u64) -> Opti
         info: info,
         size: size,
         file_type: file_type,
-        name: name.clone(),
+        name: name,
         data_offset: data_offset,
     })
 }
 
-priv fn romfs_utf8_valid(data: [u8], off: u64, n: u64) -> bool {
-    if !has_bytes(data, off, n) { return false }
-    let slice: Vec<u8> = Vec.with_capacity<u8>(n)
-    let i: u64 = 0
-    while i < n {
-        let .Some(b) = get_u8(data, off + i) else { return false }
-        slice.push(b)
-        i = i + 1u64
-    }
-    let _s: str = try { std.text.from_utf8_slice(slice.view_of())? } catch {
-        std.Malformed { .. } => return false,
-    }
-    true
+priv fn romfs_utf8_valid(d: [u8]) -> bool {
+    try { std.bytes.validate_utf8(d)?; true } catch { std.Malformed { .. } => false }
 }
 
 /// Port of extractors/romfs.rs process_romfs_entries. Returns Some(number of
 /// accepted entries) on Ok, None on ExtractionError. Deviation: a recursion
 /// depth cap replaces Rust's unbounded recursion so cyclic directory `info`
 /// offsets cannot trap on hostile input; valid trees up to depth 1024 match.
-/// `budget` bounds the entries visited in total: directories that share
-/// children would otherwise take exponential time.
+/// `budget` is the number of bytes that headers and names may still take. They do
+/// not overlap in a real image, so it starts as the image size; directories
+/// that share children would otherwise take exponential time.
 priv fn romfs_process_entries(data: [u8], base: u64, img_len: u64, start: u64,
         depth: u64, mut budget: u64) -> Option<u64> {
     if depth > 1024u64 { return .None }
@@ -139,21 +117,20 @@ priv fn romfs_process_entries(data: [u8], base: u64, img_len: u64, start: u64,
         if prev_exists && prev >= file_offset { break }
         if file_offset >= img_len { break }
 
-        if budget == 0u64 { return .None }
-        budget = budget - 1u64
-
         let parsed = romfs_parse_entry(data, base, img_len, file_offset)
         match parsed {
             .None => break,
             .Some(entry) => {
                 let entry_off: u64 = file_offset + entry.data_offset
                 if entry_off + entry.size > img_len { return .None }
+                if entry.data_offset > budget { return .None }
+                budget = budget - entry.data_offset
 
                 let ignored: bool = entry.name == "." || entry.name == ".."
                 if !ignored {
                     // Symlink targets must be valid UTF-8.
                     if entry.file_type == 3u64 {
-                        if !romfs_utf8_valid(data, base + entry_off, entry.size) {
+                        if !romfs_utf8_valid(data[base + entry_off..base + entry_off + entry.size]) {
                             return .None
                         }
                     }
@@ -186,16 +163,14 @@ pub fn sig_romfs_parse(data: [u8], off: u64) -> Option<Hit> {
     // Extraction dry run: the image must fit after `off` and contain at least
     // one root file entry that parses cleanly.
     if !has_bytes(data, off, header.image_size) { return .None }
-    // An entry takes at least 32 bytes, so a real tree cannot have more.
-    let budget: u64 = header.image_size / 32u64
+    let budget: u64 = header.image_size
     let root_entries = romfs_process_entries(data, off, header.image_size,
         header.header_size, 0u64, mut budget)
     let .Some(n_root) = root_entries else { return .None }
     if n_root == 0u64 { return .None }
 
     let size: u64 = header.image_size
-    let volume_name: str = header.volume_name.clone()
-    let desc: str = "RomFS filesystem, volume name: \"${volume_name}\", total size: ${size} bytes"
+    let desc: str = "RomFS filesystem, volume name: \"${header.volume_name}\", total size: ${size} bytes"
     .Some(Hit {
         name: "romfs",
         offset: off,

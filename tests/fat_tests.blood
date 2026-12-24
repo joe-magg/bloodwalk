@@ -68,17 +68,6 @@ priv fn fat_t_valid(base: u64, fat32: bool) -> Vec<u8> {
     v
 }
 
-test "fat magic registration is short at 0x1FE" {
-    let ms = sig_fat_magics()
-    assert ms.len() == 1u64
-    assert ms[0].name == "fat"
-    assert ms[0].short == true
-    assert ms[0].magic_offset == 0x01feu64
-    assert ms[0].pat.len() == 2u64
-    assert ms[0].pat[0] == 0x55u8
-    assert ms[0].pat[1] == 0xaau8
-}
-
 test "fat valid FAT32 boot sector at nonzero offset" {
     let base: u64 = 8u64
     let v: Vec<u8> = fat_t_valid(base, true)

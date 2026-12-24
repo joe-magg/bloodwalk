@@ -7,7 +7,7 @@ Real archives are produced with tar/zip/cpio/7z/ar when installed.
 """
 import bz2, gzip, io, lzma, os, shutil, struct, subprocess, sys, tarfile, tempfile, zlib
 
-OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/opencode/s-archive"
+OUT = sys.argv[1]
 os.makedirs(OUT, exist_ok=True)
 M64 = (1 << 64) - 1
 MADE = []

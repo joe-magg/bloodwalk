@@ -23,8 +23,8 @@ test "center_text matches display.rs integer division and clamping" {
     assert center_text_for("abc", 4u64) == " abc"
     assert center_text_for("abcdef", 4u64) == "abcdef"
     // Reference zip.bin absolute path at the 200-column piped fallback: 77 spaces.
-    let title: str = center_text_for("/tmp/opencode/binwalk-src/tests/inputs/zip.bin", 200u64)
-    assert title == "                                                                             /tmp/opencode/binwalk-src/tests/inputs/zip.bin"
+    let title: str = center_text_for("/srv/firmware/images/some-router/input/zip.bin", 200u64)
+    assert title == "                                                                             /srv/firmware/images/some-router/input/zip.bin"
     assert title.len() == 77u64 + 46u64
 }
 
@@ -81,19 +81,11 @@ test "width equal to prefix wraps every word; less than prefix collapses whitesp
     // Width 40 with the fixed 70-byte column prefix does not wrap.
     let collapsed: str = line_wrap_for("  a   b\tc  ", 70u64, 40u64)
     assert collapsed == "a b c"
+    // Unicode whitespace separates words too; other control characters do not.
+    assert line_wrap_for("a\u{85}\u{a0}b\u{3000}\u{202e}c\x1b", 70u64, 40u64) == "a b \u{202e}c\x1b"
     // Width 80 puts as many words as fit (strictly under 10 chars).
     let row80: str = format_hit_line(h, 80u64)
     assert row80 == "0                                  0x0                                ZIP \n                                                                      archive, \n                                                                      file \n                                                                      count: 1, \n                                                                      total \n                                                                      size: \n                                                                      605739 \n                                                                      bytes"
-}
-
-test "format_hit_lines returns one entry per hit and keeps wrapped newlines" {
-    let hs: Vec<Hit> = Vec.new<Hit>()
-    hs.push(Hit { name: "a", offset: 0u64, size: 0u64, description: "one two three", confidence: CONF_HIGH })
-    hs.push(Hit { name: "b", offset: 16u64, size: 0u64, description: "four", confidence: CONF_MED })
-    let rows: Vec<str> = format_hit_lines(hs.view_of(), 200u64)
-    assert rows.len() == 2u64
-    assert rows[0u64] == "0                                  0x0                                one two three"
-    assert rows[1u64] == "16                                 0x10                               four"
 }
 
 test "confidence color bands match display.rs HIGH/MEDIUM/LOW" {
@@ -128,7 +120,7 @@ test "use_color matches colored crate env/pipe behavior" {
 test "header block matches display.rs line order and spacing" {
     let hs: Vec<Hit> = Vec.new<Hit>()
     hs.push(Hit { name: "png", offset: 16u64, size: 8u64, description: "PNG image", confidence: CONF_HIGH })
-    let out: str = format_results("/x.bin", hs.view_of(), 80u64, false)
+    let out: str = format_results("/x.bin", hs.view_of(), [], 80u64, false, false)
     let dash: str = repeat_text("-", 80u64)
     let expected: str = ""
     expected.push("\n")
@@ -152,7 +144,7 @@ test "header block matches display.rs line order and spacing" {
     expected.push("\n\n")
     assert out == expected
 
-    let colored: str = format_results("/x.bin", hs.view_of(), 80u64, true)
+    let colored: str = format_results("/x.bin", hs.view_of(), [], 80u64, true, false)
     assert colored.starts_with("\n\x1b[1;35m")
     assert colored.contains("\x1b[1;94m${dash}\x1b[0m\n")
     assert colored.contains("\x1b[1;94mDECIMAL")
@@ -203,4 +195,10 @@ test "absolute display path matches Rust path::absolute lexically" {
     assert absolute_display_path_for("/work", "/x/./y//z.bin") == "/x/y/z.bin"
     assert absolute_display_path_for("/work", "/tmp//a/../b.bin") == "/tmp/a/../b.bin"
     assert absolute_display_path_for("/work", "//tmp/x.bin") == "//tmp/x.bin"
+    assert absolute_display_path_for("/work", "///tmp/x.bin") == "/tmp/x.bin"
+    assert absolute_display_path_for("/work", "a/b//") == "/work/a/b/"
+    assert absolute_display_path_for("/work", ".") == "/work"
+    assert absolute_display_path_for("/", "a") == "/a"
+    assert absolute_display_path_for("/", ".") == "/"
+    assert absolute_display_path_for("/work", "/") == "/"
 }

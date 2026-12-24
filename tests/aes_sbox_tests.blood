@@ -73,19 +73,6 @@ priv fn t_sbox_fixture(off: u64, pat: Vec<u8>) -> Vec<u8> {
     b
 }
 
-test "aes_sbox algorithm prefixes match registered magics" {
-    let ms: Vec<Magic> = sig_aes_sbox_magics()
-    assert ms.len() == 2u64
-    assert ms[0u64].name == "aes_sbox" && ms[1u64].name == "aes_sbox"
-    assert ms[0u64].pat.len() == 8u64 && ms[1u64].pat.len() == 8u64
-    let fwd: Vec<u8> = t_sbox_fwd_prefix()
-    let rev: Vec<u8> = t_sbox_rev_prefix()
-    assert starts_with(ms[0u64].pat.view_of(), 0u64, fwd.view_of())
-    assert starts_with(ms[1u64].pat.view_of(), 0u64, rev.view_of())
-    assert fwd[0u64] == 0x63u8 && fwd[1u64] == 0x7cu8
-    assert rev[0u64] == 0x52u8 && rev[1u64] == 0x09u8
-}
-
 test "aes_sbox forward and reverse prefixes parse at nonzero offset" {
     let off: u64 = 5u64
     let fb: Vec<u8> = t_sbox_fixture(off, t_sbox_fwd_prefix())

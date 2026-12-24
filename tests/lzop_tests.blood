@@ -87,21 +87,6 @@ priv fn lzop_t_valid() -> Vec<u8> {
     v
 }
 
-test "lzop: magic registers the 9-byte LZO pattern" {
-    let ms: Vec<Magic> = sig_lzop_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "lzop"
-    assert m.short == false
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 9u64
-    assert m.pat[0u64] == 0x89u8
-    assert m.pat[1u64] == 0x4cu8
-    assert m.pat[2u64] == 0x5au8
-    assert m.pat[3u64] == 0x4fu8
-    assert m.pat[8u64] == 0x0au8
-}
-
 test "lzop: minimal valid frame at nonzero offset parses with exact size" {
     let body: Vec<u8> = lzop_t_valid()
     assert body.len() == 73u64

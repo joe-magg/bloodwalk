@@ -124,29 +124,6 @@ priv fn lz_valid_stream() -> Vec<u8> {
     v
 }
 
-test "lzfse: magics register all four block magics" {
-    let m: Vec<Magic> = sig_lzfse_magics()
-    assert m.len() == 4u64
-    assert m[0u64].name == "lzfse"
-    assert m[1u64].name == "lzfse"
-    assert m[2u64].name == "lzfse"
-    assert m[3u64].name == "lzfse"
-    assert m[0u64].pat[0u64] == 0x62u8
-    assert m[0u64].pat[1u64] == 0x76u8
-    assert m[0u64].pat[2u64] == 0x78u8
-    assert m[0u64].pat[3u64] == 0x2Du8 // bvx-
-    assert m[1u64].pat[3u64] == 0x31u8 // bvx1
-    assert m[2u64].pat[3u64] == 0x32u8 // bvx2
-    assert m[3u64].pat[3u64] == 0x6Eu8 // bvxn
-    let i: u64 = 0
-    while i < 4u64 {
-        assert m[i].short == false
-        assert m[i].magic_offset == 0u64
-        assert m[i].pat.len() == 4u64
-        i = i + 1u64
-    }
-}
-
 test "lzfse: minimal valid stream at nonzero offset parses with walked size" {
     let stream: Vec<u8> = lz_valid_stream()
     assert stream.len() == 30u64

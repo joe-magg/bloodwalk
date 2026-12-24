@@ -28,24 +28,12 @@ priv fn xtpem_pub() -> Vec<u8> {
     v
 }
 
-test "ext_pem dry-run validates certificate and writes nothing" {
-    provide { std.sys.MemFs } {
-        let buf: Vec<u8> = xtpem_cert()
-        let r: ExtrResult = ext_pem(buf.view_of(), 3u64, 0u64, "/out_pem", true)
-        assert r.success
-        assert r.size == 64u64
-        assert r.out_dir == "/out_pem"
-        assert r.do_not_recurse
-        let exists: bool = std.sys.Fs.exists("/out_pem/pem.crt")?
-        assert !exists
-    }
-}
-
-test "ext_pem dry=false writes pem.crt for certificates and pem.key for keys" {
+test "ext_pem writes pem.crt for certificates and pem.key for keys" {
     provide { std.sys.MemFs } {
         let cert: Vec<u8> = xtpem_cert()
-        let r: ExtrResult = ext_pem(cert.view_of(), 3u64, 0u64, "/out_pemw", false)
+        let r: ExtrResult = extract_bytes("pem_certificate", cert.view_of(), 3u64, "/out_pemw")
         assert r.success
+        assert r.do_not_recurse
         assert r.size == 64u64
         let data: Vec<u8> = std.sys.Fs.read("/out_pemw/pem.crt")?
         assert data.len() == 64u64
@@ -56,7 +44,7 @@ test "ext_pem dry=false writes pem.crt for certificates and pem.key for keys" {
         }
 
         let key: Vec<u8> = xtpem_pub()
-        let r2: ExtrResult = ext_pem(key.view_of(), 2u64, 0u64, "/out_pemw2", false)
+        let r2: ExtrResult = extract_bytes("pem_certificate", key.view_of(), 2u64, "/out_pemw2")
         assert r2.success
         assert r2.size == 57u64
         let kd: Vec<u8> = std.sys.Fs.read("/out_pemw2/pem.key")?
@@ -75,18 +63,18 @@ test "ext_pem rejects missing END marker, unknown prefix and garbage" {
         let no_end: Vec<u8> = Vec.new<u8>()
         xtpem_str(mut no_end, "-----BEGIN CERTIFICATE-----\n")
         xtpem_str(mut no_end, "aGVsbG8=\n")
-        let r1: ExtrResult = ext_pem(no_end.view_of(), 0u64, 0u64, "/out_pemf", false)
+        let r1: ExtrResult = extract_bytes("pem_certificate", no_end.view_of(), 0u64, "/out_pemf")
         assert !r1.success
 
         // Unknown prefix even with an END marker present.
         let unknown: Vec<u8> = Vec.new<u8>()
         xtpem_str(mut unknown, "not a pem file\n")
         xtpem_str(mut unknown, "-----END CERTIFICATE-----\n")
-        let r2: ExtrResult = ext_pem(unknown.view_of(), 0u64, 0u64, "/out_pemf", true)
+        let r2: ExtrResult = extract_bytes("pem_certificate", unknown.view_of(), 0u64, "/out_pemf")
         assert !r2.success
 
         let junk: Vec<u8> = std.bytes.of_str("garbage bytes here")
-        let r3: ExtrResult = ext_pem(junk.view_of(), 0u64, 0u64, "/out_pemf", true)
+        let r3: ExtrResult = extract_bytes("pem_certificate", junk.view_of(), 0u64, "/out_pemf")
         assert !r3.success
         let exists_c: bool = std.sys.Fs.exists("/out_pemf/pem.crt")?
         let exists_k: bool = std.sys.Fs.exists("/out_pemf/pem.key")?

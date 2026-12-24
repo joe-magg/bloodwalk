@@ -20,16 +20,7 @@
 /// Confidence: CONFIDENCE_MEDIUM.
 namespace bloodwalk
 
-priv fn sig_ntfs_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
-
-pub fn sig_ntfs_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("ntfs", sig_ntfs_bytes([
-        0xebu8, 0x52u8, 0x90u8, 0x4eu8, 0x54u8, 0x46u8, 0x53u8,
-        0x20u8, 0x20u8, 0x20u8, 0x20u8,
-    ])))
-    t
-}
+pub fn sig_ntfs_magics() -> Vec<Magic> { [mk_magic("ntfs", b"\xeb\x52\x90NTFS    ")] }
 
 @overflow(wrap)
 priv fn sig_ntfs_total_size(sector_size: u64, sector_count: u64) -> u64 {

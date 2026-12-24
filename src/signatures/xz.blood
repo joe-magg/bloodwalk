@@ -14,7 +14,7 @@ namespace bloodwalk
 
 pub fn sig_xz_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("xz", [0xFDu8, 0x37u8, 0x7Au8, 0x58u8, 0x5Au8, 0x00u8]))
+    t.push(mk_magic("xz", b"\xFD7zXZ\x00".to_vec()))
     t
 }
 

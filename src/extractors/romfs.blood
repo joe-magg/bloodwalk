@@ -1,219 +1,62 @@
-/// Internal RomFS extractor: port of binwalk extractors/romfs.rs.
-///
-///   - dry=true validates with `sig_romfs_parse` (header CRC, bounds, and a
-///     full walk of the root entry tree) and reports the image size; nothing
-///     is written.
-///   - dry=false validates the same way, then recreates the tree under
-///     `outdir/<volume_name>/` through the chroot helpers: directories with
-///     `make_dir_under`, regular files with `write_file_under` (or
-///     `write_executable_under` when the RomFS executable bit is set) and
-///     symlinks with `symlink_under`. Only directories, regular files and
-///     symlinks are extracted; device/fifo/socket/hard-link entries are
-///     dropped by `process_romfs_entries` upstream as well.
-///
-/// Deviations from Rust:
-/// - A recursion depth cap of 1024 replaces Rust's unbounded recursion so cyclic
-///   directory `info` offsets cannot trap on hostile input; valid trees up to
-///   depth 1024 match.
+/// Port of binwalk extractors/romfs.rs. `sig_romfs_parse` has already walked the
+/// whole tree, so it is known to be finite and its links to be UTF-8. As upstream,
+/// only directories, files and links are extracted, into a directory named after
+/// the volume, and an entry that cannot be created is skipped.
 namespace bloodwalk
 
-priv struct ExtRomfsHeader {
-    image_size: u64
-    volume_name: str
-    header_size: u64
-}
-
-priv struct ExtRomfsEntry {
-    next_off: u64
-    info: u64
-    size: u64
-    file_type: u64
-    executable: bool
-    name: str
-    data_offset: u64
-}
-
-priv fn ext_romfs_align16(x: u64) -> u64 {
-    let rem: u64 = x % 16u64
-    if rem > 0u64 { x + (16u64 - rem) } else { x }
-}
-
-priv fn ext_romfs_parse_header(data: [u8], off: u64) -> Option<ExtRomfsHeader> {
-    let .Some(magic) = get_u64be(data, off) else { return .None }
-    if magic != 0x2d726f6d3166732du64 { return .None }
-    let .Some(image_size) = get_u32be(data, off + 8u64) else { return .None }
-    let .Some(_checksum) = get_u32be(data, off + 12u64) else { return .None }
-    if image_size <= 16u64 { return .None }
-    if !has_bytes(data, off, 16u64) { return .None }
-    let volume_name: str = cstring(data, off + 16u64, data.len() - (off + 16u64))
-
-    let crc_data_len: u64 = if image_size < 512u64 { image_size } else { 512u64 }
-    if !has_bytes(data, off, crc_data_len) { return .None }
-    if crc_data_len % 4u64 != 0u64 { return .None }
-    let sum: u64 = 0u64
-    let i: u64 = 0u64
-    while i < crc_data_len {
-        let .Some(w) = get_u32be(data, off + i) else { return .None }
-        sum = (sum + w) & 4294967295u64
-        i = i + 4u64
+/// Copy `size` bytes to a new file, dropping input pages on the way.
+priv fn ext_romfs_file(root: str, rel: str, input: std.ReadMap, off: u64, size: u64, executable: bool) -> bool needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
+    if !executable { return carve_input(root, rel, input, off, size) }
+    if !write_executable_under(root, rel, []) { return false }
+    let at: u64 = off
+    while at < off + size {
+        let n: u64 = if off + size - at < RELEASE_STEP { off + size - at } else { RELEASE_STEP }
+        if !append_file_under(root, rel, data[at..at + n]) { return false }
+        if size > RELEASE_STEP { release_pages(input) }
+        at = at + n
     }
-    if sum != 0u64 { return .None }
-
-    let header_size: u64 = 16u64 + ext_romfs_align16(volume_name.len() + 1u64)
-    .Some(ExtRomfsHeader {
-        image_size: image_size,
-        volume_name: volume_name.clone(),
-        header_size: header_size,
-    })
+    true
 }
 
-priv fn ext_romfs_parse_entry(data: [u8], base: u64, img_len: u64, rel: u64) -> Option<ExtRomfsEntry> {
-    if rel > img_len { return .None }
-    if img_len - rel < 16u64 { return .None }
-
-    let .Some(raw_next) = get_u32be(data, base + rel) else { return .None }
-    let .Some(info) = get_u32be(data, base + rel + 4u64) else { return .None }
-    let .Some(size) = get_u32be(data, base + rel + 8u64) else { return .None }
-    let .Some(_checksum) = get_u32be(data, base + rel + 12u64) else { return .None }
-
-    let name_start: u64 = base + rel + 16u64
-    let name_max: u64 = img_len - rel - 16u64
-    let name: str = cstring(data, name_start, name_max)
-    if name.len() == 0u64 { return .None }
-
-    let data_offset: u64 = 16u64 + ext_romfs_align16(name.len() + 1u64)
-    let file_type: u64 = raw_next & 7u64
-    let executable: bool = (raw_next & 8u64) != 0u64
-    let next_off: u64 = raw_next & 4294967280u64
-
-    .Some(ExtRomfsEntry {
-        next_off: next_off,
-        info: info,
-        size: size,
-        file_type: file_type,
-        executable: executable,
-        name: name.clone(),
-        data_offset: data_offset,
-    })
-}
-
-priv fn ext_romfs_utf8(data: [u8], off: u64, n: u64) -> Option<str> {
-    if !has_bytes(data, off, n) { return .None }
-    let raw: [u8] = data[off..off + n]
-    let s: str = try {
-        std.text.from_utf8_slice(raw)?
-    } catch {
-        std.Malformed { .. } => return .None,
-    }
-    .Some(s)
-}
-
-priv fn ext_romfs_rel_path(prefix: str, name: str) -> str {
-    if prefix.len() == 0u64 { return name.clone() }
-    if name.len() == 0u64 { return prefix.clone() }
-    "${prefix}/${name}"
-}
-
-/// Walk one entry list (relative offsets in `data` starting at `base`), write
-/// supported entries under `root`/`prefix`, and return the number written.
-/// Returns None on a structural error (bad data bounds or invalid symlink
-/// target), mirroring process_romfs_entries's ExtractionError.
-priv fn ext_romfs_extract_list(data: [u8], base: u64, img_len: u64, start: u64,
-        depth: u64, root: str, prefix: str) -> Option<u64> needs { std.sys.Fs } {
-    if depth > 1024u64 { return .None }
-
-    let prev_exists: bool = false
-    let prev: u64 = 0u64
-    let file_offset: u64 = start
+/// Extract the list of entries at `start` into `prefix`, and return how many
+/// were. `base` and `len` delimit the image; offsets are relative to it.
+priv fn ext_romfs_list(input: std.ReadMap, base: u64, len: u64, start: u64, root: str, prefix: str) -> u64 needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
     let count: u64 = 0u64
-
-    while file_offset != 0u64 {
-        if prev_exists && prev >= file_offset { break }
-        if file_offset >= img_len { break }
-
-        let parsed: Option<ExtRomfsEntry> = ext_romfs_parse_entry(data, base, img_len, file_offset)
-        let .Some(entry) = parsed else { break }
-
-        if entry.data_offset > img_len - file_offset { return .None }
-        let entry_off: u64 = file_offset + entry.data_offset
-        if entry_off > img_len { return .None }
-        if entry.size > img_len - entry_off { return .None }
-
-        let ignored: bool = entry.name == "." || entry.name == ".."
-        if !ignored {
-            let link_target: str = ""
-            if entry.file_type == 3u64 {
-                let target_opt: Option<str> = ext_romfs_utf8(data, base + entry_off, entry.size)
-                let .Some(t) = target_opt else { return .None }
-                link_target = t
-            }
-            if entry.file_type == 1u64 || entry.file_type == 2u64 || entry.file_type == 3u64 {
-                let rel: str = ext_romfs_rel_path(prefix, entry.name.clone())
-                if rel.len() > 0u64 {
-                    let ok: bool = if entry.file_type == 1u64 {
-                        make_dir_under(root, rel.clone())
-                    } else if entry.file_type == 2u64 {
-                        let s: u64 = base + entry_off
-                        let slice: [u8] = data[s..s + entry.size]
-                        if entry.executable {
-                            write_executable_under(root, rel.clone(), slice)
-                        } else {
-                            write_file_under(root, rel.clone(), slice)
-                        }
-                    } else {
-                        symlink_under(root, rel.clone(), link_target.clone())
-                    }
-                    if ok {
-                        count = count + 1u64
-                        if entry.file_type == 1u64 {
-                            let children: Option<u64> = ext_romfs_extract_list(
-                                data, base, img_len, entry.info, depth + 1u64,
-                                root, rel.clone())
-                            let .Some(c) = children else { return .None }
-                            count = count + c
-                        }
-                    }
+    let at: u64 = start
+    while at != 0u64 && at < len {
+        let .Some(entry) = romfs_parse_entry(data, base, len, at) else { break }
+        let from: u64 = base + at + entry.data_offset
+        let path: str = "${prefix}/${entry.name}"
+        if entry.name != "." && entry.name != ".." {
+            let made: bool = match entry.file_type {
+                1 => make_dir_under(root, path),
+                2 => {
+                    let .Some(mode) = get_u32be(data, base + at) else { break }
+                    ext_romfs_file(root, path, input, from, entry.size, (mode & 8u64) != 0u64)
                 }
+                3 => symlink_under(root, path.clone(), std.text.from_utf8_slice(data[from..from + entry.size]) ?? ""),
+                _ => false,
+            }
+            if made {
+                count = count + 1u64
+                if entry.file_type == 1u64 { count = count + ext_romfs_list(input, base, len, entry.info, root, path) }
             }
         }
-
-        prev_exists = true
-        prev = file_offset
-        file_offset = entry.next_off
+        if entry.next_off <= at { break }
+        at = entry.next_off
     }
-
-    .Some(count)
+    count
 }
 
-pub fn ext_romfs(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
-    let fail: ExtrResult = ExtrResult { success: false, size: 0u64, out_dir: outdir.clone(), do_not_recurse: false }
-    let _ = size
-
-    let hit_opt: Option<Hit> = sig_romfs_parse(data, off)
-    let .Some(hit) = hit_opt else { return fail }
-
-    if dry {
-        return ExtrResult { success: true, size: hit.size, out_dir: outdir.clone(), do_not_recurse: false }
-    }
-
-    let hdr_opt: Option<ExtRomfsHeader> = ext_romfs_parse_header(data, off)
-    let .Some(hdr) = hdr_opt else { return fail }
-    if !has_bytes(data, off, hdr.image_size) { return fail }
-
-    if !make_dir_under(outdir, hdr.volume_name.clone()) {
-        return ExtrResult { success: false, size: hit.size, out_dir: outdir.clone(), do_not_recurse: false }
-    }
-
-    // Upstream constructs a second Chroot rooted at the volume directory, so
-    // symlink targets and paths are relative to it (not to outdir).
-    let vol_root: str = safe_join(outdir, hdr.volume_name.clone())
-    let walked: Option<u64> = ext_romfs_extract_list(
-        data, off, hdr.image_size, hdr.header_size, 0u64,
-        vol_root, "")
-    let .Some(file_count) = walked else {
-        return ExtrResult { success: false, size: hit.size, out_dir: outdir.clone(), do_not_recurse: false }
-    }
-
-    let success: bool = file_count > 0u64
-    ExtrResult { success: success, size: hit.size, out_dir: outdir.clone(), do_not_recurse: false }
+pub fn ext_romfs(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
+    let fail: ExtrResult = extr_result(false, 0u64)
+    let .Some(hit) = sig_romfs_parse(data, off) else { return fail }
+    let .Some(header) = romfs_parse_header(data, off) else { return fail }
+    // Links are relative to the volume's directory, not to `outdir`.
+    if !make_dir_under(outdir, header.volume_name) { return fail }
+    let root: str = safe_join(outdir, header.volume_name)
+    extr_result(ext_romfs_list(input, off, hit.size, header.header_size, root, "") > 0u64, hit.size)
 }

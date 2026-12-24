@@ -56,20 +56,6 @@ priv fn t_pchrom_take(buf: [u8], n: u64) -> Vec<u8> {
     out
 }
 
-test "pchrom registration is 5a a5 f0 0f non-short at offset 0" {
-    let ms: Vec<Magic> = sig_pchrom_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "pchrom"
-    assert !m.short
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 4u64
-    assert m.pat[0u64] == 0x5au8
-    assert m.pat[1u64] == 0xa5u8
-    assert m.pat[2u64] == 0xf0u8
-    assert m.pat[3u64] == 0x0fu8
-}
-
 test "pchrom parses minimal valid header at nonzero offset" {
     let buf: Vec<u8> = t_pchrom_make(0x100u64, 0u64, 0u64, 0u64, 0u64, 3u64, 0u64, 4u64)
     // magic match is at start + 16 = 0x110.

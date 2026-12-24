@@ -1,180 +1,92 @@
-/// Internal Android sparse image expander: port of binwalk extractors/
-/// androidsparse.rs.
-///
-/// Mirrors Rust:
-///   - Validates the 28-byte sparse header (version 1.0, header_size 28,
-///     chunk_header_size 12, block_size divisible by 4). As in 3.1.0 there is
-///     no cap on block_count * block_size and no check on chunk block totals or
-///     RAW payload length.
-///   - Walks 12-byte chunk headers (RAW 0xCAC1, FILL 0xCAC2, DONT_CARE 0xCAC3,
-///     CRC 0xCAC4; reserved must be 0) while the offset is in bounds and
-///     strictly increasing. A chunk whose declared total_size runs past the
-///     input (or is smaller than the 12-byte header, which makes Rust's
-///     start..end invalid) stops the walk before it is counted.
-///   - dry=true performs only the header/chunk-header walk and count check;
-///     nothing is written.
-///   - dry=false expands into `outdir/unsparsed.img`: RAW payloads verbatim,
-///     FILL chunks repeat the chunk payload until at least block_size bytes
-///     (so a payload longer than block_size, or not dividing it, produces the
-///     same oversized fill block as Rust), DONT_CARE chunks emit block_size
-///     zero bytes per block, CRC chunks emit nothing and are not verified.
-///   - The output file is created only if some chunk appends data (Rust's
-///     append_to_file creates on first append; a CRC-only or zero-chunk image
-///     writes no file). Images expand to many GB, so output is written in
-///     bounded pieces, never held whole.
+/// Port of binwalk extractors/androidsparse.rs. Images can expand to many times
+/// their size, or claim to, so output is written in pieces.
+/// Chunks are RAW (stored), FILL (each block repeats the chunk's data, whole, until
+/// it holds at least `block_size` bytes), DONT_CARE (zeros) and CRC (ignored).
+/// A chunk that runs past the end of the file is an error.
 namespace bloodwalk
 
-priv const EXTSPARSE_HEADER_SIZE: u64 = 28u64
-priv const EXTSPARSE_CHUNK_HEADER_SIZE: u64 = 12u64
-priv const EXTSPARSE_CHUNK_TYPE_RAW: u64 = 0xCAC1u64
-priv const EXTSPARSE_CHUNK_TYPE_FILL: u64 = 0xCAC2u64
-priv const EXTSPARSE_CHUNK_TYPE_DONT_CARE: u64 = 0xCAC3u64
-priv const EXTSPARSE_CHUNK_TYPE_CRC: u64 = 0xCAC4u64
+priv const EXTSPARSE_FLUSH: u64 = 1048576u64
 
-/// Output is flushed to disk whenever this much has accumulated.
-priv const EXTSPARSE_FLUSH_SIZE: u64 = 4194304u64
-
-/// Write out and empty `buffer` once it holds at least `threshold` bytes.
-priv fn extsparse_flush(outdir: str, mut buffer: Vec<u8>, threshold: u64) -> bool needs { std.sys.Fs } {
-    if buffer.len() < threshold { return true }
-    let wrote: bool = append_file_under(outdir, "unsparsed.img", buffer.view_of())
-    buffer.clear()
-    wrote
+/// Output not written yet.
+priv struct SparseOutput {
+    dir: str
+    pending: Vec<u8>
 }
 
-priv fn extsparse_extend(mut out: Vec<u8>, bytes: [u8]) {
-    for b in bytes { out.push(b) }
+priv fn extsparse_flush(mut out: SparseOutput) -> bool needs { std.sys.Fs } {
+    let ok: bool = out.pending.len() == 0u64 || append_file_under(out.dir, "unsparsed.img", out.pending.view_of())
+    out.pending.clear()
+    ok
 }
 
-pub fn ext_android_sparse(data: [u8], off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
-    let _ = size
-    let fail: ExtrResult = ExtrResult {
-        success: false,
-        size: 0u64,
-        out_dir: outdir.clone(),
-        do_not_recurse: false,
+/// Write `size` bytes: `tile`, over and over.
+priv fn extsparse_repeat(mut out: SparseOutput, tile: [u8], size: u64) -> bool needs { std.sys.Fs } {
+    let left: u64 = size
+    while left > 0u64 {
+        let n: u64 = if left < tile.len() { left } else { tile.len() }
+        out.pending.push_bytes(tile[0u64..n])
+        if out.pending.len() >= EXTSPARSE_FLUSH && !extsparse_flush(mut out) { return false }
+        left = left - n
     }
+    true
+}
 
-    // parse_android_sparse_header.
-    if !has_bytes(data, off, EXTSPARSE_HEADER_SIZE) { return fail }
-    let .Some(major_version) = get_u16le(data, off + 4u64) else { return fail }
-    let .Some(minor_version) = get_u16le(data, off + 6u64) else { return fail }
-    let .Some(header_size) = get_u16le(data, off + 8u64) else { return fail }
-    let .Some(chunk_header_size) = get_u16le(data, off + 10u64) else { return fail }
+priv fn extsparse_chunk(input: std.ReadMap, at: u64, end: u64, kind: u64, blocks: u64, block_size: u64, mut out: SparseOutput) -> bool needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()[at..end]
+    match kind {
+        0xCAC1 => {
+            let released: u64 = at
+            let from: u64 = 0u64
+            while from < data.len() {
+                let n: u64 = if data.len() - from < EXTSPARSE_FLUSH { data.len() - from } else { EXTSPARSE_FLUSH }
+                if !extsparse_repeat(mut out, data[from..from + n], n) { return false }
+                release_behind(input, mut released, at + from)
+                from = from + n
+            }
+            true
+        }
+        0xCAC2 => {
+            // Upstream never finishes a block when there is nothing to repeat.
+            if data.len() == 0u64 { return blocks == 0u64 || block_size == 0u64 }
+            let tile: Vec<u8> = data.to_vec()
+            while tile.len() < 4096u64 { tile.push_bytes(data) }
+            let filled: u64 = (block_size + data.len() - 1u64) / data.len() * data.len()
+            for _b in 0u64..blocks { if !extsparse_repeat(mut out, tile.view_of(), filled) { return false } }
+            true
+        }
+        0xCAC3 => extsparse_repeat(mut out, Vec.filled<u8>(65536u64, 0u8).view_of(), blocks * block_size),
+        _ => true,
+    }
+}
+
+pub fn ext_android_sparse(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
+    let fail: ExtrResult = extr_result(false, 0u64)
+    let header: u64 = 28u64
+    let chunk_header: u64 = 12u64
+    if !has_bytes(data, off, header) { return fail }
+    if get_u16le(data, off + 4u64) != .Some(1u64) || get_u16le(data, off + 6u64) != .Some(0u64) { return fail }
+    if get_u16le(data, off + 8u64) != .Some(header) || get_u16le(data, off + 10u64) != .Some(chunk_header) { return fail }
     let .Some(block_size) = get_u32le(data, off + 12u64) else { return fail }
     let .Some(chunk_count) = get_u32le(data, off + 20u64) else { return fail }
-
-    if major_version != 1u64 || minor_version != 0u64 { return fail }
-    if header_size != EXTSPARSE_HEADER_SIZE || chunk_header_size != EXTSPARSE_CHUNK_HEADER_SIZE { return fail }
     if block_size % 4u64 != 0u64 { return fail }
 
-    let available_data: u64 = data.len()
-    let processed_chunk_count: u64 = 0u64
-    let have_last: bool = false
-    let last_chunk_offset: u64 = 0u64
-    let next_chunk_offset: u64 = off + EXTSPARSE_HEADER_SIZE
-    let output: Vec<u8> = Vec.new<u8>()
-    let append_called: bool = false
-    let ok: bool = true
-
-    loop {
-        // Rust is_offset_safe: previous < next and next < available_data.
-        if have_last && last_chunk_offset >= next_chunk_offset { break }
-        if next_chunk_offset >= available_data { break }
-
-        // parse_android_sparse_chunk_header: needs 12 bytes at next_chunk_offset.
-        if !has_bytes(data, next_chunk_offset, EXTSPARSE_CHUNK_HEADER_SIZE) { break }
-        let .Some(chunk_type) = get_u16le(data, next_chunk_offset) else { break }
-        let .Some(reserved) = get_u16le(data, next_chunk_offset + 2u64) else { break }
-        let .Some(chunk_blocks) = get_u32le(data, next_chunk_offset + 4u64) else { break }
-        let .Some(chunk_total_size) = get_u32le(data, next_chunk_offset + 8u64) else { break }
-
-        if reserved != 0u64 { break }
-        let is_raw: bool = chunk_type == EXTSPARSE_CHUNK_TYPE_RAW
-        let is_fill: bool = chunk_type == EXTSPARSE_CHUNK_TYPE_FILL
-        let is_dont_care: bool = chunk_type == EXTSPARSE_CHUNK_TYPE_DONT_CARE
-        let is_crc: bool = chunk_type == EXTSPARSE_CHUNK_TYPE_CRC
-        if !(is_raw || is_fill || is_dont_care || is_crc) { break }
-
-        // Dry run never inspects chunk payload bytes.
-        if !dry {
-            // Wet path: chunk_data is file_data[start..start+data_size]. In
-            // Rust release, data_size wraps when total_size < header size;
-            // start > end then makes get() return None, so the walk stops.
-            if chunk_total_size < EXTSPARSE_CHUNK_HEADER_SIZE {
-                ok = false
-                break
-            }
-            if !has_bytes(data, next_chunk_offset, chunk_total_size) {
-                ok = false
-                break
-            }
-            let chunk_data_start: u64 = next_chunk_offset + EXTSPARSE_CHUNK_HEADER_SIZE
-            let chunk_data: [u8] = data[chunk_data_start..next_chunk_offset + chunk_total_size]
-
-            if is_raw {
-                extsparse_extend(mut output, chunk_data)
-                if !extsparse_flush(outdir, mut output, EXTSPARSE_FLUSH_SIZE) { return fail }
-                append_called = true
-            } else if is_fill {
-                if chunk_blocks > 0u64 {
-                    if chunk_data.len() == 0u64 && block_size > 0u64 {
-                        // Rust loops forever adding zero bytes here; stop instead.
-                        ok = false
-                        break
-                    }
-                    // while i < block_size { fill_block.extend(chunk_data); i += chunk_data.len(); }
-                    let fill_block: Vec<u8> = Vec.new<u8>()
-                    let i: u64 = 0u64
-                    while i < block_size {
-                        extsparse_extend(mut fill_block, chunk_data)
-                        i = i + chunk_data.len()
-                    }
-                    let bi: u64 = 0u64
-                    while bi < chunk_blocks {
-                        extsparse_extend(mut output, fill_block.view_of())
-                        if !extsparse_flush(outdir, mut output, EXTSPARSE_FLUSH_SIZE) { return fail }
-                        bi = bi + 1u64
-                    }
-                    append_called = true
-                }
-            } else if is_dont_care {
-                if chunk_blocks > 0u64 {
-                    let zero_block: Vec<u8> = Vec.with_capacity<u8>(block_size)
-                    let p: u64 = 0u64
-                    while p < block_size {
-                        zero_block.push(0u8)
-                        p = p + 1u64
-                    }
-                    let bi: u64 = 0u64
-                    while bi < chunk_blocks {
-                        extsparse_extend(mut output, zero_block.view_of())
-                        if !extsparse_flush(outdir, mut output, EXTSPARSE_FLUSH_SIZE) { return fail }
-                        bi = bi + 1u64
-                    }
-                    append_called = true
-                }
-            }
-        }
-
-        processed_chunk_count = processed_chunk_count + 1u64
-        have_last = true
-        last_chunk_offset = next_chunk_offset
-        next_chunk_offset = next_chunk_offset + chunk_total_size
+    let out: SparseOutput = SparseOutput { dir: outdir.clone(), pending: Vec.new<u8>() }
+    let released: u64 = off
+    let chunks: u64 = 0u64
+    let at: u64 = off + header
+    while has_bytes(data, at, chunk_header) {
+        let .Some(kind) = get_u16le(data, at) else { break }
+        let .Some(blocks) = get_u32le(data, at + 4u64) else { break }
+        let .Some(size) = get_u32le(data, at + 8u64) else { break }
+        if kind < 0xCAC1u64 || kind > 0xCAC4u64 || get_u16le(data, at + 2u64) != .Some(0u64) { break }
+        if size < chunk_header || !has_bytes(data, at, size) { return fail }
+        if !extsparse_chunk(input, at + chunk_header, at + size, kind, blocks, block_size, mut out) { return fail }
+        release_behind(input, mut released, at)
+        chunks = chunks + 1u64
+        at = at + size
+        if size == 0u64 { break }
     }
-
-    if !ok || processed_chunk_count != chunk_count {
-        return fail
-    }
-
-    if append_called && !dry {
-        if !extsparse_flush(outdir, mut output, 0u64) { return fail }
-    }
-
-    ExtrResult {
-        success: true,
-        size: next_chunk_offset - off,
-        out_dir: outdir.clone(),
-        do_not_recurse: false,
-    }
+    if chunks != chunk_count || !extsparse_flush(mut out) { return fail }
+    extr_result(true, at - off)
 }

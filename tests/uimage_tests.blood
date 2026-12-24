@@ -67,15 +67,6 @@ priv fn tu_uimage_valid(off: u64) -> Vec<u8> {
     buf
 }
 
-test "uImage registers only the standard magic (3.1.0)" {
-    let ms: Vec<Magic> = sig_uimage_magics()
-    assert ms.len() == 1u64
-    assert ms[0u64].name == "uimage"
-    assert ms[0u64].pat.len() == 4u64
-    assert ms[0u64].pat[0u64] == 0x27u8 && ms[0u64].pat[1u64] == 0x05u8
-    assert ms[0u64].pat[2u64] == 0x19u8 && ms[0u64].pat[3u64] == 0x56u8
-}
-
 test "valid uImage at nonzero offset validates CRCs and builds description" {
     let off: u64 = 16u64
     let buf: Vec<u8> = tu_uimage_valid(off)

@@ -1,35 +1,22 @@
-/// zlib extractor: port of binwalk extractors/zlib.rs + inflate.rs.
-///
-/// Skips the 2-byte zlib header, raw-inflates with flate2/miniz_oxide
-/// semantics, requires non-empty output, and reports
-/// `size = 2 + consumed_deflate + 4` (header + DEFLATE + CHECKSUM_SIZE).
-/// Output is streamed in bounded pieces.
+/// Port of binwalk extractors/zlib.rs and inflate.rs, and of gzip.rs, which
+/// differs only in its header and in not counting the trailer.
 namespace bloodwalk
 
-pub fn ext_zlib(input: std.ReadMap, off: u64, size: u64, outdir: str, dry: bool) -> ExtrResult needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    let fail: ExtrResult = ExtrResult { success: false, size: 0u64, out_dir: outdir.clone(), do_not_recurse: false }
-    let _ = size
+/// Inflate the raw DEFLATE stream at `start` into `decompressed.bin`. Streams
+/// without output are rejected. The size reported is that of the stream plus
+/// `around`, the bytes before and after it.
+pub fn extract_deflate(input: std.ReadMap, start: u64, around: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    if start >= input.len() { return extr_result(false, 0u64) }
+    let inf: DfResult = deflate_inflate_stream(input, start, outdir)
+    let ok: bool = inf.ok && inf.out_len > 0u64
+    let r: ExtrResult = extr_result(ok, if ok { inf.consumed + around } else { 0u64 })
+    r.write_failed = !ok && inf.write_failed
+    r
+}
 
-    if off > data.len() { return fail }
-    let available: u64 = data.len() - off
-    if available < 2u64 { return fail }
-
-    let deflate_start: u64 = off + 2u64
-    if deflate_start >= data.len() { return fail }
-
-    if dry {
-        let inf: DfResult = deflate_inflate(input, deflate_start)
-        if !inf.ok || inf.out_len == 0u64 { return fail }
-        let total_size: u64 = 2u64 + inf.consumed + 4u64
-        return ExtrResult { success: true, size: total_size, out_dir: outdir.clone(), do_not_recurse: false }
-    }
-
-    let inf: DfResult = deflate_inflate_stream(input, deflate_start, outdir)
-    if !inf.ok || inf.out_len == 0u64 {
-        fail.write_failed = inf.write_failed
-        return fail
-    }
-    let total_size: u64 = 2u64 + inf.consumed + 4u64
-    ExtrResult { success: true, size: total_size, out_dir: outdir.clone(), do_not_recurse: false }
+/// Also for signed GPG data, as upstream: it has a 2-byte header too.
+/// Neither the 2-byte header nor the 4-byte checksum is verified.
+pub fn ext_zlib(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    if !has_bytes(input.view_of(), off, 2u64) { return extr_result(false, 0u64) }
+    extract_deflate(input, off + 2u64, 6u64, outdir)
 }

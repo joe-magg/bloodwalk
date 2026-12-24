@@ -11,21 +11,10 @@
 /// Rust parser relies on the scanner.
 namespace bloodwalk
 
-priv fn luks_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
-
-priv fn luks_pat() -> Vec<u8> {
-    luks_bytes([0x4cu8, 0x55u8, 0x4bu8, 0x53u8, 0xbau8, 0xbeu8])
-}
-
-pub fn sig_luks_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("luks", luks_pat()))
-    t
-}
+pub fn sig_luks_magics() -> Vec<Magic> { [mk_magic("luks", b"LUKS\xba\xbe")] }
 
 pub fn sig_luks_parse(data: [u8], off: u64) -> Option<Hit> {
-    if !has_bytes(data, off, 6u64) { return .None }
-    if !starts_with(data, off, luks_pat().view_of()) { return .None }
+    if !starts_with(data, off, b"LUKS\xba\xbe") { return .None }
     if !has_bytes(data, off, 104u64) { return .None }
     let .Some(version) = get_u16be(data, off + 6u64) else { return .None }
     let .Some(header_size) = get_u64be(data, off + 8u64) else { return .None }

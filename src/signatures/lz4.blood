@@ -1,182 +1,67 @@
-/// lz4: port of binwalk signatures/lz4.rs (+ structures/lz4.rs).
-///
-/// Magic: 04 22 4D 18. Validation mirrors Rust exactly:
-///   File header (little-endian): magic u32, flags u8, bd u8.
-///     - reserved flags bit 0x02 must be clear; reserved bd mask 0x8F must be 0.
-///     - Header CRC is one byte after the descriptor frame: CRC data covers
-///       bytes 4..(6 + 8 if content-size flag 0x08 + 4 if dict-id flag 0x01),
-///       and the stored byte must equal (xxh32(crc_data, seed=0) >> 8) & 0xFF.
-///       XXH32 is implemented locally (std has only XXH64).
-///     - header_size = crc_data_end + 1;
-///       block_checksum_present = flags & 0x10; content_checksum_present =
-///       flags & 0x04.
-///   Data blocks: walk 4-byte little-endian block size fields. Bit 31 is not
-///     part of the block data size (mask 0x7FFFFFFF); block_size == 0 marks
-///     the last block. Each block advances 4 + data_size (+4 if block checksum
-///     present, including for the last block, matching Rust). Walk stops when
-///     the offset does not advance, runs past available data, or the header
-///     cannot be read; only a found last block succeeds.
-///   Total size = header_size + data_size (+4 content checksum if flagged).
-///   Description "LZ4 compressed data, total size: N bytes", confidence MEDIUM.
+/// lz4: port of binwalk signatures/lz4.rs (+ structures/lz4.rs). The checksum of
+/// the frame header is verified; the blocks are walked, not decoded, until the
+/// empty one that ends them.
 namespace bloodwalk
-
-priv fn lz4_bytes_of(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
-
-priv fn lz4_magic_bytes() -> Vec<u8> {
-    lz4_bytes_of([0x04u8, 0x22u8, 0x4du8, 0x18u8])
-}
 
 @overflow(wrap)
 priv fn lz4_rotl32(x: u32, r: u32) -> u32 {
     (x << r) | (x >> (32u32 - r))
 }
 
+/// XXH32 with seed 0, only for less than 16 bytes: a frame descriptor has 14 at most.
 @overflow(wrap)
-priv fn lz4_xxh32_round(acc: u32, input: u32) -> u32 {
-    let a: u32 = acc + input * 2246822519u32
-    lz4_rotl32(a, 13u32) * 2654435761u32
-}
-
-/// XXH32 (seed supplied) over `data`, matching xxhash_rust::xxh32::xxh32.
-@overflow(wrap)
-priv fn lz4_xxh32(data: [u8], seed: u32) -> u32 {
-    let n: u64 = data.len()
+priv fn lz4_xxh32_short(data: [u8]) -> u32 requires data.len() < 16u64 {
+    let h: u32 = 374761393u32 + data.len().to_u32()
     let i: u64 = 0u64
-    let h: u32 = 0u32
-    if n >= 16u64 {
-        let v1: u32 = seed + 2654435761u32 + 2246822519u32
-        let v2: u32 = seed + 2246822519u32
-        let v3: u32 = seed
-        let v4: u32 = seed - 2654435761u32
-        while i + 16u64 <= n {
-            v1 = lz4_xxh32_round(v1, std.bytes.load_u32_le(data, i))
-            v2 = lz4_xxh32_round(v2, std.bytes.load_u32_le(data, i + 4u64))
-            v3 = lz4_xxh32_round(v3, std.bytes.load_u32_le(data, i + 8u64))
-            v4 = lz4_xxh32_round(v4, std.bytes.load_u32_le(data, i + 12u64))
-            i += 16u64
-        }
-        h = lz4_rotl32(v1, 1u32) + lz4_rotl32(v2, 7u32)
-            + lz4_rotl32(v3, 12u32) + lz4_rotl32(v4, 18u32)
-    } else {
-        h = seed + 374761393u32
+    while i + 4u64 <= data.len() {
+        h = lz4_rotl32(h + std.bytes.load_u32_le(data, i) * 3266489917u32, 17u32) * 668265263u32
+        i = i + 4u64
     }
-    h = h + n.to_u32()
-    while i + 4u64 <= n {
-        h = h + std.bytes.load_u32_le(data, i) * 3266489917u32
-        h = lz4_rotl32(h, 17u32) * 668265263u32
-        i += 4u64
+    while i < data.len() {
+        h = lz4_rotl32(h + data[i].to_u32() * 374761393u32, 11u32) * 2654435761u32
+        i = i + 1u64
     }
-    while i < n {
-        h = h + data[i].to_u32() * 374761393u32
-        h = lz4_rotl32(h, 11u32) * 2654435761u32
-        i += 1u64
-    }
-    h = h ^ (h >> 15u32)
-    h = h * 2246822519u32
-    h = h ^ (h >> 13u32)
-    h = h * 3266489917u32
-    h = h ^ (h >> 16u32)
-    h
+    h = (h ^ (h >> 15u32)) * 2246822519u32
+    h = (h ^ (h >> 13u32)) * 3266489917u32
+    h ^ (h >> 16u32)
 }
 
 pub fn sig_lz4_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("lz4", lz4_magic_bytes()))
+    t.push(mk_magic("lz4", b"\x04\x22\x4D\x18".to_vec()))
     t
 }
 
-@derive(Copy)
-priv struct Lz4Header {
-    header_size: u64
-    block_checksum_present: bool
-    content_checksum_present: bool
-}
+pub fn sig_lz4_parse(data: [u8], off: u64) -> Option<Hit> {
+    if !has_bytes(data, off, 6u64) || !starts_with(data, off, b"\x04\x22\x4D\x18") { return .None }
+    let flags: u8 = data[off + 4u64]
+    // Reserved bits of both descriptor bytes.
+    if (flags & 0x02u8) != 0u8 || (data[off + 5u64] & 0x8Fu8) != 0u8 { return .None }
+    let content_size: u64 = if (flags & 0x08u8) != 0u8 { 8u64 } else { 0u64 }
+    let dictionary_id: u64 = if (flags & 0x01u8) != 0u8 { 4u64 } else { 0u64 }
+    let block_checksum: u64 = if (flags & 0x10u8) != 0u8 { 4u64 } else { 0u64 }
+    let content_checksum: u64 = if (flags & 0x04u8) != 0u8 { 4u64 } else { 0u64 }
 
-/// Port of structures::lz4::parse_lz4_file_header.
-priv fn lz4_parse_file_header(data: [u8], off: u64) -> Option<Lz4Header> {
-    if !has_bytes(data, off, 6u64) { return .None }
-    if !starts_with(data, off, lz4_magic_bytes().view_of()) { return .None }
+    // The header ends with the second byte of the hash of its other fields.
+    let hash_at: u64 = off + 6u64 + content_size + dictionary_id
+    let .Some(stored_hash) = get_u8(data, hash_at) else { return .None }
+    if ((lz4_xxh32_short(data[off + 4u64..hash_at]) >> 8u32) & 0xFFu32) != stored_hash.to_u32() { return .None }
 
-    let .Some(flags_byte) = get_u8(data, off + 4u64) else { return .None }
-    let .Some(bd_byte) = get_u8(data, off + 5u64) else { return .None }
-    let flags: u64 = flags_byte.to_u64()
-    let bd: u64 = bd_byte.to_u64()
-
-    // Reserved bits: flags 0b00000010, bd 0b10001111.
-    if (flags & 0x02u64) != 0u64 { return .None }
-    if (bd & 0x8fu64) != 0u64 { return .None }
-
-    // CRC data is the descriptor frame excluding the 4 magic bytes; optional
-    // content size (8) and dictionary ID (4) fields are included.
-    let crc_data_start: u64 = 4u64
-    let crc_data_end: u64 = 6u64
-        + (if (flags & 0x08u64) != 0u64 { 8u64 } else { 0u64 })
-        + (if (flags & 0x01u64) != 0u64 { 4u64 } else { 0u64 })
-
-    if !has_bytes(data, off + crc_data_start, crc_data_end - crc_data_start) {
-        return .None
-    }
-    let .Some(actual_crc) = get_u8(data, off + crc_data_end) else { return .None }
-
-    let crc_data: [u8] = data[off + crc_data_start..off + crc_data_end]
-    let full_hash: u32 = lz4_xxh32(crc_data, 0u32)
-    let calculated_crc: u8 = ((full_hash >> 8u32) & 0xffu32).to_u8()
-    if actual_crc != calculated_crc { return .None }
-
-    .Some(Lz4Header {
-        header_size: crc_data_end + 1u64,
-        block_checksum_present: (flags & 0x10u64) != 0u64,
-        content_checksum_present: (flags & 0x04u64) != 0u64,
-    })
-}
-
-/// Port of signatures::lz4::get_lz4_data_size.
-priv fn lz4_data_size(data: [u8], start: u64, checksum_present: bool) -> Option<u64> {
-    if start > data.len() { return .None }
-    let available: u64 = data.len() - start
-    let checksum_size: u64 = if checksum_present { 4u64 } else { 0u64 }
-    let data_size: u64 = 0u64
-    let last_size: u64 = 0u64
-    let have_last: bool = false
-
-    // while is_offset_safe(available, data_size, last_size)
-    while true {
-        if have_last && last_size >= data_size { break }
-        if data_size >= available { break }
-
-        let .Some(block_size_raw) = get_u32le(data, start + data_size) else { break }
-        let last_block: bool = block_size_raw == 0u64
-        let block_data_size: u64 = block_size_raw & 0x7fffffffu64
-
-        last_size = data_size
-        have_last = true
-        data_size = data_size + 4u64 + block_data_size + checksum_size
-
-        if last_block {
-            return .Some(data_size)
+    let block: u64 = hash_at + 1u64
+    while get_u32le(data, block) is .Some(block_size) {
+        // The top bit marks blocks stored uncompressed.
+        block = block + 4u64 + (block_size & 0x7FFFFFFFu64) + block_checksum
+        if block_size == 0u64 {
+            // Upstream counts a block checksum for the end mark too.
+            let size: u64 = block + content_checksum - off
+            return .Some(Hit {
+                name: "lz4",
+                offset: off,
+                size: size,
+                description: "LZ4 compressed data, total size: ${size} bytes",
+                confidence: CONF_MED,
+            })
         }
     }
-
     .None
-}
-
-pub fn sig_lz4_parse(data: [u8], off: u64) -> Option<Hit> {
-    let hdr = match lz4_parse_file_header(data, off) { .Some(h) => h, .None => return .None }
-    let start: u64 = off + hdr.header_size
-    let lz4_data_size = match lz4_data_size(data, start, hdr.block_checksum_present) {
-        .Some(s) => s,
-        .None => return .None,
-    }
-    let total_size: u64 = hdr.header_size + lz4_data_size
-        + (if hdr.content_checksum_present { 4u64 } else { 0u64 })
-
-    .Some(Hit {
-        name: "lz4",
-        offset: off,
-        size: total_size,
-        description: "LZ4 compressed data, total size: ${total_size} bytes",
-        confidence: CONF_MED,
-    })
 }

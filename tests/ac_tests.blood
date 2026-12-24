@@ -3,6 +3,22 @@
 /// matches: by where they end, then longest first.
 namespace bloodwalk
 
+/// All overlapping matches at offsets >= `from` as (match_offset, pattern
+/// index), in discovery order: by match end, then as listed in `out`.
+priv fn ac_find_all(data: [u8], ac: AcState, from: u64) -> Vec<(u64, u64)> {
+    let res: Vec<(u64, u64)> = Vec.new<(u64, u64)>()
+    let i: u64 = from
+    let node: u64 = 0u64
+    while i < data.len() {
+        let (at, reached): (u64, u64) = ac_advance(data, ac, i, node)
+        if at >= data.len() { break }
+        node = reached
+        i = at + 1u64
+        for pi in ac.out[node].view_of() { res.push((i - ac.pat_len[pi], pi)) }
+    }
+    res
+}
+
 priv fn act_find(patterns: [str], text: str, from: u64) -> str {
     let ms: Vec<Magic> = Vec.new<Magic>()
     for p in patterns { ms.push(mk_magic("p", std.bytes.of_str(p))) }

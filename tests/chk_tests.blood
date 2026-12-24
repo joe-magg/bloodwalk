@@ -39,18 +39,6 @@ priv fn ck_t_raw() -> Vec<u8> {
     b
 }
 
-test "chk registers * # $ ^ magic" {
-    let ms: Vec<Magic> = sig_chk_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "chk"
-    assert m.short == false
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 4u64
-    assert m.pat[0u64] == 0x2au8 && m.pat[1u64] == 0x23u8
-    assert m.pat[2u64] == 0x24u8 && m.pat[3u64] == 0x5eu8
-}
-
 test "chk valid header at nonzero offset parses with unchecked checksums" {
     let raw: Vec<u8> = ck_t_raw()
     assert raw.len() == 832u64

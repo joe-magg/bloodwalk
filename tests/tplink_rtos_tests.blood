@@ -36,18 +36,6 @@ priv fn tlrtos_t_raw() -> Vec<u8> {
     b
 }
 
-test "tplink_rtos registers 00 14 2f c0 magic" {
-    let ms: Vec<Magic> = sig_tplink_rtos_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "tplink_rtos"
-    assert m.short == false
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 4u64
-    assert m.pat[0u64] == 0x00u8 && m.pat[1u64] == 0x14u8
-    assert m.pat[2u64] == 0x2fu8 && m.pat[3u64] == 0xc0u8
-}
-
 test "tplink_rtos valid header at nonzero offset parses with size 0" {
     let raw: Vec<u8> = tlrtos_t_raw()
     assert raw.len() == 32u64

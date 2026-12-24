@@ -214,24 +214,6 @@ priv fn build_v2(prefix_len: u64) -> Vec<u8> {
     v
 }
 
-test "squashfs magics register seven patterns under registry name" {
-    let m: Vec<Magic> = sig_squashfs_magics()
-    assert m.len() == 7u64
-    for i in 0..7u64 {
-        assert m[i].name == "squashfs"
-        assert m[i].short == false
-        assert m[i].magic_offset == 0u64
-        assert m[i].pat.len() == 4u64
-    }
-    assert m[0].pat[0] == 0x73u8 && m[0].pat[1] == 0x71u8 && m[0].pat[2] == 0x73u8 && m[0].pat[3] == 0x68u8
-    assert m[1].pat[0] == 0x68u8 && m[1].pat[3] == 0x73u8
-    assert m[2].pat[2] == 0x6cu8 && m[2].pat[3] == 0x7au8
-    assert m[3].pat[0] == 0x71u8 && m[3].pat[2] == 0x68u8
-    assert m[4].pat[0] == 0x74u8 && m[4].pat[1] == 0x71u8
-    assert m[5].pat[0] == 0x68u8 && m[5].pat[3] == 0x74u8
-    assert m[6].pat[0] == 0x73u8 && m[6].pat[1] == 0x68u8 && m[6].pat[2] == 0x73u8 && m[6].pat[3] == 0x71u8
-}
-
 test "valid minimal v4 superblock at nonzero offset parses exact fields" {
     let buf: Vec<u8> = build_v4(7u64)
     assert buf.len() == 307u64

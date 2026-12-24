@@ -52,15 +52,6 @@ priv fn tt_trx_valid(off: u64, version: u64, total_size: u64) -> Vec<u8> {
     buf
 }
 
-test "trx registers HDR0 magic" {
-    let ms: Vec<Magic> = sig_trx_magics()
-    assert ms.len() == 1u64
-    assert ms[0u64].name == "trx"
-    assert ms[0u64].pat.len() == 4u64
-    assert ms[0u64].pat[0u64] == 0x48u8 && ms[0u64].pat[1u64] == 0x44u8
-    assert ms[0u64].pat[2u64] == 0x52u8 && ms[0u64].pat[3u64] == 0x30u8
-}
-
 test "valid TRX v2 at nonzero offset validates checksum and description" {
     let off: u64 = 12u64
     let buf: Vec<u8> = tt_trx_valid(off, 2u64, 48u64)

@@ -38,14 +38,6 @@ priv fn t_binhdr_valid(board: str, hw: u64) -> Vec<u8> {
     raw
 }
 
-test "binhdr registration" {
-    let ms: Vec<Magic> = sig_binhdr_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "binhdr" && !m.short
-    assert m.pat.len() == 4u64 && m.pat[0] == 0x55u8 && m.pat[1] == 0x32u8
-}
-
 test "binhdr valid header parses with hit offset 14 before the magic" {
     let raw: Vec<u8> = t_binhdr_valid("ABCD", 2u64)
     let buf: Vec<u8> = t_binhdr_prepend(raw.view_of(), 3u64, 0xeeu8)

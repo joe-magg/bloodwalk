@@ -19,20 +19,14 @@
 /// header size; confidence is LOW.
 namespace bloodwalk
 
-priv fn seama_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
-
 priv fn seama_u32(data: [u8], pos: u64, big: bool) -> Option<u64> {
     if big { get_u32be(data, pos) } else { get_u32le(data, pos) }
 }
 
 pub fn sig_seama_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("seama", seama_bytes([
-        0x5eu8, 0xa3u8, 0xa4u8, 0x17u8, 0x00u8, 0x00u8
-    ])))
-    t.push(mk_magic("seama", seama_bytes([
-        0x17u8, 0xa4u8, 0xa3u8, 0x5eu8, 0x00u8, 0x00u8
-    ])))
+    t.push(mk_magic("seama", b"\x5e\xa3\xa4\x17\x00\x00"))
+    t.push(mk_magic("seama", b"\x17\xa4\xa3\x5e\x00\x00"))
     t
 }
 

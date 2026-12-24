@@ -30,8 +30,15 @@ apt-get -y install \
     zlib1g-dev \
     zstd
 
+arch=$(dpkg --print-architecture)
+case $arch in
+    amd64) sum=efbc92bd27594e01211e1b582f105a463a0017360a0746a93de3f283906ade95 ;;
+    arm64) sum=28e57a4ff545da32a65c3e061ff8a51e5ebaa5d170985c49f0b3eef08923476e ;;
+    *) echo "no sasquatch for $arch" >&2; exit 1 ;;
+esac
 deb=$(mktemp --suffix=.deb)
-curl -fsSL -o "$deb" "https://github.com/onekey-sec/sasquatch/releases/download/sasquatch-v4.5.1-6/sasquatch_1.0_$(dpkg --print-architecture).deb"
+curl -fsSL -o "$deb" "https://github.com/onekey-sec/sasquatch/releases/download/sasquatch-v4.5.1-6/sasquatch_1.0_$arch.deb"
+echo "$sum  $deb" | sha256sum -c --quiet
 chmod 644 "$deb"
 apt-get -y install "$deb"
 rm "$deb"

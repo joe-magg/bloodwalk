@@ -215,6 +215,9 @@ def gen_yaffs(outdir):
     write(outdir, "yaffs_file_blocks.bin",
           yaffs_image(512, 16, big=False, file_blocks=2, total_blocks=5))
 
+    write(outdir, "yaffs_file_blocks_be.bin",
+          yaffs_image(512, 16, big=True, file_blocks=2, total_blocks=5))
+
     ok = yaffs_image(2048, 64, big=False)
     write(outdir, "yaffs_embedded_le.bin", prefix(37, 0xCC) + ok)
     okb = yaffs_image(4096, 128, big=True)

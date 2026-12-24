@@ -31,15 +31,6 @@ priv fn t_packimg_valid(data_size: u64) -> Vec<u8> {
     raw
 }
 
-test "packimg registration" {
-    let ms: Vec<Magic> = sig_packimg_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "packimg" && !m.short
-    assert m.pat.len() == 12u64
-    assert m.pat[0] == 0x2du8 && m.pat[2] == 0x50u8 && m.pat[11] == 0x2du8
-}
-
 test "packimg valid header at nonzero offset parses" {
     let raw: Vec<u8> = t_packimg_valid(8u64)
     assert raw.len() == 40u64

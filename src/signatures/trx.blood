@@ -10,13 +10,9 @@
 /// - Parser additionally checks the HDR0 magic (Rust relies on the scanner).
 namespace bloodwalk
 
-priv fn trx_bytes(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
-
 pub fn sig_trx_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("trx", trx_bytes([0x48u8, 0x44u8, 0x52u8, 0x30u8])))
+    t.push(mk_magic("trx", b"HDR0"))
     t
 }
 
@@ -30,13 +26,11 @@ pub fn sig_trx_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     if magic != 0x30524448u64 { return .None }
     let .Some(total_size) = get_u32le(data, off + 4u64) else { return .None }
     let .Some(checksum) = get_u32le(data, off + 8u64) else { return .None }
-    let .Some(flags) = get_u16le(data, off + 12u64) else { return .None }
     let .Some(version) = get_u16le(data, off + 14u64) else { return .None }
     let .Some(p1) = get_u32le(data, off + 16u64) else { return .None }
     let .Some(p2) = get_u32le(data, off + 20u64) else { return .None }
     let .Some(p3) = get_u32le(data, off + 24u64) else { return .None }
     let .Some(p4) = get_u32le(data, off + 28u64) else { return .None }
-    let _flags: u64 = flags
 
     // Sanity checks in the same order as parse_trx_header.
     if p1 > total_size || p2 > total_size || p3 > total_size { return .None }

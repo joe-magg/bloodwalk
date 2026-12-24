@@ -1,0 +1,62 @@
+/// What parsers remember during the scan of one file. When an archive is cut
+/// short, each of its entries looks like the start of one and is rejected only at
+/// the end of the file, so without this the time would grow with the square of
+/// their number. Nothing here changes a result, whatever order offsets come in.
+namespace bloodwalk
+
+pub struct ScanMemo {
+    zip_end: NextFound = NextFound {}
+    rar4_end: NextFound = NextFound {}
+    rar5_end: NextFound = NextFound {}
+    pem_end: NextFound = NextFound {}
+    srec_footer: NextFound = NextFound {}
+    dmg_property_list: NextFound = NextFound {}
+    copyright_end: NextFound = NextFound {}
+    tar: DeadChain = DeadChain {}
+    cpio: DeadChain = DeadChain {}
+    ubi_volumes: UbiVolumes
+}
+
+pub fn scan_memo_new() -> ScanMemo { ScanMemo { ubi_volumes: ubi_volumes_new() } }
+
+/// The signatures whose parsers use it.
+pub fn uses_memo(name: str) -> bool {
+    match name {
+        "zip" | "rar" | "pem_certificate" | "pem_public_key" | "pem_private_key" | "srecord" |
+        "srecord_generic" | "dmg" | "copyright" | "tarball" | "cpio" | "ubi" => true,
+        _ => false,
+    }
+}
+
+/// The first position of something at or after `from`; the largest number if there
+/// is none, and an empty range before the first search.
+@derive(Copy)
+pub struct NextFound {
+    from: u64 = 18446744073709551615u64
+    at: u64 = 0u64
+}
+
+/// `find(off)`, unless the last search tells. `find` must return the first position
+/// at or after its argument that meets a condition which does not depend on it.
+pub fn find_next(mut last: NextFound, off: u64, find: |u64| -> Option<u64>) -> Option<u64> {
+    if off < last.from || off > last.at {
+        last = NextFound { from: off, at: find(off) ?? std.u64.MAX }
+    }
+    if last.at == std.u64.MAX { .None } else { .Some(last.at) }
+}
+
+/// A chain of headers, each giving the position of the next, that turned out to
+/// yield no hit: nor will it when entered at a later header. `next` is the first
+/// header not yet passed by the scan.
+@derive(Copy)
+pub struct DeadChain {
+    next: u64 = 18446744073709551615u64
+}
+
+/// Whether `at` is a header of the chain. `entry_size` is that of a valid header.
+pub fn on_dead_chain(mut chain: DeadChain, at: u64, entry_size: |u64| -> Option<u64>) -> bool {
+    while chain.next < at {
+        chain.next = match entry_size(chain.next) { .Some(size) => chain.next + size, .None => std.u64.MAX }
+    }
+    chain.next == at
+}

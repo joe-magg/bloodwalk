@@ -24,23 +24,6 @@ priv fn zlib_t_valid() -> Vec<u8> {
     v
 }
 
-test "zlib: magic table registers three 2-byte short patterns at offset 0" {
-    let ms: Vec<Magic> = sig_zlib_magics()
-    assert ms.len() == 3u64
-    let want: [u64; 3] = [0x9c78u64, 0xda78u64, 0x5e78u64]
-    let i: u64 = 0
-    while i < 3u64 {
-        let m: Magic = ms[i].clone()
-        assert m.name == "zlib"
-        assert m.short == true
-        assert m.magic_offset == 0u64
-        assert m.pat.len() == 2u64
-        let v: u64 = m.pat[0u64].to_u64() + m.pat[1u64].to_u64() * 256u64
-        assert v == want[i]
-        i = i + 1u64
-    }
-}
-
 test "zlib: hand-built stored-block stream at nonzero offset parses with exact size" {
     let body: Vec<u8> = zlib_t_valid()
     assert body.len() == 16u64

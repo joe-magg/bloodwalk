@@ -45,26 +45,13 @@ priv fn xtpng_prefixed(prefix: u64, body: [u8]) -> Vec<u8> {
     v
 }
 
-test "ext_png dry-run validates and reports 61-byte PNG without writing" {
+test "ext_png writes image.png with exact source slice" {
     provide { std.sys.MemFs } {
         let body: Vec<u8> = xtpng_body()
         let buf: Vec<u8> = xtpng_prefixed(7u64, body.view_of())
-        let r: ExtrResult = ext_png(buf.view_of(), 7u64, 61u64, "/out_png", true)
+        let r: ExtrResult = extract_bytes("png", buf.view_of(), 7u64, "/out_pngw")
         assert r.success
-        assert r.size == 61u64
-        assert r.out_dir == "/out_png"
         assert !r.do_not_recurse
-        let exists: bool = std.sys.Fs.exists("/out_png/image.png")?
-        assert !exists
-    }
-}
-
-test "ext_png dry=false writes image.png with exact source slice" {
-    provide { std.sys.MemFs } {
-        let body: Vec<u8> = xtpng_body()
-        let buf: Vec<u8> = xtpng_prefixed(7u64, body.view_of())
-        let r: ExtrResult = ext_png(buf.view_of(), 7u64, 61u64, "/out_pngw", false)
-        assert r.success
         assert r.size == 61u64
         let data: Vec<u8> = std.sys.Fs.read("/out_pngw/image.png")?
         assert data.len() == 61u64
@@ -85,14 +72,14 @@ test "ext_png rejects truncated chunk walk and garbage without writing" {
         let n: u64 = 3u64 + 54u64
         let i: u64 = 0u64
         while i < n { cut.push(buf[i]); i = i + 1u64 }
-        let r1: ExtrResult = ext_png(cut.view_of(), 3u64, 0u64, "/out_pngf", true)
+        let r1: ExtrResult = extract_bytes("png", cut.view_of(), 3u64, "/out_pngf")
         assert !r1.success
         assert r1.size == 0u64
 
         let junk: Vec<u8> = Vec.new<u8>()
         let k: u64 = 0u64
         while k < 64u64 { junk.push(0x55u8); k = k + 1u64 }
-        let r2: ExtrResult = ext_png(junk.view_of(), 0u64, 0u64, "/out_pngf", false)
+        let r2: ExtrResult = extract_bytes("png", junk.view_of(), 0u64, "/out_pngf")
         assert !r2.success
         let exists: bool = std.sys.Fs.exists("/out_pngf/image.png")?
         assert !exists

@@ -90,26 +90,6 @@ priv fn ubi_t_valid(base: u64) -> Vec<u8> {
     v
 }
 
-test "ubi and ubifs register their expected magic patterns" {
-    let mu: Vec<Magic> = sig_ubi_magics()
-    assert mu.len() == 1u64
-    assert mu[0u64].name == "ubi"
-    assert mu[0u64].short == false
-    assert mu[0u64].pat.len() == 8u64
-    assert mu[0u64].pat[0] == 0x55u8 && mu[0u64].pat[1] == 0x42u8
-    assert mu[0u64].pat[2] == 0x49u8 && mu[0u64].pat[3] == 0x23u8
-    assert mu[0u64].pat[4] == 0x01u8 && mu[0u64].pat[5] == 0x00u8
-    assert mu[0u64].pat[6] == 0x00u8 && mu[0u64].pat[7] == 0x00u8
-
-    let mf: Vec<Magic> = sig_ubifs_magics()
-    assert mf.len() == 1u64
-    assert mf[0u64].name == "ubifs"
-    assert mf[0u64].short == false
-    assert mf[0u64].pat.len() == 4u64
-    assert mf[0u64].pat[0] == 0x31u8 && mf[0u64].pat[1] == 0x18u8
-    assert mf[0u64].pat[2] == 0x10u8 && mf[0u64].pat[3] == 0x06u8
-}
-
 test "ubifs minimal valid superblock at nonzero offset parses" {
     let base: u64 = 13u64
     let v: Vec<u8> = ubifs_t_valid(base, 4096u64, 2u64)

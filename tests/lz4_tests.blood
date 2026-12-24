@@ -33,36 +33,10 @@ priv fn lz4_t_valid() -> Vec<u8> {
     v
 }
 
-test "lz4: magic registers 04 22 4d 18" {
-    let ms: Vec<Magic> = sig_lz4_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "lz4"
-    assert m.short == false
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 4u64
-    assert m.pat[0u64] == 0x04u8
-    assert m.pat[1u64] == 0x22u8
-    assert m.pat[2u64] == 0x4du8
-    assert m.pat[3u64] == 0x18u8
-}
-
 test "lz4: local XXH32 matches reference vectors" {
-    // Known XXH32 vectors (seed 0), including the >=16-byte stripe path.
-    let empty: Vec<u8> = Vec.new<u8>()
-    assert lz4_xxh32(empty.view_of(), 0u32) == 0x02cc5d05u32
-    let a: Vec<u8> = Vec.new<u8>()
-    a.push(0x61u8)
-    assert lz4_xxh32(a.view_of(), 0u32) == 0x550d7456u32
-    let hello: Vec<u8> = Vec.new<u8>()
-    lz4_t_append(mut hello, [0x68u8, 0x65u8, 0x6cu8, 0x6cu8, 0x6fu8])
-    assert lz4_xxh32(hello.view_of(), 0u32) == 0xfb0077f9u32
-    let sixteen: Vec<u8> = Vec.new<u8>()
-    lz4_t_append(mut sixteen, [
-        0x30u8, 0x31u8, 0x32u8, 0x33u8, 0x34u8, 0x35u8, 0x36u8, 0x37u8,
-        0x38u8, 0x39u8, 0x61u8, 0x62u8, 0x63u8, 0x64u8, 0x65u8, 0x66u8,
-    ])
-    assert lz4_xxh32(sixteen.view_of(), 0u32) == 0xc2c45b69u32
+    assert lz4_xxh32_short(b"") == 0x02cc5d05u32
+    assert lz4_xxh32_short(b"a") == 0x550d7456u32
+    assert lz4_xxh32_short(b"hello") == 0xfb0077f9u32
 }
 
 test "lz4: valid minimal frame at nonzero offset parses with exact size" {

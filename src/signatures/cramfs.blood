@@ -14,18 +14,7 @@ priv struct CramfsHeader {
     big_endian: bool
 }
 
-priv fn cramfs_bytes_of(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
-
-pub fn sig_cramfs_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("cramfs", cramfs_bytes_of([
-        0x43u8, 0x6fu8, 0x6du8, 0x70u8, 0x72u8, 0x65u8, 0x73u8, 0x73u8,
-        0x65u8, 0x64u8, 0x20u8, 0x52u8, 0x4fu8, 0x4du8, 0x46u8, 0x53u8,
-    ])))
-    t
-}
+pub fn sig_cramfs_magics() -> Vec<Magic> { [mk_magic("cramfs", b"Compressed ROMFS")] }
 
 /// Port of structures/cramfs.rs parse_cramfs_header.
 priv fn cramfs_parse_header(data: [u8], base: u64) -> Option<CramfsHeader> {
@@ -74,14 +63,23 @@ priv fn cramfs_parse_header(data: [u8], base: u64) -> Option<CramfsHeader> {
 
 /// CRC32 of the CramFS image with the 4-byte checksum field (bytes 32..35)
 /// taken as zero. `size` covers at least the superblock.
-priv fn cramfs_image_crc32(data: [u8], base: u64, size: u64) -> u64 {
+priv fn cramfs_image_crc32(input: std.ReadMap, base: u64, size: u64) -> u64 {
+    let data: [u8] = input.view_of()
     let zeros: [u8; 4] = [0u8; 4]
     let head: u32 = crc32_update(0xFFFFFFFFu32, data, base, 32u64)
-    let field: u32 = crc32_update(head, zeros[0u64..4u64], 0u64, 4u64)
-    (crc32_update(field, data, base + 36u64, size - 36u64) ^ 0xFFFFFFFFu32).to_u64()
+    let crc: u32 = crc32_update(head, zeros[0u64..4u64], 0u64, 4u64)
+    let at: u64 = base + 36u64
+    let end: u64 = base + size
+    while end - at > RELEASE_STEP {
+        crc = crc32_update(crc, data, at, RELEASE_STEP)
+        release_pages(input)
+        at = at + RELEASE_STEP
+    }
+    (crc32_update(crc, data, at, end - at) ^ 0xFFFFFFFFu32).to_u64()
 }
 
-pub fn sig_cramfs_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_cramfs_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     // Magic string sits 16 bytes into the superblock.
     if off < 16u64 { return .None }
     let base: u64 = off - 16u64
@@ -90,7 +88,7 @@ pub fn sig_cramfs_parse(data: [u8], off: u64) -> Option<Hit> {
     let size: u64 = header.size
     if !has_bytes(data, base, size) { return .None }
 
-    let calc_crc: u64 = cramfs_image_crc32(data, base, size)
+    let calc_crc: u64 = cramfs_image_crc32(input, base, size)
     let crc_bad: bool = calc_crc != header.checksum
     let endian: str = if header.big_endian { "big" } else { "little" }
     let suffix: str = if crc_bad { " (checksum error)" } else { "" }

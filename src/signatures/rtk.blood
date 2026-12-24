@@ -11,12 +11,10 @@
 /// Hit.size is the reported header size. Confidence is CONF_MED.
 namespace bloodwalk
 
-priv fn rtk_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
-
 pub fn sig_rtk_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
     // "RTK0", short signature at file offset 0.
-    t.push(mk_short_magic("rtk", rtk_bytes([0x52u8, 0x54u8, 0x4bu8, 0x30u8]), 0u64))
+    t.push(mk_short_magic("rtk", b"RTK0", 0u64))
     t
 }
 

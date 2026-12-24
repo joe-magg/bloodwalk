@@ -1,55 +1,28 @@
-/// PDF: port of binwalk 3.1.0 signatures/pdf.rs (no structures/pdf.rs).
-/// The parser validates the 16-byte header window (`%PDF-1.<digit>` then
-/// only CR/LF bytes up to a `%`), reports "PDF document, version 1.<digit>",
-/// leaves size 0 (unknown; filled by the scan post-pass) and uses the
-/// default low confidence. The parser does not re-check the magic bytes; the
-/// signature matcher does.
+/// PDF: port of binwalk 3.1.0 signatures/pdf.rs. After the version digit, only
+/// line ends may come before the '%' of the next comment, within 16 bytes.
 namespace bloodwalk
 
 pub fn sig_pdf_magics() -> Vec<Magic> {
-    let p: Vec<u8> = Vec.new<u8>()
-    p.push(0x25u8)
-    p.push(0x50u8)
-    p.push(0x44u8)
-    p.push(0x46u8)
-    p.push(0x2du8)
-    p.push(0x31u8)
-    p.push(0x2eu8)
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("pdf", p))
+    t.push(mk_magic("pdf", b"%PDF-1.".to_vec()))
     t
 }
 
 pub fn sig_pdf_parse(data: [u8], off: u64) -> Option<Hit> {
-    let min_pdf_size: u64 = 16u64
-    let newline_offset: u64 = 8u64
-    let minor_number_offset: u64 = 7u64
-
-    if !has_bytes(data, off, min_pdf_size) { return .None }
-
-    let version_minor: u8 = data[off + minor_number_offset]
+    if !has_bytes(data, off, 16u64) { return .None }
+    let version_minor: u8 = data[off + 7u64]
     if version_minor < 0x30u8 || version_minor > 0x39u8 { return .None }
 
-    let version_digit: u64 = version_minor.to_u64() - 0x30u64
-    let description: str = "PDF document, version 1.${version_digit}"
-
-    // Search pdf_header[NEWLINE_OFFSET..] for newlines followed by '%'.
-    let i: u64 = newline_offset
-    while i < min_pdf_size {
-        let byte: u8 = data[off + i]
-        if byte == 0x0au8 || byte == 0x0du8 {
-            i = i + 1u64
-        } else if byte == 0x25u8 {
-            return .Some(Hit {
-                name: "pdf",
-                offset: off,
-                size: 0u64,
-                description: description,
-                confidence: CONF_LOW,
-            })
-        } else {
-            return .None
-        }
+    for byte in data[off + 8u64..off + 16u64] {
+        if byte == 0x0Au8 || byte == 0x0Du8 { continue }
+        if byte != 0x25u8 { return .None }
+        return .Some(Hit {
+            name: "pdf",
+            offset: off,
+            size: 0u64,
+            description: "PDF document, version 1.${version_minor - 0x30u8}",
+            confidence: CONF_LOW,
+        })
     }
     .None
 }

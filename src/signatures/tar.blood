@@ -1,153 +1,80 @@
-/// POSIX tar archive: port of binwalk signatures/tarball.rs (no separate
-/// structures/tarball.rs in Rust).
-///
-/// Registration choice: Rust registers "tarball" with short=false,
-/// magic_offset=0 and patterns "ustar\0" and "ustar  \0". The magic bytes
-/// live at +257 inside each tar header, so they are found anywhere in the
-/// file by the normal pattern scan (not as a short fixed-offset signature);
-/// the parser recovers the archive start as `off - 257`.
-///
-/// Validation: every 512-byte header block must pass the POSIX header
-/// checksum (bytes 148..156 counted as spaces; reported checksum parsed as
-/// ASCII octal) and carry the 5-byte "ustar" magic at +257. The size field
-/// at +124 is parsed as 11 bytes of ASCII octal (digits only, stopping at
-/// the first non-digit, exactly like Rust's tarball_octal) and each entry
-/// contributes 1 + ceil(size / 512) blocks of 512 bytes. The walk continues
-/// while another full 512-byte block is available at the next header offset;
-/// the two zero end blocks fail the checksum and stop it, as in Rust.
-///
-/// Rounded up through f32 division and ceil, exactly as the Rust parser does.
-/// Above 2^24 the u64-to-f32 conversion rounds, so the computed size can be a
-/// block smaller than an integer ceiling would give; this matches the oracle.
+/// POSIX tar archive: port of binwalk signatures/tarball.rs. The magic sits 257
+/// bytes into every 512-byte header. The archive is as long as the chain of valid
+/// headers from there; the zero blocks that end it are not counted.
 namespace bloodwalk
 
 priv const TAR_BLOCK_SIZE: u64 = 512u64
 priv const TAR_MAGIC_OFFSET: u64 = 257u64
-priv const TAR_SIZE_OFFSET: u64 = 124u64
-priv const TAR_SIZE_LEN: u64 = 11u64
-priv const TAR_CHECKSUM_START: u64 = 148u64
-priv const TAR_CHECKSUM_END: u64 = 156u64
-priv const TAR_MIN_EXPECTED_HEADERS: u64 = 10u64
 
 pub fn sig_tar_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    // "ustar\0"
-    let posix: Vec<u8> = Vec.new<u8>()
-    posix.push(0x75u8)
-    posix.push(0x73u8)
-    posix.push(0x74u8)
-    posix.push(0x61u8)
-    posix.push(0x72u8)
-    posix.push(0x00u8)
-    // "ustar  \0" (GNU tar)
-    let gnu: Vec<u8> = Vec.new<u8>()
-    gnu.push(0x75u8)
-    gnu.push(0x73u8)
-    gnu.push(0x74u8)
-    gnu.push(0x61u8)
-    gnu.push(0x72u8)
-    gnu.push(0x20u8)
-    gnu.push(0x20u8)
-    gnu.push(0x00u8)
-    t.push(mk_magic("tarball", posix))
-    t.push(mk_magic("tarball", gnu))
+    t.push(mk_magic("tarball", b"ustar\x00".to_vec()))
+    t.push(mk_magic("tarball", b"ustar  \x00".to_vec()))
     t
 }
 
-pub fn sig_tar_parse(data: [u8], off: u64) -> Option<Hit> {
-    // Rust does `offset - 257`; guard the underflow instead of trapping.
+/// Size of the entry whose header is at `at`, header included.
+priv fn tar_entry_size(data: [u8], at: u64) -> Option<u64> {
+    if !tar_checksum_ok(data, at) || !starts_with(data, at + TAR_MAGIC_OFFSET, b"ustar") { return .None }
+    // Rounded up in f32, as upstream does: from 2^24 bytes on, the result can be a
+    // block less than the true one.
+    let blocks: f32 = std.f32.ceil(tar_octal(data[at + 124u64..at + 135u64]).to_f32() / 512.0f32)
+    .Some((1u64 + blocks.to_u64()) * TAR_BLOCK_SIZE)
+}
+
+pub fn sig_tar_parse(input: std.ReadMap, off: u64, mut rejected: DeadChain) -> Option<Hit> {
+    let data: [u8] = input.view_of()
     if off < TAR_MAGIC_OFFSET { return .None }
-    let tarball_start_offset: u64 = off - TAR_MAGIC_OFFSET
-
-    let tarball_total_size: u64 = 0
-    let valid_header_count: u64 = 0
-    let next_header_start: u64 = tarball_start_offset
-    let previous_header_start: u64 = 0
-    let have_previous: bool = false
-    let available_data: u64 = data.len()
-
-    // Rust is_offset_safe: previous < next and next < available_data.
-    loop {
-        if have_previous && previous_header_start >= next_header_start { break }
-        if next_header_start >= available_data { break }
-        // Rust file_data.get(next..next+512): unavailable block stops walk.
-        if !has_bytes(data, next_header_start, TAR_BLOCK_SIZE) { break }
-
-        if !tar_header_checksum_is_valid(data, next_header_start) { break }
-        valid_header_count = valid_header_count + 1u64
-
-        match tar_entry_size(data, next_header_start) {
-            .None => { break }
-            .Some(entry_size) => {
-                tarball_total_size = tarball_total_size + entry_size
-                previous_header_start = next_header_start
-                have_previous = true
-                next_header_start = next_header_start + entry_size
-            }
-        }
+    let start: u64 = off - TAR_MAGIC_OFFSET
+    let known: bool = on_dead_chain(mut rejected, start) { at => tar_entry_size(data, at) }
+    if known { return .None }
+    let header_count: u64 = 0u64
+    let next: u64 = start
+    let mark: u64 = start
+    while tar_entry_size(data, next) is .Some(size) {
+        next = next + size
+        release_behind(input, mut mark, next)
+        header_count = header_count + 1u64
     }
+    if next == start { return .None }
+    // Upstream also counts a last header that has a valid checksum but no magic.
+    if tar_checksum_ok(data, next) { header_count = header_count + 1u64 }
+    // The scan rejects archives that are cut short.
+    if next > data.len() { rejected = DeadChain { next: start } }
 
-    if tarball_total_size >= TAR_BLOCK_SIZE {
-        let confidence: u64 = if valid_header_count >= TAR_MIN_EXPECTED_HEADERS {
-            CONF_HIGH
-        } else {
-            CONF_MED
-        }
-        return .Some(Hit {
-            name: "tarball",
-            offset: tarball_start_offset,
-            size: tarball_total_size,
-            description: "POSIX tar archive, file count: ${valid_header_count}",
-            confidence: confidence,
-        })
-    }
-    .None
+    .Some(Hit {
+        name: "tarball",
+        offset: start,
+        size: next - start,
+        description: "POSIX tar archive, file count: ${header_count}",
+        confidence: if header_count >= 10u64 { CONF_HIGH } else { CONF_MED },
+    })
 }
 
-/// Validate a tarball entry checksum: bytes 148..156 are treated as spaces
-/// and compared to the ASCII octal value stored there.
-priv fn tar_header_checksum_is_valid(data: [u8], header_off: u64) -> bool {
-    let reported_checksum: u64 =
-        tar_octal(data, header_off + TAR_CHECKSUM_START, 8u64)
-    let sum: u64 = 0
-    let i: u64 = 0
+/// The checksum is the sum of the header's bytes, with its own field read as
+/// spaces. Adds 8 bytes at a time, in four 16-bit lanes, which 512 bytes cannot
+/// overflow.
+priv fn tar_checksum_ok(data: [u8], header: u64) -> bool {
+    if !has_bytes(data, header, TAR_BLOCK_SIZE) { return false }
+    let lanes: u64 = 0u64
+    let i: u64 = 0u64
     while i < TAR_BLOCK_SIZE {
-        if i >= TAR_CHECKSUM_START && i < TAR_CHECKSUM_END {
-            sum = sum + 0x20u64
-        } else {
-            sum = sum + data[header_off + i].to_u64()
-        }
-        i = i + 1u64
+        let word: u64 = std.bytes.load_u64_le(data, header + i)
+        lanes = lanes + (word & 0x00FF00FF00FF00FFu64) + ((word >> 8u64) & 0x00FF00FF00FF00FFu64)
+        i = i + 8u64
     }
-    sum == reported_checksum
+    let sum: u64 = (lanes & 0xFFFFu64) + ((lanes >> 16u64) & 0xFFFFu64) + ((lanes >> 32u64) & 0xFFFFu64) + (lanes >> 48u64)
+    let field: [u8] = data[header + 148u64..header + 156u64]
+    for b in field { sum = sum + 0x20u64 - b.to_u64() }
+    sum == tar_octal(field)
 }
 
-/// Size of one entry: header block + data blocks rounded up to 512.
-/// Requires the 5-byte "ustar" magic at +257, as Rust does.
-priv fn tar_entry_size(data: [u8], header_off: u64) -> Option<u64> {
-    if !starts_with(data, header_off + TAR_MAGIC_OFFSET, b"ustar") {
-        return .None
-    }
-    let reported_entry_size: u64 =
-        tar_octal(data, header_off + TAR_SIZE_OFFSET, TAR_SIZE_LEN)
-    let block_size_f: f32 = TAR_BLOCK_SIZE.to_f32()
-    let reported_f: f32 = reported_entry_size.to_f32()
-    let ceil_blocks: f32 = std.f32.ceil(reported_f / block_size_f)
-    let block_count: u64 = 1u64 + ceil_blocks.to_u64()
-    .Some(block_count * TAR_BLOCK_SIZE)
-}
-
-/// Convert an ASCII octal field to a number, stopping at the first byte
-/// outside '0'..'9' (Rust tarball_octal).
-priv fn tar_octal(data: [u8], off: u64, len: u64) -> u64 {
-    let num: u64 = 0
-    let i: u64 = 0
-    while i < len {
-        if !has_bytes(data, off + i, 1u64) { break }
-        let c: u8 = data[off + i]
+/// Stops at the first byte that is not a digit; like upstream, takes 8 and 9.
+priv fn tar_octal(field: [u8]) -> u64 {
+    let n: u64 = 0u64
+    for c in field {
         if c < 0x30u8 || c > 0x39u8 { break }
-        num = num * 8u64 + c.to_u64() - 0x30u64
-        i = i + 1u64
+        n = n * 8u64 + (c - 0x30u8).to_u64()
     }
-    num
+    n
 }

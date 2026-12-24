@@ -1,803 +1,31 @@
-/// `bloodwalk` command: terminal display (port of display.rs), extraction
-/// orchestration (extractors/common.rs `execute`) and the main loop (main.rs).
-///
-/// Deviations from 3.1.0:
-/// - Results are printed breadth first, whichever worker finishes first, so
-///   output does not depend on timing or `--threads`.
+/// `bloodwalk` command: entropy mode and the main loop (main.rs).
 namespace bloodwalk
-
-/// Write to standard output; false if that fails (full disk, closed pipe), in
-/// which case the caller gives up with `no_output`, as upstream does.
-pub fn emit(text: str) -> bool needs { std.sys.Stdio } {
-    try { std.sys.Stdio.write_out(std.bytes.of_str(text))?; true } catch { std.sys.IoError { .. } => false }
-}
-
-priv fn no_output(code: u8) -> u8 needs { std.sys.Stdio } {
-    eemit("error: failed to write to standard output\n")
-    code
-}
-
-pub fn eemit(text: str) needs { std.sys.Stdio } {
-    let _ = try { std.sys.Stdio.write_err_bytes(std.bytes.of_str(text))? } catch { std.sys.IoError { .. } => {} }
-}
-
-pub fn hex_upper(v: u64) -> str {
-    if v == 0u64 { return "0" }
-    let digits: [u8] = std.bytes.of_str("0123456789ABCDEF")
-    let tmp: Vec<u8> = Vec.new<u8>()
-    let n: u64 = v
-    while n > 0u64 {
-        tmp.push(digits[n % 16u64])
-        n = n / 16u64
-    }
-    let s: std.bytes.Bytes = std.bytes.Bytes.new()
-    let i: u64 = tmp.len()
-    while i > 0u64 {
-        i = i - 1u64
-        s.push_byte(tmp[i])
-    }
-    let r = try { s.to_str()? } catch { std.Malformed { .. } => "" }
-    r
-}
-
-// Terminal display: port of Binwalk 3.x src/display.rs (text layout only;
-// extraction status lines are added when extraction lands).
-// Deviations from display.rs: none in layout. Width comes from TIOCGWINSZ on
-// stdout (termsize::get) with the same 200-column non-TTY fallback; ANSI
-// colors match the `colored` 3.1.1 crate output (`\x1b[1;35m` title,
-// `\x1b[1;94m` delimiters/headers, `\x1b[32m`/`\x1b[33m`/`\x1b[31m` rows by
-// confidence). `colored` 3.1.1 does not check TERM=dumb; it honors NO_COLOR
-// (presence only), CLICOLOR=0, and CLICOLOR_FORCE (present and != "0").
-pub const DEFAULT_TERMINAL_WIDTH: u64 = 200
-pub const COLUMN1_WIDTH: u64 = 35
-pub const COLUMN2_WIDTH: u64 = 35
-pub const ANSI_RESET: str = "\x1b[0m"
-pub const ANSI_TITLE: str = "\x1b[1;35m"
-pub const ANSI_HEADER: str = "\x1b[1;94m"
-pub const ANSI_GREEN: str = "\x1b[32m"
-pub const ANSI_YELLOW: str = "\x1b[33m"
-pub const ANSI_RED: str = "\x1b[31m"
-pub const ANSI_BOLD_GREEN: str = "\x1b[1;32m"
-pub const ANSI_BOLD_YELLOW: str = "\x1b[1;33m"
-pub const ANSI_BOLD_RED: str = "\x1b[1;31m"
-
-pub fn repeat_text(text: str, n: u64) -> str {
-    let out: str = ""
-    let i: u64 = 0
-    while i < n {
-        out.push(text.clone())
-        i += 1
-    }
-    out
-}
-
-/// Port of display.rs `pad_to_length`: pad on the right to byte length `len`;
-/// never truncate.
-pub fn pad_to_length(text: str, len: u64) -> str {
-    let out: str = text.clone()
-    if text.len() < len {
-        out.push(repeat_text(" ", len - text.len()))
-    }
-    out
-}
-
-/// Port of display.rs `line_delimiter`.
-pub fn line_delimiter_for(width: u64) -> str {
-    repeat_text("-", width)
-}
-
-/// Port of display.rs `center_text`: `(width / 2) - (text.len() / 2)` spaces
-/// before the text, clamped to zero (and to zero on usize underflow).
-pub fn center_text_for(text: str, width: u64) -> str {
-    let half_w: u64 = width / 2
-    let half_t: u64 = text.len() / 2
-    let pad: u64 = if half_w > half_t { half_w - half_t } else { 0 }
-    "${repeat_text(" ", pad)}${text}"
-}
-
-/// Port of display.rs `line_wrap`. Preserves Rust's quirks: strict `<` on the
-/// line budget, a trailing space kept on wrapped (non-final) lines, 70-space
-/// continuation indent, overall `.trim()`, and release-mode underflow when
-/// width < prefix_size (no wrapping, whitespace collapsed to one line).
-pub fn line_wrap_for(text: str, prefix_size: u64, width: u64) -> str {
-    let words: Vec<str> = std.text.split_whitespace(text)
-    if width < prefix_size {
-        return std.text.join(words, " ")
-    }
-    let max_line_size: u64 = width - prefix_size
-    let indent: str = repeat_text(" ", prefix_size)
-    let out: str = ""
-    let this_line: str = ""
-    let wi: u64 = 0
-    while wi < words.len() {
-        let word: str = words[wi].clone()
-        if (this_line.len() + word.len()) < max_line_size {
-            this_line.push(word)
-            this_line.push(" ")
-        } else {
-            out.push(this_line.clone())
-            out.push("\n")
-            out.push(indent.clone())
-            this_line = ""
-            this_line.push(word)
-            this_line.push(" ")
-        }
-        wi += 1
-    }
-    out.push(this_line)
-    out.trim()
-}
-
-/// Port of display.rs `print_signature`'s uncolored row text.
-pub fn format_hit_line(h: Hit, width: u64) -> str {
-    let decimal_string: str = "${h.offset}"
-    let hexadecimal_string: str = "0x${hex_upper(h.offset)}"
-    let description: str = line_wrap_for(h.description, COLUMN1_WIDTH + COLUMN2_WIDTH, width)
-    "${pad_to_length(decimal_string, COLUMN1_WIDTH)}${pad_to_length(hexadecimal_string, COLUMN2_WIDTH)}${description}"
-}
-
-/// Uncolored display row per hit (a wrapped description keeps its embedded
-/// newlines in the returned string, as Rust's `println!` emits them).
-pub fn format_hit_lines(hits: [Hit], width: u64) -> Vec<str> {
-    let out: Vec<str> = Vec.new<str>()
-    for h in hits {
-        out.push(format_hit_line(h, width))
-    }
-    out
-}
-
-/// ANSI prefix matching display.rs confidence bands:
-/// >= CONFIDENCE_HIGH green, >= CONFIDENCE_MEDIUM yellow, else red.
-pub fn confidence_ansi(confidence: u64) -> str {
-    if confidence >= CONF_HIGH {
-        ANSI_GREEN.clone()
-    } else if confidence >= CONF_MED {
-        ANSI_YELLOW.clone()
-    } else {
-        ANSI_RED.clone()
-    }
-}
-
-pub fn paint(text: str, ansi: str) -> str {
-    if ansi.len() == 0u64 { return text.clone() }
-    "${ansi}${text}${ANSI_RESET}"
-}
-
-/// Uncolored/colored extraction status message (display.rs print_extraction).
-pub fn format_extraction_message(name: str, offset: u64, status: HitExtraction) -> str {
-    let off_text: str = "0x${hex_upper(offset)}"
-    if !status.attempted {
-        return "[#] Extraction of ${name} data at offset ${off_text} declined"
-    }
-    if status.success {
-        return "[+] Extraction of ${name} data at offset ${off_text} completed successfully"
-    }
-    "[-] Extraction of ${name} data at offset ${off_text} failed!"
-}
-
-/// Bold color matching colored crate for extraction status lines.
-pub fn extraction_ansi(status: HitExtraction) -> str {
-    if !status.attempted {
-        ANSI_BOLD_YELLOW.clone()
-    } else if status.success {
-        ANSI_BOLD_GREEN.clone()
-    } else {
-        ANSI_BOLD_RED.clone()
-    }
-}
-
-/// Full results table for one file: leading blank line, centered absolute
-/// path title, delimiter, column headers, delimiter, hit rows, optional
-/// extraction status block, footer delimiter and trailing blank line
-/// (display.rs print_analysis_results).
-pub fn format_results(file_path: str, hits: [Hit], width: u64, color: bool) -> str {
-    let none: Vec<HitExtraction> = Vec.new<HitExtraction>()
-    format_results_with_extractions(file_path, hits, none.view_of(), width, color, false)
-}
-
-pub fn format_results_with_extractions(
-    file_path: str, hits: [Hit], extractions: [HitExtraction],
-    width: u64, color: bool, extraction_attempted: bool,
-) -> str {
-    let out: str = "\n"
-    let title: str = center_text_for(file_path, width)
-    if color {
-        out.push("${ANSI_TITLE}${title}${ANSI_RESET}\n")
-    } else {
-        out.push("${title}\n")
-    }
-    let delim: str = line_delimiter_for(width)
-    if color {
-        out.push("${ANSI_HEADER}${delim}${ANSI_RESET}\n")
-    } else {
-        out.push("${delim}\n")
-    }
-    let header: str = "${pad_to_length("DECIMAL", COLUMN1_WIDTH)}${pad_to_length("HEXADECIMAL", COLUMN2_WIDTH)}DESCRIPTION"
-    if color {
-        out.push("${ANSI_HEADER}${header}${ANSI_RESET}\n")
-    } else {
-        out.push("${header}\n")
-    }
-    if color {
-        out.push("${ANSI_HEADER}${delim}${ANSI_RESET}\n")
-    } else {
-        out.push("${delim}\n")
-    }
-    for h in hits {
-        let line: str = format_hit_line(h, width)
-        if color {
-            out.push("${confidence_ansi(h.confidence)}${line}${ANSI_RESET}\n")
-        } else {
-            out.push("${line}\n")
-        }
-    }
-    if extraction_attempted && hits.len() > 0u64 && extractions.len() == hits.len() {
-        // One delimiter precedes the first line. Hits that simply have no
-        // extractor print nothing; only attempts and explicit refusals do.
-        let delimited: bool = false
-        let ei: u64 = 0u64
-        while ei < hits.len() {
-            let h: Hit = hits[ei].clone()
-            let st: HitExtraction = extractions[ei].clone()
-            ei = ei + 1u64
-            if !st.attempted && !h.declined { continue }
-            if !delimited {
-                out.push(if color { "${ANSI_HEADER}${delim}${ANSI_RESET}\n" } else { "${delim}\n" })
-                delimited = true
-            }
-            let msg: str = format_extraction_message(h.name, h.offset, st.clone())
-            if color {
-                out.push("${paint(msg, extraction_ansi(st))}\n")
-            } else {
-                out.push("${msg}\n")
-            }
-        }
-    }
-    if color {
-        out.push("${ANSI_HEADER}${delim}${ANSI_RESET}\n")
-    } else {
-        out.push("${delim}\n")
-    }
-    out.push("\n")
-    out
-}
-
-/// Port of display.rs `print_stats` time unit selection and `{:.1}` format.
-pub fn format_stats_time(elapsed_ms: u64) -> str {
-    let display_time: f64 = elapsed_ms.to_f64()
-    let units: str = "milliseconds"
-    if display_time >= 1000.0 {
-        display_time = display_time / 1000.0
-        units = "seconds"
-        if display_time >= 60.0 {
-            display_time = display_time / 60.0
-            units = "minutes"
-            if display_time >= 60.0 {
-                display_time = display_time / 60.0
-                units = "hours"
-            }
-        }
-    }
-    "${std.text.fmt_f64_fixed_ties_even(display_time, 1u64)} ${units}"
-}
-
-/// Port of display.rs `print_stats` line (without trailing newline).
-pub fn format_stats_line(elapsed_ms: u64, file_count: u64, signature_count: u64, pattern_count: u64) -> str {
-    let file_plural: str = if file_count != 1u64 { "s" } else { "" }
-    "Analyzed ${file_count} file${file_plural} for ${signature_count} file signatures (${pattern_count} magic patterns) in ${format_stats_time(elapsed_ms)}"
-}
-
-/// Pure mirror of the `colored` 3.1.1 env predicate verified against the
-/// reference binary: CLICOLOR_FORCE present and != "0" forces color (even on
-/// a pipe or with NO_COLOR); otherwise NO_COLOR (presence only) or CLICOLOR=0
-/// disables; otherwise color iff stdout is a TTY. TERM is ignored.
-pub fn use_color(is_tty: bool, no_color: Option<str>, clicolor: Option<str>, clicolor_force: Option<str>) -> bool {
-    match clicolor_force {
-        .Some(v) => if v != "0" { return true },
-        .None => {}
-    }
-    if no_color is .Some(_) { return false }
-    match clicolor {
-        .Some(v) => if v == "0" { return false },
-        .None => {}
-    }
-    is_tty
-}
-
-pub fn detect_use_color() -> bool needs { std.sys.Env, std.sys.Stdio } {
-    use_color(
-        std.sys.Stdio.is_tty(1i32),
-        std.sys.Env.var("NO_COLOR"),
-        std.sys.Env.var("CLICOLOR"),
-        std.sys.Env.var("CLICOLOR_FORCE"),
-    )
-}
-
-/// TIOCGWINSZ on stdout (termsize::get); ioctl failure falls back to 200.
-pub fn detect_terminal_width() -> u64 needs { std.os.Libc } {
-    let ws: Option<std.sys.Winsize> = try {
-        Option.Some(std.os.term_winsize(1i32)?)
-    } catch {
-        std.os.Errno { .. } => Option.None
-    }
-    match ws {
-        .Some(v) => v.cols.to_u64(),
-        .None => DEFAULT_TERMINAL_WIDTH,
-    }
-}
-
-/// Rust `path::absolute` on POSIX: relative paths join cwd, symlinks stay
-/// unresolved, `.` components and repeated separators are removed, while
-/// `..` components and a leading `//` are preserved.
-pub fn absolute_display_path_for(cwd: str, path: str) -> str {
-    let flavor: std.path.PathFlavor = std.path.host_flavor()
-    let joined: str = if std.path.is_abs_in(flavor, path) {
-        path.clone()
-    } else {
-        std.path.join_in(flavor, cwd, path)
-    }
-    if flavor is .Windows { return joined }
-    let n: u64 = joined.len()
-    let out: str = ""
-    let lead: u64 = 0
-    while lead < n && joined.byte(lead) == '/' { lead += 1u64 }
-    if lead == 1u64 { out.push("/") }
-    else if lead >= 2u64 { out.push("//") }
-    let seg_start: u64 = 0
-    let i: u64 = 0
-    while i <= n {
-        let at_end: bool = i == n
-        let is_sep: bool = at_end || joined.byte(i) == '/'
-        if is_sep {
-            if i > seg_start {
-                let seg: str = joined[seg_start..i].clone()
-                if seg != "." {
-                    if out.len() > 0u64 && !out.ends_with("/") { out.push("/") }
-                    out.push(seg)
-                }
-            }
-            seg_start = i + 1u64
-        }
-        if at_end { break }
-        i += 1u64
-    }
-    if out.len() == 0u64 {
-        if lead > 0u64 { out.push("/") } else { out.push(".") }
-    }
-    out
-}
-
-pub fn display_file_path(path: str) -> str needs { std.os.Libc } {
-    let cwd: str = try {
-        provide { std.sys.FsSys } { std.sys.cwd()? }
-    } catch {
-        std.sys.IoError { .. } => "."
-    }
-    absolute_display_path_for(cwd, path)
-}
-
-// Extraction helpers: directory layout, dispatch predicate, status records,
-// recursive extracted-file walk and signature list (-L) metadata/formatting.
-
-
-/// Last path component ('' when path ends with '/').
-pub fn path_basename(path: str) -> str {
-    let n: u64 = path.len()
-    let i: u64 = 0u64
-    let last: u64 = 0u64
-    let found: bool = false
-    while i < n {
-        if path.byte(i) == 47u8 {
-            last = i
-            found = true
-        }
-        i = i + 1u64
-    }
-    if !found { return path.clone() }
-    if last + 1u64 >= n { return "" }
-    path[last + 1u64..n].clone()
-}
-
-/// Join a directory and one leaf component with a single '/'.
-pub fn join_path_component(dir: str, name: str) -> str {
-    if dir.len() == 0u64 { return name.clone() }
-    if dir.byte(dir.len() - 1u64) == 47u8 { return "${dir}${name}" }
-    "${dir}/${name}"
-}
-
-/// Binwalk base_target_file after init_extraction_directory:
-/// <extraction_dir>/<basename of target>.
-pub fn extraction_base_path(extraction_dir: str, target_file: str) -> str {
-    join_path_component(extraction_dir, path_basename(target_file))
-}
-
-/// Output directory for one extraction: <base_path>.extracted/<UPPER HEX>.
-pub fn extraction_output_dir(base_path: str, offset: u64) -> str {
-    "${base_path}.extracted/${hex_upper(offset)}"
-}
-
-/// Create the extraction directory and a symlink `<dir>/<basename>` to the
-/// target, whose path becomes the base for all output. Like upstream, fails
-/// when that name already exists rather than mixing two runs' results.
-pub fn init_extraction_directory(extraction_dir: str, target_file: str) -> Option<str> needs { std.sys.Fs } {
-    let base: str = extraction_base_path(extraction_dir, target_file)
-    try {
-        std.sys.Fs.make_dir_all(extraction_dir.clone())?
-        std.sys.Fs.symlink(target_file, base.clone())?
-        .Some(base)
-    } catch { std.sys.IoError { .. } => .None }
-}
-
-/// Every entry below `directory`, breadth first, with its own (not a symlink
-/// target's) metadata. Archives can hold names that are not UTF-8. Like
-/// upstream, those get replacement characters: they count as extracted, but
-/// cannot be opened again by that name. `Fs` cannot list directories with such
-/// names, so those are put in `odd_dirs`.
-priv fn walk_tree(directory: str, mut odd_dirs: Vec<std.path.OsPath>) -> Vec<(str, std.sys.Stat)> needs { std.sys.Fs } {
-    let found: Vec<(str, std.sys.Stat)> = Vec.new<(str, std.sys.Stat)>()
-    let dirs: Vec<str> = Vec.new<str>()
-    dirs.push(directory.clone())
-    let di: u64 = 0u64
-    while di < dirs.len() {
-        let d: str = dirs[di].clone()
-        di = di + 1u64
-        let listing: std.os.DirListing = try { std.sys.Fs.list_lossless(d.clone())? } catch {
-            std.sys.IoError { .. } => continue,
-        }
-        listing.entries.sort_by_key() { e => e.name.clone() }
-        for e in listing.entries.view_of() {
-            let p: str = join_path_component(d.clone(), e.name.clone())
-            let st: std.sys.Stat = try { std.sys.Fs.stat(p.clone())? } catch {
-                std.sys.IoError { .. } => continue,
-            }
-            if st.kind is std.sys.FileKind.Dir { dirs.push(p.clone()) }
-            found.push((p, st))
-        }
-        for raw in listing.invalid.view_of() {
-            let p: std.path.OsPath = std.path.OsPath.from_str(d).join(raw.view_of())
-            let st: std.sys.Stat = try { std.sys.Fs.stat_os(p)? } catch {
-                std.sys.IoError { .. } => continue,
-            }
-            found.push((p.to_str_lossy(), st))
-            if st.kind is std.sys.FileKind.Dir { odd_dirs.push(p) }
-        }
-    }
-    found
-}
-
-/// Port of `was_something_extracted`: any entry of non-zero length counts,
-/// including directories and symlinks.
-pub fn dir_has_any_entry(directory: str) -> bool needs { std.sys.Fs } {
-    let odd_dirs: Vec<std.path.OsPath> = Vec.new<std.path.OsPath>()
-    for (_, st) in walk_tree(directory, mut odd_dirs).view_of() { if st.len > 0u64 { return true } }
-    false
-}
-
-pub fn remove_tree_quiet(path: str) needs { std.sys.Fs } {
-    let _ = try { std.sys.Fs.remove_tree(path)? } catch { std.sys.IoError { .. } => {} }
-}
-
-/// One attempt at extracting `size` bytes at the hit (extractors/common.rs
-/// `execute`). The output directory is removed again on failure.
-priv fn attempt_extraction(input: std.ReadMap, file_path: str, hit: Hit, size: u64) -> HitExtraction needs { std.sys.Fs, std.sys.Process } {
-    let outdir: str = extraction_output_dir(file_path, hit.offset)
-    let result: HitExtraction = HitExtraction { attempted: true, success: false, output_dir: outdir.clone(), do_not_recurse: false }
-    if !make_dir_under(outdir, "") { return result }
-    match external_tool(hit.name) {
-        .Some(tool) => {
-            let outcome: ToolOutcome = run_external(tool, hit.name, input, file_path, hit.offset, size, outdir)
-            result.success = outcome.ok
-            result.not_run = outcome.not_run.clone()
-            result.extractor = tool.command.clone()
-            result.do_not_recurse = tool.do_not_recurse
-        },
-        .None => {
-            let r: ExtrResult = extract_sig(hit.name, input, hit.offset, size, outdir, false)
-            result.success = r.success
-            result.extractor = "${hit.name}_built_in"
-            result.do_not_recurse = r.do_not_recurse
-            if r.success { result.size = .Some(r.size) }
-        },
-    }
-    if result.success && !dir_has_any_entry(outdir) { result.success = false }
-    if !result.success { remove_tree_quiet(outdir) }
-    result
-}
-
-/// Extract one hit. A failure may just mean the size was underestimated, so
-/// it is retried once with everything up to EOF.
-pub fn extract_hit(input: std.ReadMap, hit: Hit, file_path: str) -> HitExtraction needs { std.sys.Fs, std.sys.Process } {
-    if hit.declined || !has_extractor(hit.name) {
-        return HitExtraction { attempted: false, success: false, output_dir: "", do_not_recurse: false }
-    }
-    let first: HitExtraction = attempt_extraction(input, file_path, hit, hit.size)
-    let remaining: u64 = input.len() - hit.offset
-    if first.success || hit.size >= remaining { return first }
-    attempt_extraction(input, file_path, hit, remaining)
-}
-
-/// The names in a directory whose path need not be UTF-8; empty if unreadable.
-priv fn list_raw(path: std.path.OsPath) -> Vec<Vec<u8>> needs { std.os.Libc } {
-    let names: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
-    try {
-        let dir: std.os.DirFd = std.os.DirFd.open_dir_nofollow_bytes(path.view_of())?
-        defer std.os.DirFd.close_quiet(move dir)
-        let cursor: std.os.DirCursor = std.os.DirCursor.new()
-        let buf: std.bytes.Bytes = std.bytes.Bytes.new()
-        while cursor.next(dir, mut buf, 32768u64)? is .Some(e) {
-            names.push(buf.view_of()[e.name_off..e.name_off + e.name_len].to_vec())
-        }
-    } catch { std.os.Errno { .. } => {} }
-    names
-}
-
-/// Non-empty regular files below an extraction directory, to scan next.
-pub fn get_extracted_files(directory: str) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
-    let files: Vec<str> = Vec.new<str>()
-    let odd_dirs: Vec<std.path.OsPath> = Vec.new<std.path.OsPath>()
-    for (path, st) in walk_tree(directory, mut odd_dirs).view_of() {
-        if st.kind is std.sys.FileKind.File && st.len > 0u64 { files.push(path.clone()) }
-    }
-    // Files in here cannot be opened by name either, but the attempt reports them.
-    let i: u64 = 0u64
-    while i < odd_dirs.len() {
-        let dir: std.path.OsPath = odd_dirs[i].clone()
-        i = i + 1u64
-        for name in list_raw(dir).view_of() {
-            let p: std.path.OsPath = dir.join(name.view_of())
-            let st: std.sys.Stat = try { std.sys.Fs.stat_os(p)? } catch { std.sys.IoError { .. } => continue }
-            if st.kind is std.sys.FileKind.Dir { odd_dirs.push(p) }
-            else if st.kind is std.sys.FileKind.File && st.len > 0u64 { files.push(p.to_str_lossy()) }
-        }
-    }
-    files
-}
-
-/// One signature-list (-L) row; the utility column comes from the extractor
-/// registry (`extractor_utility`).
-pub struct SignatureListEntry {
-    description: str
-    name: str
-    short: bool
-}
-
-/// `Extraction Utility` column of -L.
-pub fn extractor_utility(name: str) -> str {
-    if external_tool(name) is .Some(tool) { return tool.command.clone() }
-    if has_internal_extractor(name) { "Built-in" } else { "None" }
-}
-
-pub fn signature_list_entries() -> Vec<SignatureListEntry> {
-    let t: Vec<SignatureListEntry> = Vec.new<SignatureListEntry>()
-    t.push(SignatureListEntry { description: "gzip compressed data", name: "gzip", short: false })
-    t.push(SignatureListEntry { description: "Debian package file", name: "deb", short: false })
-    t.push(SignatureListEntry { description: "7-zip archive data", name: "7zip", short: false })
-    t.push(SignatureListEntry { description: "XZ compressed data", name: "xz", short: false })
-    t.push(SignatureListEntry { description: "POSIX tar archive", name: "tarball", short: false })
-    t.push(SignatureListEntry { description: "SquashFS file system", name: "squashfs", short: false })
-    t.push(SignatureListEntry { description: "DLOB firmware header", name: "dlob", short: false })
-    t.push(SignatureListEntry { description: "LZMA compressed data", name: "lzma", short: false })
-    t.push(SignatureListEntry { description: "bzip2 compressed data", name: "bzip2", short: false })
-    t.push(SignatureListEntry { description: "uImage firmware image", name: "uimage", short: false })
-    t.push(SignatureListEntry { description: "PackImg firmware header", name: "packimg", short: false })
-    t.push(SignatureListEntry { description: "CRC32 polynomial table", name: "crc32", short: false })
-    t.push(SignatureListEntry { description: "SHA256 hash constants", name: "sha256", short: false })
-    t.push(SignatureListEntry { description: "CPIO ASCII archive", name: "cpio", short: false })
-    t.push(SignatureListEntry { description: "ISO9660 primary volume", name: "iso9660", short: false })
-    t.push(SignatureListEntry { description: "Linux kernel version", name: "linux_kernel", short: false })
-    t.push(SignatureListEntry { description: "Linux kernel boot image", name: "linux_boot_image", short: false })
-    t.push(SignatureListEntry { description: "ZSTD compressed data", name: "zstd", short: false })
-    t.push(SignatureListEntry { description: "ZIP archive", name: "zip", short: false })
-    t.push(SignatureListEntry { description: "Intel serial flash for PCH ROM", name: "pchrom", short: false })
-    t.push(SignatureListEntry { description: "UEFI PI firmware volume", name: "uefi_pi_volume", short: false })
-    t.push(SignatureListEntry { description: "UEFI capsule image", name: "uefi_capsule", short: false })
-    t.push(SignatureListEntry { description: "PDF document", name: "pdf", short: false })
-    t.push(SignatureListEntry { description: "ELF binary", name: "elf", short: false })
-    t.push(SignatureListEntry { description: "CramFS filesystem", name: "cramfs", short: false })
-    t.push(SignatureListEntry { description: "QNX IFS image", name: "qnx_ifs", short: false })
-    t.push(SignatureListEntry { description: "RomFS filesystem", name: "romfs", short: false })
-    t.push(SignatureListEntry { description: "EXT filesystem", name: "ext", short: false })
-    t.push(SignatureListEntry { description: "Microsoft Cabinet archive", name: "cab", short: false })
-    t.push(SignatureListEntry { description: "JFFS2 filesystem", name: "jffs2", short: false })
-    t.push(SignatureListEntry { description: "YAFFSv2 filesystem", name: "yaffs", short: false })
-    t.push(SignatureListEntry { description: "LZ4 compressed data", name: "lz4", short: false })
-    t.push(SignatureListEntry { description: "LZO compressed data", name: "lzop", short: false })
-    t.push(SignatureListEntry { description: "Windows PE binary", name: "pe", short: false })
-    t.push(SignatureListEntry { description: "Zlib compressed file", name: "zlib", short: true })
-    t.push(SignatureListEntry { description: "GPG signed file", name: "gpg_signed", short: true })
-    t.push(SignatureListEntry { description: "PEM certificate", name: "pem_certificate", short: false })
-    t.push(SignatureListEntry { description: "PEM public key", name: "pem_public_key", short: false })
-    t.push(SignatureListEntry { description: "PEM private key", name: "pem_private_key", short: false })
-    t.push(SignatureListEntry { description: "CHK firmware header", name: "chk", short: false })
-    t.push(SignatureListEntry { description: "TRX firmware image", name: "trx", short: false })
-    t.push(SignatureListEntry { description: "Motorola S-record", name: "srecord", short: false })
-    t.push(SignatureListEntry { description: "Motorola S-record (generic)", name: "srecord_generic", short: true })
-    t.push(SignatureListEntry { description: "Android sparse image", name: "android_sparse", short: false })
-    t.push(SignatureListEntry { description: "Device tree blob (DTB)", name: "dtb", short: false })
-    t.push(SignatureListEntry { description: "UBI image", name: "ubi", short: false })
-    t.push(SignatureListEntry { description: "UBIFS image", name: "ubifs", short: false })
-    t.push(SignatureListEntry { description: "CFE bootloader", name: "cfe", short: false })
-    t.push(SignatureListEntry { description: "SEAMA firmware header", name: "seama", short: false })
-    t.push(SignatureListEntry { description: "compress'd data", name: "compressd", short: true })
-    t.push(SignatureListEntry { description: "RAR archive", name: "rar", short: false })
-    t.push(SignatureListEntry { description: "PNG image", name: "png", short: false })
-    t.push(SignatureListEntry { description: "JPEG image", name: "jpeg", short: false })
-    t.push(SignatureListEntry { description: "Arcadyan obfuscated LZMA", name: "arcadyan", short: false })
-    t.push(SignatureListEntry { description: "Copyright text", name: "copyright", short: false })
-    t.push(SignatureListEntry { description: "VxWorks WIND kernel version", name: "wind_kernel", short: false })
-    t.push(SignatureListEntry { description: "VxWorks symbol table", name: "vxworks_symtab", short: false })
-    t.push(SignatureListEntry { description: "eCos kernel exception handler", name: "ecos", short: false })
-    t.push(SignatureListEntry { description: "Apple Disk iMaGe", name: "dmg", short: false })
-    t.push(SignatureListEntry { description: "RIFF image", name: "riff", short: false })
-    t.push(SignatureListEntry { description: "OpenSSL encryption", name: "openssl", short: false })
-    t.push(SignatureListEntry { description: "LZFSE compressed data", name: "lzfse", short: false })
-    t.push(SignatureListEntry { description: "DOS Master Boot Record", name: "mbr", short: true })
-    t.push(SignatureListEntry { description: "TP-Link firmware header", name: "tplink", short: false })
-    t.push(SignatureListEntry { description: "HP Printer Job Language data", name: "pjl", short: false })
-    t.push(SignatureListEntry { description: "JBOOT firmware header", name: "jboot_arm", short: false })
-    t.push(SignatureListEntry { description: "JBOOT STAG header", name: "jboot_stag", short: false })
-    t.push(SignatureListEntry { description: "JBOOT SCH2 header", name: "jboot_sch2", short: false })
-    t.push(SignatureListEntry { description: "Pcap-NG capture file", name: "pcapng", short: false })
-    t.push(SignatureListEntry { description: "RSA encrypted session key", name: "rsa", short: false })
-    t.push(SignatureListEntry { description: "GIF image", name: "gif", short: false })
-    t.push(SignatureListEntry { description: "SVG image", name: "svg", short: false })
-    t.push(SignatureListEntry { description: "Linux kernel ARM64 boot image", name: "linux_arm64_boot_image", short: false })
-    t.push(SignatureListEntry { description: "FAT file system", name: "fat", short: true })
-    t.push(SignatureListEntry { description: "EFI Global Partition Table", name: "efigpt", short: false })
-    t.push(SignatureListEntry { description: "RTK firmware header", name: "rtk", short: true })
-    t.push(SignatureListEntry { description: "AES S-Box", name: "aes_sbox", short: false })
-    t.push(SignatureListEntry { description: "LUKS header", name: "luks", short: false })
-    t.push(SignatureListEntry { description: "TP-Link RTOS firmware", name: "tplink_rtos", short: false })
-    t.push(SignatureListEntry { description: "BIN firmware header", name: "binhdr", short: false })
-    t.push(SignatureListEntry { description: "Autel obfuscated firmware", name: "autel", short: false })
-    t.push(SignatureListEntry { description: "NTFS partition", name: "ntfs", short: false })
-    t.push(SignatureListEntry { description: "APple File System", name: "apfs", short: false })
-    t.push(SignatureListEntry { description: "BTRFS file system", name: "btrfs", short: false })
-    t.push(SignatureListEntry { description: "Windows CE binary image", name: "wince", short: false })
-    t
-}
-
-/// ASCII lowercase copy (Rust to_lowercase for the ASCII descriptions here).
-pub fn ascii_lower(s: str) -> str {
-    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len())
-    let i: u64 = 0u64
-    while i < s.len() {
-        let b: u8 = s.byte(i)
-        if b >= 65u8 && b <= 90u8 {
-            out.push_byte((b.to_u64() + 32u64).to_u8())
-        } else {
-            out.push_byte(b)
-        }
-        i = i + 1u64
-    }
-    out.into_str_lossy()
-}
-
-/// Byte-wise lexicographic less-than.
-pub fn str_less(a: str, b: str) -> bool {
-    let an: u64 = a.len()
-    let bn: u64 = b.len()
-    let n: u64 = if an < bn { an } else { bn }
-    let i: u64 = 0u64
-    while i < n {
-        let ab: u8 = a.byte(i)
-        let bb: u8 = b.byte(i)
-        if ab != bb { return ab < bb }
-        i = i + 1u64
-    }
-    an < bn
-}
-
-/// Signature list entries stably sorted by lowercase description, matching
-/// display.rs print_signature_list's sort_by_key.
-pub fn sorted_signature_list_entries() -> Vec<SignatureListEntry> {
-    let entries: Vec<SignatureListEntry> = signature_list_entries()
-    let n: u64 = entries.len()
-    let i: u64 = 1u64
-    while i < n {
-        let key: SignatureListEntry = entries[i].clone()
-        let key_lo: str = ascii_lower(key.description.clone())
-        let j: u64 = i
-        while j > 0u64 {
-            let prev_lo: str = ascii_lower(entries[j - 1u64].description)
-            if str_less(key_lo.clone(), prev_lo) {
-                entries[j] = entries[j - 1u64].clone()
-                j = j - 1u64
-            } else {
-                break
-            }
-        }
-        entries[j] = key
-        i = i + 1u64
-    }
-    entries
-}
-
-/// Port of display.rs print_signature_list body (without the quiet gate).
-pub fn format_signature_list(entries: [SignatureListEntry], width: u64, color: bool) -> str {
-    let out: str = ""
-    let delim: str = line_delimiter_for(width)
-    if color {
-        out.push("${ANSI_HEADER}${delim}${ANSI_RESET}\n")
-    } else {
-        out.push("${delim}\n")
-    }
-    let header: str = "${pad_to_length("Signature Description", COLUMN1_WIDTH)}${pad_to_length("Signature Name", COLUMN2_WIDTH)}Extraction Utility"
-    if color {
-        out.push("${ANSI_HEADER}${header}${ANSI_RESET}\n")
-        out.push("${ANSI_HEADER}${delim}${ANSI_RESET}\n")
-    } else {
-        out.push("${header}\n")
-        out.push("${delim}\n")
-    }
-    let total: u64 = entries.len()
-    let extractable: u64 = 0u64
-    for e in entries {
-        let utility: str = extractor_utility(e.name)
-        if utility != "None" { extractable = extractable + 1u64 }
-        let line: str = "${pad_to_length(e.description, COLUMN1_WIDTH)}${pad_to_length(e.name, COLUMN2_WIDTH)}${utility}"
-        if color {
-            if e.short {
-                out.push("${ANSI_YELLOW}${line}${ANSI_RESET}\n")
-            } else {
-                out.push("${ANSI_GREEN}${line}${ANSI_RESET}\n")
-            }
-        } else {
-            out.push("${line}\n")
-        }
-    }
-    if color {
-        out.push("${ANSI_HEADER}${delim}${ANSI_RESET}\n")
-    } else {
-        out.push("${delim}\n")
-    }
-    out.push("\n")
-    out.push("Total signatures: ${total}\n")
-    out.push("Extractable signatures: ${extractable}\n")
-    out
-}
-
-pub fn signature_list_text(width: u64, color: bool) -> str {
-    let entries: Vec<SignatureListEntry> = sorted_signature_list_entries()
-    format_signature_list(entries.view_of(), width, color)
-}
-
-
-/// Close with `close_input`.
-priv fn read_input(path: str) -> Option<std.ReadMap> needs { std.sys.Fs } {
-    try { .Some(open_input(path)?) } catch { std.sys.IoError { .. } => .None }
-}
 
 /// `-E`: plot the file's entropy and log the blocks.
 priv fn run_entropy(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if !o.quiet && !emit("Calculating file entropy...") { return no_output(EXIT_PANIC) }
-    let .Some(data) = read_input(o.file_name.clone()) else {
+    let .Some(data) = read_input(o.file_name) else {
         eemit("error: failed to read ${o.file_name}\n")
         return EXIT_PANIC
     }
     defer close_input(move data)
     let png: str = "${path_basename(o.file_name)}.png"
-    // Like upstream, never overwrite.
-    if std.sys.Fs.exists(png.clone()) ?? true {
+    // Like upstream, never overwrite, but do write through a dangling symlink.
+    let taken: bool = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(png))?; true } catch { std.sys.IoError { .. } => false }
+    if taken {
         eemit("error: cannot create entropy graph ${png}: file exists\n")
         return EXIT_PANIC
     }
     let blocks: Vec<BlockEntropy> = entropy_blocks(data)
-    if !entropy_png(data.len(), blocks.view_of(), png.clone()) {
+    if !entropy_png(data.len(), blocks.view_of(), png) {
         eemit("error: failed to write entropy graph ${png}\n")
         return EXIT_PANIC
     }
-    write_log(o, [entropy_json(png, blocks.view_of())])
+    let log: JsonLog = JsonLog { path: o.log_file.clone() }
+    log.add(entropy_json(png, blocks.view_of()))
+    log.finish()
     if !o.quiet && !emit("entropy graph saved to: ${png}\n") { return no_output(EXIT_PANIC) }
     0u8
-}
-
-/// Write the JSON log if one was requested. Like upstream, failing to is
-/// reported but does not change the exit code.
-priv fn write_log(o: Options, entries: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } {
-    if o.log_file.len() == 0u64 { return }
-    if write_user_file(o.log_file.clone(), std.bytes.of_str(json_log(entries)).view_of()) { return }
-    eemit("error: failed to write log ${o.log_file}\n")
 }
 
 priv fn new_ids(n: u64) -> Vec<str> needs { std.sys.Random } {
@@ -816,111 +44,149 @@ priv fn should_display(hits: [Hit], statuses: [HitExtraction], first: bool, verb
     false
 }
 
-/// Everything learned about one file.
-priv struct Analysis {
-    readable: bool
-    hits: Vec<Hit>
-    statuses: Vec<HitExtraction>
-}
-
-// Work sharing: `workers(count, limit)` tasks each take the next index from an
-// atomic counter until none are left, so a slow item does not hold up the rest,
-// and `in_order` restores index order. The loops are written out where they are
-// used because Blood does not let workers share a closure parameter.
-
-priv fn workers(count: u64, limit: u64) -> Vec<u64> {
-    let out: Vec<u64> = Vec.new<u64>()
-    for w in 0u64..(if count < limit { count } else { limit }) { out.push(w) }
-    out
-}
-
-priv fn in_order<T>(move parts: Vec<Vec<(u64, T)>>) -> Vec<T> {
-    let all: Vec<(u64, T)> = Vec.new<(u64, T)>()
-    for part in move parts { for item in move part { all.push(item) } }
-    all.sort_by_key() { x => x.0 }
-    let out: Vec<T> = Vec.with_capacity<T>(all.len())
-    for (_, value) in move all { out.push(value) }
-    out
-}
-
-/// The extraction of `hit` if the scan already did it.
-priv fn earlier_extraction(kept: [(u64, HitExtraction)], hit: Hit) -> Option<HitExtraction> {
-    for (off, st) in kept { if off == hit.offset && st.extractor == "${hit.name}_built_in" { return .Some(st.clone()) } }
-    .None
-}
-
-/// Scan, and optionally extract, one file. `source` is what to read;
-/// `file_path` names the outputs (they differ only for the first file). Hits
-/// have distinct offsets, hence distinct output directories, so up to `jobs`
-/// are extracted at once.
-priv fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, jobs: u64) -> Analysis needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
-    let .Some(data) = read_input(source.clone()) else {
-        return Analysis { readable: false, hits: Vec.new<Hit>(), statuses: Vec.new<HitExtraction>() }
-    }
-    // Extractions the scan has already done, by offset.
-    let kept: Vec<(u64, HitExtraction)> = Vec.new<(u64, HitExtraction)>()
-    let base: str = "${file_path}.extracted"
-    // Anything already there came out of an archive, and must survive a rejected hit.
-    let keep: bool = o.extract && !(std.sys.Fs.exists(base.clone()) ?? true)
-    let hits: Vec<Hit> = if keep {
-        scan_parsing(state, data) { name, off =>
-            if kept.len() > 0u64 && kept[kept.len() - 1u64].0 == off { return parse_sig(name, data, off) }
-            let outdir: str = extraction_output_dir(file_path, off)
-            let (hit, done) = parse_extracting(name, data, off, outdir.clone())
-            if done is .Some(r) {
-                kept.push((off, HitExtraction { attempted: true, success: true, output_dir: outdir, do_not_recurse: false, extractor: "${name}_built_in", size: .Some(r.size) }))
-            }
-            hit
-        }
-    } else { scan_input(state, data) }
-    release_pages(data)
-    // The scan can still reject a hit after its parser accepted it.
-    let unused: Vec<str> = Vec.new<str>()
-    for i in 0u64..kept.len() {
-        let used: bool = hits.any() { h => earlier_extraction(kept[i..i + 1u64], h) is .Some(_) }
-        if !used { unused.push(kept[i].1.output_dir.clone()) }
-    }
-    for dir in unused.view_of() { remove_tree_quiet(dir.clone()) }
-    if keep && unused.len() == kept.len() && (std.sys.Fs.exists(base.clone()) ?? true) { remove_tree_quiet(base) }
-    let count: u64 = if o.extract { hits.len() } else { 0u64 }
-    let next: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
-    let statuses: Vec<HitExtraction> = in_order<HitExtraction>(std.tasks.par_map(workers(count, jobs).view_of()) { _w =>
-        let done: Vec<(u64, HitExtraction)> = Vec.new<(u64, HitExtraction)>()
-        loop {
-            let i: u64 = next.fetch_add(1u64, std.sync.Ordering.Relaxed)
-            if i >= count { break }
-            done.push((i, earlier_extraction(kept.view_of(), hits[i]) ?? extract_hit(data, hits[i], file_path)))
-        }
-        done
-    })
-    close_input(move data)
-    Analysis { readable: true, hits: hits, statuses: statuses }
-}
-
-/// Analyze `files` using up to `--threads` workers in total: across files when
-/// there are many, within each file when there are few.
-priv fn analyze_all(state: ScanState, o: Options, sources: [str], files: [str]) -> Vec<Analysis> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
-    // Each worker holds a file and decoder windows in memory. A few large files
-    // gain nothing beyond four workers; many small ones do.
-    let width: u64 = std.tasks.Tasks.width()
-    let limit: u64 = if o.threads is .Some(n) { n } else if files.len() < 64u64 && width > 4u64 { 4u64 } else { width }
-    let jobs: u64 = if files.len() < limit { limit / files.len() } else { 1u64 }
-    let next: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
-    in_order<Analysis>(std.tasks.par_map(workers(files.len(), limit).view_of()) { _w =>
-        let done: Vec<(u64, Analysis)> = Vec.new<(u64, Analysis)>()
-        loop {
-            let i: u64 = next.fetch_add(1u64, std.sync.Ordering.Relaxed)
-            if i >= files.len() { break }
-            done.push((i, analyze_file(state, o, sources[i], files[i], jobs)))
-        }
-        done
-    })
-}
-
 /// What upstream exits with where it gives up by panicking.
 priv const EXIT_PANIC: u8 = 101u8
 /// The same, once it has started on the files.
 priv const EXIT_WORKING: u8 = 255u8
+
+/// The run so far. A file is started as soon as it is found, while slower
+/// extractions go on, but reported breadth first, so output does not depend on
+/// timing. Files are known by their index in `files`.
+priv struct Progress {
+    /// Every file found so far, in any order, and whether it has been started.
+    files: Vec<str>
+    started: Vec<bool> = Vec.new<bool>()
+    /// All before this one have been started.
+    next: u64 = 0
+    /// Files in the order to report them, and how many have been.
+    order: Vec<u64> = Vec.new<u64>()
+    reported: u64 = 0
+    /// For files not reported yet: their results, and what each hit contained.
+    early: Map<u64, Analysis> = Map.new<u64, Analysis>()
+    children: Map<u64, Vec<(u64, Vec<u64>)>> = Map.new<u64, Vec<(u64, Vec<u64>)>>()
+    log: JsonLog
+    /// Of the terminal.
+    width: u64
+    color: bool
+    /// Standard output cannot be written: the run is over.
+    output_lost: bool = false
+}
+
+/// How many results may be held while a slow file keeps them waiting.
+priv const MAX_EARLY: u64 = 256u64
+
+priv fn Progress.add_file(mut p: Progress, path: str) -> u64 {
+    p.files.push(path.clone())
+    p.started.push(false)
+    p.files.len() - 1u64
+}
+
+/// The next file to start. With too many results waiting, that can only be the
+/// one they wait for.
+priv fn Progress.start_next(mut p: Progress) -> Option<u64> {
+    if p.output_lost { return .None }
+    while p.next < p.files.len() && p.started[p.next] { p.next = p.next + 1u64 }
+    let file: u64 = if p.early.len() < MAX_EARLY { p.next } else { p.order[p.reported] }
+    if file >= p.files.len() || p.started[file] { return .None }
+    p.started[file] = true
+    .Some(file)
+}
+
+priv fn Progress.handle(mut p: Progress, o: Options, move event: Event) needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.os.Libc } {
+    match move event {
+        Event.Extracted { file, hit, found } => {
+            let ids: Vec<u64> = Vec.new<u64>()
+            // Names that are not UTF-8 can turn out the same once replaced.
+            let seen: Set<str> = Set.new<str>()
+            for path in found.view_of() { if seen.insert(path.clone()) { ids.push(p.add_file(path)) } }
+            let known: Vec<(u64, Vec<u64>)> = p.children.remove(file) ?? Vec.new<(u64, Vec<u64>)>()
+            known.push((hit, ids))
+            p.children.insert(file, known)
+        }
+        Event.Done { file, result } => { p.early.insert(file, result) }
+    }
+    while p.reported < p.order.len() && !p.output_lost {
+        let file: u64 = p.order[p.reported]
+        let .Some(result) = p.early.remove(file) else { break }
+        p.output_lost = !p.report(o, p.files[file].clone(), result)
+        p.reported = p.reported + 1u64
+        let found: Vec<(u64, Vec<u64>)> = p.children.remove(file) ?? Vec.new<(u64, Vec<u64>)>()
+        found.sort_by_key() { x => x.0 }
+        for (_, ids) in found.view_of() { for id in ids { p.order.push(id) } }
+    }
+}
+
+/// A file to analyze, extracting up to `width` hits at once.
+priv struct Job {
+    file: u64
+    source: str
+    path: str
+    width: u64
+}
+
+/// Take one job. This must never wait for more: where no thread can be started,
+/// it runs on the main thread, which hands out the jobs.
+priv fn work(state: ScanState, o: Options, jobs: std.sync.Channel<Job>, events: std.sync.Channel<Event>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.os.Libc, std.tasks.Tasks } {
+    let .Ok(job) = jobs.try_recv() else { return }
+    let result: Analysis = analyze_file(state, o, job.source, job.path, job.width, job.file, events)
+    let _ = events.send(Event.Done { file: job.file, result: result })
+}
+
+/// Analyze `p.files[0]`, and what is found in it, using up to `--threads` workers:
+/// across files when there are many, within each file when there are few.
+/// `input_path` is the real path of that file, which upstream names by its
+/// symlink in the output directory.
+priv fn analyze_all(state: ScanState, o: Options, input_path: str, mut p: Progress) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Random, std.os.Libc, std.tasks.Tasks } {
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.new<Job>(0u64)
+    defer std.sync.Channel.release(move jobs)
+    let events: std.sync.Channel<Event> = std.sync.Channel.new<Event>(0u64)
+    defer std.sync.Channel.release(move events)
+    let cores: u64 = std.tasks.Tasks.width()
+    let running: u64 = 0u64
+    let finished: u64 = 0u64
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new()
+        loop {
+            // Each worker holds a file and decoder windows in memory. A few large
+            // files gain nothing beyond four workers; many small ones do.
+            let left: u64 = p.files.len() - finished
+            let limit: u64 = if o.threads is .Some(n) { n } else if left < 64u64 && cores > 4u64 { 4u64 } else { cores }
+            while running < limit {
+                let .Some(file) = p.start_next() else { break }
+                let path: str = p.files[file].clone()
+                let source: str = if file == 0u64 { input_path.clone() } else { path.clone() }
+                let _ = jobs.send(Job { file: file, source: source, path: path, width: if left < limit { limit / left } else { 1u64 } })
+                running = running + 1u64
+                // Without -M there is only this file, and nothing to do meanwhile.
+                if o.matryoshka { tasks.push(fork { work(state, o, jobs, events) }) } else { work(state, o, jobs, events) }
+            }
+            if running == 0u64 { break }
+            let event: Event = try { events.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+            if event is Event.Done { .. } {
+                running = running - 1u64
+                finished = finished + 1u64
+            }
+            p.handle(o, move event)
+        }
+        for t in move tasks { std.tasks.Task.join_ok(move t) }
+    }
+}
+
+/// Log and display the results for one file. False if they cannot be displayed.
+priv fn Progress.report(mut p: Progress, o: Options, file_path: str, result: Analysis) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.os.Libc } {
+    let hits: [Hit] = result.hits.view_of()
+    let statuses: [HitExtraction] = result.statuses.view_of()
+    if !result.readable { eemit("error: failed to read ${result.source}\n") }
+    if o.log_file.len() > 0u64 { p.log.add(analysis_json(file_path, hits, statuses, new_ids(hits.len()).view_of())) }
+    for st in statuses {
+        if st.not_run.len() > 0u64 { eemit("error: failed to run ${st.not_run}, needed to extract to ${st.output_dir}; check that it is installed and can be run\n") }
+    }
+    if hits.len() == 0u64 { return true }
+    if !o.quiet && should_display(hits, statuses, p.reported == 0u64, o.verbose) {
+        if !emit(format_results(file_path, hits, statuses, p.width, p.color, o.extract)) { return false }
+    }
+    true
+}
 
 pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
     let timer: std.time.Timer = std.time.Timer.start()
@@ -937,11 +203,11 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
     }
     if o.entropy { return run_entropy(o) }
 
-    let input_path: str = display_file_path(o.file_name.clone())
+    let input_path: str = display_file_path(o.file_name)
     let top_path: str = input_path.clone()
     if o.extract {
-        let dir: str = display_file_path(o.directory.clone())
-        let .Some(base) = init_extraction_directory(dir, input_path.clone()) else {
+        let dir: str = display_file_path(o.directory)
+        let .Some(base) = init_extraction_directory(dir, input_path) else {
             eemit("error: failed to initialize extraction directory ${o.directory}: it is not writable or already has results for this file\n")
             return EXIT_PANIC
         }
@@ -954,56 +220,25 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
     }
 
     let state: ScanState = scan_state_new(o.include.view_of(), o.exclude.view_of(), o.search_all)
-    let log: Vec<str> = Vec.new<str>()
-    let queue: Vec<str> = Vec.new<str>()
-    queue.push(top_path)
-    let file_count: u64 = 0u64
-    while file_count < queue.len() {
-        // Everything queued so far is independent, so analyze it in parallel;
-        // results come back in queue order, which keeps output deterministic.
-        let batch: Vec<str> = queue[file_count..].to_vec()
-        let sources: Vec<str> = if file_count == 0u64 { [input_path.clone()] } else { batch.clone() }
-        let results: Vec<Analysis> = analyze_all(state, o, sources.view_of(), batch.view_of())
-        for i in 0u64..batch.len() {
-            let first: bool = file_count == 0u64
-            file_count = file_count + 1u64
-            let file_path: str = batch[i].clone()
-            let hits: [Hit] = results[i].hits.view_of()
-            let statuses: [HitExtraction] = results[i].statuses.view_of()
-            if !results[i].readable {
-                eemit("error: failed to read ${sources[i]}\n")
-            }
-            if o.log_file.len() > 0u64 {
-                log.push(analysis_json(file_path, hits, statuses, new_ids(hits.len()).view_of()))
-            }
-            for st in statuses {
-                if st.not_run.len() > 0u64 { eemit("error: failed to run ${st.not_run}, needed to extract to ${st.output_dir}: is it installed?\n") }
-            }
-            if hits.len() == 0u64 { continue }
-            if !o.quiet && should_display(hits, statuses, first, o.verbose) {
-                if !emit(format_results_with_extractions(file_path, hits, statuses, width, color, o.extract)) { return no_output(EXIT_WORKING) }
-            }
-            if o.matryoshka {
-                for st in statuses {
-                    if !st.success || st.do_not_recurse { continue }
-                    for found in get_extracted_files(st.output_dir).view_of() { queue.push(found.clone()) }
-                }
-            }
-        }
-    }
+    let progress: Progress = Progress { files: Vec.new<str>(), log: JsonLog { path: o.log_file.clone() }, width: width, color: color }
+    progress.order.push(progress.add_file(top_path))
+    analyze_all(state, o, input_path, mut progress)
+    progress.log.finish()
+    if progress.output_lost { return no_output(EXIT_WORKING) }
 
-    write_log(o, log)
     if o.extract && std.sys.Env.var("BINWALK_RM_EXTRACTION_SYMLINK") is .Some(_) {
-        let _ = try { std.sys.Fs.remove(queue[0u64].clone())? } catch { std.sys.IoError { .. } => {} }
+        try { std.sys.Fs.remove(top_path)? } catch { std.sys.IoError { .. } => eemit("error: failed to remove ${top_path}\n") }
     }
     if !o.quiet {
-        if !emit("${format_stats_line(timer.elapsed_ms(), file_count, state.signature_count, state.patterns.len())}\n") { return no_output(EXIT_WORKING) }
+        if !emit("${format_stats_line(timer.elapsed_ms(), progress.reported, state.signature_count, state.patterns.len())}\n") { return no_output(EXIT_WORKING) }
     }
     0u8
 }
 
 pub fn main() -> u8 {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.os.Libc, std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks } {
+        // A closed pipe is reported by `emit`. Tools get the default back.
+        std.sys.Process.ignore_sigpipe()
         for a in std.os.args_bytes().view_of() {
             if !std.path.OsPath.from_bytes(a.view_of()).is_valid_utf8() {
                 eemit("error: invalid UTF-8 was detected in one or more arguments\n")

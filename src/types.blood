@@ -32,10 +32,10 @@ pub struct Magic {
 
 /// Result of an extraction attempt (port of `ExtractionResult` fields
 /// that the CLI displays). `size` = total consumed size when known.
+@derive(Copy)
 pub struct ExtrResult {
     success: bool
     size: u64
-    out_dir: str
     do_not_recurse: bool
     /// Writing the output failed, which says nothing about the stream.
     write_failed: bool = false

@@ -15,16 +15,11 @@
 /// Parser also verifies the registered magic bytes at `off`.
 namespace bloodwalk
 
-priv fn linux_arm64_bytes(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
+priv const LINUX_ARM64_MAGIC: [u8; 12] = b"\x00\x00\x00\x00\x00\x00\x00\x00ARMd"
 
 pub fn sig_linux_arm64_boot_image_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("linux_arm64_boot_image", linux_arm64_bytes([
-        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
-        0x41u8, 0x52u8, 0x4du8, 0x64u8,
-    ])))
+    t.push(mk_magic("linux_arm64_boot_image", LINUX_ARM64_MAGIC.to_vec()))
     t
 }
 
@@ -34,11 +29,7 @@ pub fn sig_linux_arm64_boot_image_parse(data: [u8], off: u64) -> Option<Hit> {
     let start: u64 = off - MAGIC_OFFSET
 
     // Magic: 8 zero bytes + "ARMd" at off (image offset 48..60).
-    let magic: Vec<u8> = linux_arm64_bytes([
-        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
-        0x41u8, 0x52u8, 0x4du8, 0x64u8,
-    ])
-    if !starts_with(data, off, magic.view_of()) { return .None }
+    if !starts_with(data, off, LINUX_ARM64_MAGIC) { return .None }
 
     // Header parse requires the full 64-byte structure.
     if !has_bytes(data, start, 64u64) { return .None }

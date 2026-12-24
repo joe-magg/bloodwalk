@@ -9,17 +9,16 @@ namespace bloodwalk
 
 pub fn sig_jpeg_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("jpeg", [
-        0xFFu8, 0xD8u8, 0xFFu8, 0xE0u8, 0x00u8, 0x10u8,
-        0x4Au8, 0x46u8, 0x49u8, 0x46u8, 0x00u8].to_vec()))
+    t.push(mk_magic("jpeg", b"\xFF\xD8\xFF\xE0\x00\x10JFIF\x00".to_vec()))
     t
 }
 
 /// Port of 3.1.0 extractors/jpeg.rs get_jpeg_data_size():
 /// first FFD9 whose following byte is not 0xFF (or EOF), overlapping scan.
-priv fn jpeg_data_size(data: [u8], base: u64) -> Option<u64> {
+priv fn jpeg_data_size(input: std.ReadMap, base: u64) -> Option<u64> {
+    let data: [u8] = input.view_of()
     let from: u64 = base
-    while find_from(data, from, b"\xFF\xD9") is .Some(at) {
+    while find_input(input, from, b"\xFF\xD9") is .Some(at) {
         let end: u64 = at + 2u64
         if end >= data.len() || data[end] != 0xFFu8 { return .Some(end - base) }
         from = at + 1u64
@@ -27,8 +26,8 @@ priv fn jpeg_data_size(data: [u8], base: u64) -> Option<u64> {
     .None
 }
 
-pub fn sig_jpeg_parse(data: [u8], off: u64) -> Option<Hit> {
-    match jpeg_data_size(data, off) {
+pub fn sig_jpeg_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    match jpeg_data_size(input, off) {
         .None => .None,
         .Some(size) => .Some(Hit {
             name: "jpeg",

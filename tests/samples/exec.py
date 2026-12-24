@@ -114,6 +114,10 @@ put("pe_machines_all.bin", bytes(pm))
 
 # Header offset / DOS header rejections.
 put("pe_bad_res1.bin", pe_file(PE_STUB2, 0x14C, 64, res1=1))
+for at in range(30, 58, 2):
+    word = bytearray(pe_file(PE_STUB2, 0x14C, 64))
+    word[at] = 1
+    put(f"pe_word_{at}.bin", bytes(word))
 put("pe_bad_res14.bin", pe_file(PE_STUB2, 0x14C, 64, res14=1))
 put("pe_lfanew_past_eof.bin", pe_file(PE_STUB2, 0x14C, 1000))
 put("pe_lfanew_huge.bin", pe_file(PE_STUB2, 0x14C, 0xFFFFFFFF))

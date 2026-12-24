@@ -29,11 +29,9 @@
 /// default 0 for this parser).
 namespace bloodwalk
 
-priv fn sig_pchrom_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
-
 pub fn sig_pchrom_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("pchrom", sig_pchrom_bytes([0x5au8, 0xa5u8, 0xf0u8, 0x0fu8])))
+    t.push(mk_magic("pchrom", b"\x5a\xa5\xf0\x0f"))
     t
 }
 

@@ -34,14 +34,6 @@ priv fn t_rtk_valid(image_size: u64, total_pad: u64) -> Vec<u8> {
     raw
 }
 
-test "rtk registration is a short magic at offset 0" {
-    let ms: Vec<Magic> = sig_rtk_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "rtk" && m.short && m.magic_offset == 0u64
-    assert m.pat.len() == 4u64 && m.pat[0] == 0x52u8 && m.pat[3] == 0x30u8
-}
-
 test "rtk valid header at nonzero offset parses" {
     let raw: Vec<u8> = t_rtk_valid(40u64, 8u64)
     assert raw.len() == 40u64

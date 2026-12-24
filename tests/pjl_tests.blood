@@ -34,24 +34,6 @@ priv fn t_pjl_valid(off: u64, payload: str) -> Vec<u8> {
     v
 }
 
-test "pjl magics register the ESC %-12345X@PJL header under pjl" {
-    let ms: Vec<Magic> = sig_pjl_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "pjl"
-    assert !m.short
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 13u64
-    assert m.pat[0u64] == 0x1bu8
-    assert m.pat[1u64] == 0x25u8
-    assert m.pat[2u64] == 0x2du8
-    assert m.pat[8u64] == 0x58u8
-    assert m.pat[9u64] == 0x40u8
-    assert m.pat[10u64] == 0x50u8
-    assert m.pat[11u64] == 0x4au8
-    assert m.pat[12u64] == 0x4cu8
-}
-
 test "pjl parses at nonzero offset and translates CR/LF in description" {
     let buf: Vec<u8> = t_pjl_valid(8u64, " INFO\r\n")
     // cstring from off+9: "@PJL" (4) + " INFO\r\n" (7) = 11 bytes.

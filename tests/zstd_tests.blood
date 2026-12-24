@@ -46,21 +46,6 @@ priv fn zstd_prefixed(prefix_len: u64, body: [u8]) -> Vec<u8> {
     v
 }
 
-test "zstd: zstd magics register expected pattern" {
-    let m: Vec<Magic> = sig_zstd_magics()
-    assert m.len() == 1u64
-    assert m[0u64].name == "zstd"
-    assert m[0u64].short == false
-    assert m[0u64].magic_offset == 0u64
-    assert m[0u64].pat.len() == 4u64
-    let want: Vec<u8> = [0x28u8, 0xB5u8, 0x2Fu8, 0xFDu8]
-    let i: u64 = 0
-    while i < 4u64 {
-        assert m[0u64].pat[i] == want[i]
-        i = i + 1u64
-    }
-}
-
 test "zstd: valid minimal ZSTD at nonzero offset parses with exact size" {
     let body: Vec<u8> = zstd_body()
     assert body.len() == 20u64

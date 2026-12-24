@@ -16,11 +16,11 @@
 /// No CRC is checked. Size reported is header_size; confidence MEDIUM.
 namespace bloodwalk
 
-priv fn dlob_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
+priv const DLOB_MAGIC: [u8; 4] = b"\x5e\xa3\xa4\x17"
 
 pub fn sig_dlob_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("dlob", dlob_bytes([0x5eu8, 0xa3u8, 0xa4u8, 0x17u8])))
+    t.push(mk_magic("dlob", DLOB_MAGIC.to_vec()))
     t
 }
 
@@ -29,7 +29,7 @@ pub fn sig_dlob_parse(data: [u8], off: u64) -> Option<Hit> {
     let PART2_SIZE: u64 = 28u64
 
     if !has_bytes(data, off, PART1_SIZE) { return .None }
-    if !starts_with(data, off, dlob_bytes([0x5eu8, 0xa3u8, 0xa4u8, 0x17u8])) {
+    if !starts_with(data, off, DLOB_MAGIC) {
         return .None
     }
 

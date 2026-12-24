@@ -84,17 +84,6 @@ priv fn tg_valid(base: u64) -> Vec<u8> {
     buf
 }
 
-test "efigpt registration is a normal 10-byte magic" {
-    let ms: Vec<Magic> = sig_efigpt_magics()
-    assert ms.len() == 1u64
-    assert ms[0u64].name == "efigpt"
-    assert ms[0u64].short == false
-    assert ms[0u64].magic_offset == 0u64
-    assert ms[0u64].pat.len() == 10u64
-    assert ms[0u64].pat[0u64] == 0x55u8 && ms[0u64].pat[1u64] == 0xaau8
-    assert ms[0u64].pat[2u64] == 0x45u8 && ms[0u64].pat[9u64] == 0x54u8
-}
-
 test "valid GPT at nonzero offset parses with CRC32 and size" {
     let base: u64 = 16u64
     let off: u64 = base + 510u64

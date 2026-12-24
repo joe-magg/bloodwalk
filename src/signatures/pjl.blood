@@ -1,65 +1,27 @@
-/// pjl: port of binwalk signatures/pjl.rs
-///
-/// Magic is the 13-byte HP Printer Job Language header `\x1b%-12345X@PJL`.
-/// The Rust parser reads a NUL-terminated (or EOF-terminated) string
-/// starting 9 bytes into the match (`file_data[offset + 9..]`, i.e. at the
-/// `@PJL` bytes), decoding the bytes up to the terminator as UTF-8; invalid
-/// UTF-8 yields "" and is rejected. The hit size is that string's byte
-/// length (prefix bytes excluded). Newlines are removed and CR is replaced
-/// with a space for the description:
-///   "HP Printer Job Language data: \"<transformed text>\""
-/// Confidence is CONF_LOW. Like Rust's get_cstring, `%` expansion etc. is
-/// not performed; only \r -> " " and \n -> "" are applied.
-///
-/// The Rust extractor is None (no extraction), so there is no dry-run.
+/// HP Printer Job Language: port of binwalk signatures/pjl.rs. The text begins at
+/// the "@PJL" inside the magic and runs to the next NUL or the end of the file;
+/// the reported size is that of the text.
 namespace bloodwalk
-
-priv fn sig_pjl_magic_bytes() -> Vec<u8> {
-    let p: Vec<u8> = Vec.new<u8>()
-    p.push(0x1bu8)
-    p.push(0x25u8)
-    p.push(0x2du8)
-    p.push(0x31u8)
-    p.push(0x32u8)
-    p.push(0x33u8)
-    p.push(0x34u8)
-    p.push(0x35u8)
-    p.push(0x58u8)
-    p.push(0x40u8)
-    p.push(0x50u8)
-    p.push(0x4au8)
-    p.push(0x4cu8)
-    p
-}
 
 pub fn sig_pjl_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("pjl", sig_pjl_magic_bytes()))
+    t.push(mk_magic("pjl", b"\x1B%-12345X@PJL".to_vec()))
     t
 }
 
 pub fn sig_pjl_parse(data: [u8], off: u64) -> Option<Hit> {
-    let pjl_commands_offset: u64 = 9u64
-
-    // Redundant after the scan magic match; keeps direct calls self-contained.
-    let magic_bytes: Vec<u8> = sig_pjl_magic_bytes()
-    if !starts_with(data, off, magic_bytes.view_of()) { return .None }
-    if off > data.len() { return .None }
-    // Rust does file_data.get(offset + 9..); require that start to be in range.
-    if data.len() - off < pjl_commands_offset { return .None }
-    let cmd_start: u64 = off + pjl_commands_offset
-
-    let pjl_text: str = cstring(data, cmd_start, data.len() - cmd_start)
-    let size: u64 = pjl_text.len()
-    if size == 0u64 { return .None }
+    if !starts_with(data, off, b"\x1B%-12345X@PJL") { return .None }
+    let start: u64 = off + 9u64
+    // Empty if it is not UTF-8.
+    let pjl_text: str = cstring(data, start, data.len() - start)
+    if pjl_text.len() == 0u64 { return .None }
 
     let display_text: str = pjl_text.replace("\r", " ").replace("\n", "")
-    let description: str = "HP Printer Job Language data: \"${display_text}\""
     .Some(Hit {
         name: "pjl",
         offset: off,
-        size: size,
-        description: description,
+        size: pjl_text.len(),
+        description: "HP Printer Job Language data: \"${display_text}\"",
         confidence: CONF_LOW,
     })
 }

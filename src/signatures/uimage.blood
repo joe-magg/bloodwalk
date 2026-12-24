@@ -7,13 +7,9 @@
 /// 0. Confidence is always high.
 namespace bloodwalk
 
-priv fn uimage_bytes(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
-
 pub fn sig_uimage_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("uimage", uimage_bytes([0x27u8, 0x05u8, 0x19u8, 0x56u8])))
+    t.push(mk_magic("uimage", b"\x27\x05\x19\x56"))
     t
 }
 
@@ -139,28 +135,6 @@ priv fn uimage_image_name(v: u64) -> Option<str> {
     .None
 }
 
-/// Rust format `{:#X}`: lowercase 0x prefix, uppercase digits, "0x0" for zero.
-priv fn uimage_hex_upper(v: u64) -> str {
-    let out: str = "0x"
-    if v == 0u64 {
-        out.push("0")
-        return out
-    }
-    let digits: [u8] = std.bytes.of_str("0123456789ABCDEF")
-    let tmp: Vec<u8> = Vec.new<u8>()
-    let n: u64 = v
-    while n > 0u64 {
-        tmp.push(digits[n % 16u64])
-        n = n / 16u64
-    }
-    let i: u64 = tmp.len()
-    while i > 0u64 {
-        i = i - 1u64
-        out.push_byte(tmp[i])
-    }
-    out
-}
-
 pub fn sig_uimage_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     let data: [u8] = input.view_of()
     // 64-byte header must be present.
@@ -185,17 +159,8 @@ pub fn sig_uimage_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     let .Some(comp_name) = uimage_comp_name(comp_type.to_u64()) else { return .None }
 
     // Header CRC: crc32 of the 64-byte header with the crc field zeroed.
-    let hdr: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0
-    while i < 64u64 {
-        hdr.push(data[off + i])
-        i = i + 1u64
-    }
-    let z: u64 = 4u64
-    while z < 8u64 {
-        hdr[z] = 0u8
-        z = z + 1u64
-    }
+    let hdr: Vec<u8> = data[off..off + 64u64].to_vec()
+    for i in 4u64..8u64 { hdr[i] = 0u8 }
     if crc32(hdr.view_of(), 0u64, 64u64) != header_crc { return .None }
 
     // Extract dry-run: the data_size bytes after the 64-byte header must fit
@@ -210,7 +175,7 @@ pub fn sig_uimage_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     let created: str = epoch_str(timestamp % 4294967296u64)
 
     let desc: str = "uImage firmware image"
-    desc.push(", header size: 64 bytes, data size: ${data_size} bytes, compression: ${comp_name}, CPU: ${cpu_name}, OS: ${os_name}, image type: ${image_name}, load address: ${uimage_hex_upper(load_address)}, entry point: ${uimage_hex_upper(entry_point)}, creation time: ${created}, image name: \"${name}\"")
+    desc.push(", header size: 64 bytes, data size: ${data_size} bytes, compression: ${comp_name}, CPU: ${cpu_name}, OS: ${os_name}, image type: ${image_name}, load address: 0x${hex_upper(load_address)}, entry point: 0x${hex_upper(entry_point)}, creation time: ${created}, image name: \"${name}\"")
 
     .Some(Hit {
         name: "uimage",

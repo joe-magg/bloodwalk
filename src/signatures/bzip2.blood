@@ -1,39 +1,20 @@
-/// bzip2: port of binwalk signatures/bzip2.rs (+ extractors/bzip2.rs)
-///
-/// The Rust magic table registers nine 10-byte patterns: "BZh" + block size
-/// digit '1'..'9' + the stream/block magic "1AY&SY" (0x314159265359).
-///
-/// Validation and sizing match Rust: `bzip2_parser` dry-run decompresses the
-/// whole stream with libbzip2; on success it reports `decompressor.total_in`
-/// (compressed bytes of the first stream, trailing data ignored) and builds
-/// `"bzip2 compressed data, total size: N bytes"`. This port uses the pure
-/// Blood decoder in bzip2dec.blood in count-only mode (no output allocation,
-/// no cap) for the same dry run: full stream validation including block and
-/// combined CRC32 checks and exact consumed-byte accounting.
+/// bzip2: port of binwalk signatures/bzip2.rs. The magic includes the header of
+/// the first block; the stream is then decoded in full, output discarded, to
+/// validate it and to learn its compressed size.
 namespace bloodwalk
-
-priv fn bzip2_bytes_of(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
 
 pub fn sig_bzip2_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("bzip2", bzip2_bytes_of([0x42u8, 0x5Au8, 0x68u8, 0x39u8, 0x31u8, 0x41u8, 0x59u8, 0x26u8, 0x53u8, 0x59u8])))
-    t.push(mk_magic("bzip2", bzip2_bytes_of([0x42u8, 0x5Au8, 0x68u8, 0x38u8, 0x31u8, 0x41u8, 0x59u8, 0x26u8, 0x53u8, 0x59u8])))
-    t.push(mk_magic("bzip2", bzip2_bytes_of([0x42u8, 0x5Au8, 0x68u8, 0x37u8, 0x31u8, 0x41u8, 0x59u8, 0x26u8, 0x53u8, 0x59u8])))
-    t.push(mk_magic("bzip2", bzip2_bytes_of([0x42u8, 0x5Au8, 0x68u8, 0x36u8, 0x31u8, 0x41u8, 0x59u8, 0x26u8, 0x53u8, 0x59u8])))
-    t.push(mk_magic("bzip2", bzip2_bytes_of([0x42u8, 0x5Au8, 0x68u8, 0x35u8, 0x31u8, 0x41u8, 0x59u8, 0x26u8, 0x53u8, 0x59u8])))
-    t.push(mk_magic("bzip2", bzip2_bytes_of([0x42u8, 0x5Au8, 0x68u8, 0x34u8, 0x31u8, 0x41u8, 0x59u8, 0x26u8, 0x53u8, 0x59u8])))
-    t.push(mk_magic("bzip2", bzip2_bytes_of([0x42u8, 0x5Au8, 0x68u8, 0x33u8, 0x31u8, 0x41u8, 0x59u8, 0x26u8, 0x53u8, 0x59u8])))
-    t.push(mk_magic("bzip2", bzip2_bytes_of([0x42u8, 0x5Au8, 0x68u8, 0x32u8, 0x31u8, 0x41u8, 0x59u8, 0x26u8, 0x53u8, 0x59u8])))
-    t.push(mk_magic("bzip2", bzip2_bytes_of([0x42u8, 0x5Au8, 0x68u8, 0x31u8, 0x31u8, 0x41u8, 0x59u8, 0x26u8, 0x53u8, 0x59u8])))
+    for level in b"987654321" {
+        let pat: Vec<u8> = b"BZh01AY&SY".to_vec()
+        pat[3] = level
+        t.push(mk_magic("bzip2", pat))
+    }
     t
 }
 
 pub fn sig_bzip2_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
-    let data: [u8] = input.view_of()
-    let (ok, consumed, out_len) = bzip2_decompress_count(input, off, 18446744073709551615u64)
-    let _ = out_len
+    let (ok, consumed, _out_len) = bzip2_decompress_count(input, off)
     if !ok { return .None }
     .Some(sig_bzip2_hit(off, consumed))
 }

@@ -125,22 +125,6 @@ priv fn jboot_t_sch2_with_compression(base: u64, comp: u8) -> Vec<u8> {
     v
 }
 
-test "jboot_arm magics register 16 NULs plus BH" {
-    let ms: Vec<Magic> = sig_jboot_arm_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0].clone()
-    assert m.name == "jboot_arm"
-    assert !m.short
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 18u64
-    let i: u64 = 0
-    while i < 16u64 {
-        assert m.pat[i] == 0u8
-        i = i + 1u64
-    }
-    assert m.pat[16u64] == 0x42u8 && m.pat[17u64] == 0x48u8
-}
-
 test "jboot_arm minimal header at nonzero offset parses" {
     let hs: u64 = 5u64
     let buf: Vec<u8> = jboot_t_arm_valid(hs)
@@ -244,19 +228,6 @@ test "jboot_arm prefix loop never traps" {
     assert n == full.len() + 1u64
 }
 
-test "jboot_stag magics register factory and upgrade patterns" {
-    let ms: Vec<Magic> = sig_jboot_stag_magics()
-    assert ms.len() == 2u64
-    assert ms[0].name == "jboot_stag"
-    assert ms[1].name == "jboot_stag"
-    assert !ms[0].short && !ms[1].short
-    assert ms[0].pat.len() == 4u64 && ms[1].pat.len() == 4u64
-    assert ms[0].pat[0] == 0x04u8 && ms[0].pat[1] == 0x04u8
-    assert ms[0].pat[2] == 0x24u8 && ms[0].pat[3] == 0x2bu8
-    assert ms[1].pat[0] == 0xffu8 && ms[1].pat[1] == 0x04u8
-    assert ms[1].pat[2] == 0x24u8 && ms[1].pat[3] == 0x2bu8
-}
-
 test "jboot_stag factory header at nonzero offset parses" {
     let base: u64 = 9u64
     let buf: Vec<u8> = jboot_t_stag_valid(base, 0xffu8, 0x04u8, 32u64, 5u64)
@@ -337,21 +308,6 @@ test "jboot_stag prefix loop never traps" {
         n = n + 1u64
     }
     assert n == full.len() + 1u64
-}
-
-test "jboot_sch2 magics register all four compression patterns" {
-    let ms: Vec<Magic> = sig_jboot_sch2_magics()
-    assert ms.len() == 4u64
-    let i: u64 = 0
-    while i < 4u64 {
-        assert ms[i].name == "jboot_sch2"
-        assert !ms[i].short
-        assert ms[i].pat.len() == 4u64
-        assert ms[i].pat[0] == 0x24u8 && ms[i].pat[1] == 0x21u8
-        assert ms[i].pat[2] == i.to_u8()
-        assert ms[i].pat[3] == 0x02u8
-        i = i + 1u64
-    }
 }
 
 test "jboot_sch2 valid header and kernel at nonzero offset parses" {

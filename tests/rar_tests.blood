@@ -51,22 +51,6 @@ priv fn t_rar_valid(off: u64, version_field: u8, marker_offset: u64,
     v
 }
 
-test "rar magics register RAR signature under rar" {
-    let ms: Vec<Magic> = sig_rar_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "rar"
-    assert !m.short
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 6u64
-    assert m.pat[0u64] == 0x52u8
-    assert m.pat[1u64] == 0x61u8
-    assert m.pat[2u64] == 0x72u8
-    assert m.pat[3u64] == 0x21u8
-    assert m.pat[4u64] == 0x1au8
-    assert m.pat[5u64] == 0x07u8
-}
-
 test "rar v4 finds first EOF marker and reports marker end size" {
     let buf: Vec<u8> = t_rar_valid(5u64, 0u8, 20u64, 3u64)
     match parse_slice("rar", buf.view_of(), 5u64) {

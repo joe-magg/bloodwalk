@@ -12,12 +12,10 @@
 /// - Confidence: CONFIDENCE_MEDIUM -> CONF_MED.
 namespace bloodwalk
 
-priv fn bytes_of(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
-
 /// ELF files start with these bytes.
 pub fn sig_elf_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("elf", bytes_of([0x7fu8, 0x45u8, 0x4cu8, 0x46u8])))
+    t.push(mk_magic("elf", b"\x7f\x45\x4c\x46"))
     t
 }
 

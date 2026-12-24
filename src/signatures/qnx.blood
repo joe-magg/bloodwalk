@@ -18,22 +18,16 @@
 /// Confidence is LOW (default in Rust).
 namespace bloodwalk
 
-priv fn qnx_bytes_of(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
-
-priv fn qnx_ifs_magic_bytes() -> Vec<u8> {
-    qnx_bytes_of([0xebu8, 0x7eu8, 0xffu8, 0x00u8, 0x01u8, 0x00u8])
-}
+priv const QNX_IFS_MAGIC: [u8; 6] = b"\xeb\x7e\xff\x00\x01\x00"
 
 pub fn sig_qnx_ifs_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("qnx_ifs", qnx_ifs_magic_bytes()))
+    t.push(mk_magic("qnx_ifs", QNX_IFS_MAGIC.to_vec()))
     t
 }
 
 pub fn sig_qnx_ifs_parse(data: [u8], off: u64) -> Option<Hit> {
-    if !starts_with(data, off, qnx_ifs_magic_bytes()) { return .None }
+    if !starts_with(data, off, QNX_IFS_MAGIC) { return .None }
     // Header layout (including magic/version) is 64 bytes.
     if !has_bytes(data, off, 64u64) { return .None }
 

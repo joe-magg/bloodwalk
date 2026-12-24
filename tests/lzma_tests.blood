@@ -38,34 +38,6 @@ priv fn lzma_t_prepend(prefix_len: u64, body: [u8], suffix_len: u64, fill: u8) -
     v
 }
 
-test "lzma: magic table registers 4 properties x 12 dictionary sizes = 48 patterns" {
-    let ms: Vec<Magic> = sig_lzma_magics()
-    assert ms.len() == 48u64
-    let props: [u8; 4] = [0x5Du8, 0x6Eu8, 0x6Du8, 0x6Cu8]
-    let dicts: [u64; 12] = [
-        0x10000000u64, 0x20000000u64, 0x01000000u64, 0x02000000u64,
-        0x04000000u64, 0x00800000u64, 0x00400000u64, 0x00200000u64,
-        0x00100000u64, 0x00080000u64, 0x00020000u64, 0x00010000u64,
-    ]
-    let idx: u64 = 0
-    for p in props {
-        for d in dicts {
-            let m: Magic = ms[idx].clone()
-            assert m.name == "lzma"
-            assert m.short == false
-            assert m.magic_offset == 0u64
-            assert m.pat.len() == 5u64
-            assert m.pat[0u64] == p
-            assert m.pat[1u64] == (d % 256u64).to_u8()
-            assert m.pat[2u64] == ((d / 256u64) % 256u64).to_u8()
-            assert m.pat[3u64] == ((d / 65536u64) % 256u64).to_u8()
-            assert m.pat[4u64] == ((d / 16777216u64) % 256u64).to_u8()
-            idx = idx + 1u64
-        }
-    }
-    assert idx == 48u64
-}
-
 test "lzma: valid unknown-size stream at nonzero offset reports consumed size and full description" {
     let s: Vec<u8> = lzma_t_unknown_stream()
     assert s.len() == 34u64

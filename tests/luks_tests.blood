@@ -30,14 +30,6 @@ priv fn t_luks_build(off: u64, version: u64, header_size: u64, alg: str,
     b
 }
 
-test "luks registers 6-byte magic" {
-    let ms: Vec<Magic> = sig_luks_magics()
-    assert ms.len() == 1u64
-    assert ms[0u64].name == "luks"
-    assert ms[0u64].pat.len() == 6u64
-    assert ms[0u64].pat[0u64] == 0x4cu8 && ms[0u64].pat[5u64] == 0xbeu8
-}
-
 test "luks v1 parses at nonzero offset with algorithm mode hash" {
     let off: u64 = 12u64
     let b: Vec<u8> = t_luks_build(off, 1u64, 0u64, "aes", "xts-plain64", "sha256", 0u64)

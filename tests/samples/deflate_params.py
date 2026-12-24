@@ -10,8 +10,8 @@ import bz2, os, random, sys, zlib
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 r = random.Random(5)
-here = os.path.dirname(os.path.abspath(__file__))
-text = open(os.path.join(here, "archive.py"), "rb").read() * 6
+words = [r.randbytes(r.randrange(1, 9)).hex().encode() for _ in range(900)]
+text = b" ".join(r.choice(words) for _ in range(2200)) * 6
 
 
 def block(n):

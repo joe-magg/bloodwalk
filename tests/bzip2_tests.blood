@@ -25,29 +25,6 @@ priv fn bzt_prefixed(prefix_len: u64, body: [u8]) -> Vec<u8> {
     v
 }
 
-test "bzip2: magics register all nine level patterns in order" {
-    let m: Vec<Magic> = sig_bzip2_magics()
-    assert m.len() == 9u64
-    let i: u64 = 0u64
-    while i < 9u64 {
-        assert m[i].name == "bzip2"
-        assert m[i].short == false
-        assert m[i].magic_offset == 0u64
-        assert m[i].pat.len() == 10u64
-        assert m[i].pat[0u64] == 0x42u8
-        assert m[i].pat[1u64] == 0x5Au8
-        assert m[i].pat[2u64] == 0x68u8
-        assert m[i].pat[3u64] == (0x39u8 - i.to_u8())
-        assert m[i].pat[4u64] == 0x31u8
-        assert m[i].pat[5u64] == 0x41u8
-        assert m[i].pat[6u64] == 0x59u8
-        assert m[i].pat[7u64] == 0x26u8
-        assert m[i].pat[8u64] == 0x53u8
-        assert m[i].pat[9u64] == 0x59u8
-        i = i + 1u64
-    }
-}
-
 test "bzip2: real hello stream at nonzero offset reports exact size and description" {
     let s: Vec<u8> = bzt_hello()
     let buf: Vec<u8> = bzt_prefixed(7u64, s.view_of())

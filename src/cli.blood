@@ -92,7 +92,8 @@ pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
         }
         if a == "--" { only_files = true; continue }
 
-        // Split into option names plus the value attached to the last one.
+        // Split into option names plus the value attached to the last one, as in
+        // `--log=F` or `-eCout`.
         let names: Vec<str> = Vec.new<str>()
         let attached: Option<str> = .None
         if a.starts_with("--") {
@@ -137,12 +138,12 @@ pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
                     },
                 }
                 if values.len() == 0u64 { return .Err("error: a value is required for '--${name}' but none was supplied") }
-            } else if attached is .Some(_) {
+            } else if attached is .Some(_) && a.starts_with("--") {
                 return .Err("error: unexpected value for '--${name}'")
             }
             let problem: str = apply_option(mut o, name, values.view_of())
             if problem.len() > 0u64 { return .Err(problem) }
-            if seen.contains(name) { return .Err("error: the argument '--${name}' cannot be used multiple times") }
+            if seen.contains(name) && !takes_many(name) { return .Err("error: the argument '--${name}' cannot be used multiple times") }
             seen.insert(name.clone())
         }
     }

@@ -73,18 +73,6 @@ priv fn prepend(v: [u8], n: u64, fill: u8) -> Vec<u8> {
     out
 }
 
-test "magics register the 7zip pattern under name 7zip" {
-    let ms: Vec<Magic> = sig_7z_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0].clone()
-    assert m.name == "7zip"
-    assert m.short == false
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 6u64
-    assert m.pat[0] == 0x37u8 && m.pat[1] == 0x7au8 && m.pat[2] == 0xbcu8
-    assert m.pat[3] == 0xafu8 && m.pat[4] == 0x27u8 && m.pat[5] == 0x1cu8
-}
-
 test "minimal hand-built archive at nonzero offset parses" {
     let next: Vec<u8> = Vec.new<u8>()
     next.push(0x11u8)

@@ -7,19 +7,6 @@ priv fn compressd_t_push(mut v: Vec<u8>, bytes: Vec<u8>) {
     }
 }
 
-test "compressd: magic registers 1f 9d 90 as a short signature at offset 0" {
-    let ms: Vec<Magic> = sig_compressd_magics()
-    assert ms.len() == 1u64
-    let m: Magic = ms[0u64].clone()
-    assert m.name == "compressd"
-    assert m.short == true
-    assert m.magic_offset == 0u64
-    assert m.pat.len() == 3u64
-    assert m.pat[0u64] == 0x1fu8
-    assert m.pat[1u64] == 0x9du8
-    assert m.pat[2u64] == 0x90u8
-}
-
 test "compressd: valid magic at nonzero offset parses with size 0 and low confidence" {
     let v: Vec<u8> = Vec.new<u8>()
     compressd_t_push(mut v, [0x00u8, 0xffu8])

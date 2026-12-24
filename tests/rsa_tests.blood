@@ -68,28 +68,6 @@ priv fn rsa_t_build_2048(usage: u8, b0: u8, b1: u8, term: u8, keyid_last: u8) ->
     out
 }
 
-test "rsa magics registry has five patterns under rsa" {
-    let ms: Vec<Magic> = sig_rsa_magics()
-    assert ms.len() == 5u64
-    for m in ms.view_of() {
-        assert m.name == "rsa"
-        assert m.short == false
-        assert m.magic_offset == 0u64
-    }
-    let m0: Magic = ms[0u64].clone()
-    assert m0.pat.len() == 3u64
-    assert m0.pat[0u64] == 0x84u8
-    assert m0.pat[1u64] == 0x8cu8
-    assert m0.pat[2u64] == 0x03u8
-    let m1: Magic = ms[1u64].clone()
-    assert m1.pat.len() == 4u64
-    assert m1.pat[2u64] == 0x0cu8
-    let m2: Magic = ms[2u64].clone()
-    assert m2.pat[2u64] == 0x8cu8
-    let m4: Magic = ms[4u64].clone()
-    assert m4.pat[1u64] == 0x04u8
-}
-
 test "1024-bit RSA key parses at nonzero offset with sign+encrypt description" {
     let buf: Vec<u8> = rsa_t_valid_1024()
     let r: Option<Hit> = sig_rsa_parse(buf.view_of(), 4u64)

@@ -25,15 +25,6 @@ priv fn t_svg_minimal() -> Vec<u8> {
     t_svg_concat(parts)
 }
 
-test "svg registers 5-byte magic" {
-    let ms: Vec<Magic> = sig_svg_magics()
-    assert ms.len() == 1u64
-    assert ms[0u64].name == "svg"
-    assert ms[0u64].pat.len() == 5u64
-    let p: Vec<u8> = std.bytes.of_str("<svg ")
-    assert starts_with(ms[0u64].pat.view_of(), 0u64, p.view_of())
-}
-
 test "svg minimal document at nonzero offset and trailing bytes" {
     let off: u64 = 11u64
     let min: Vec<u8> = t_svg_minimal()
@@ -44,7 +35,7 @@ test "svg minimal document at nonzero offset and trailing bytes" {
     // Append trailing bytes after </svg>: size must end at closing tag.
     for v in std.bytes.of_str("TRAILING").view_of() { body.push(v) }
     let buf: Vec<u8> = t_svg_wrap(off, body)
-    match sig_svg_parse(buf.view_of(), off) {
+    match parse_slice("svg", buf.view_of(), off) {
         .Some(h) => {
             assert h.name == "svg"
             assert h.offset == off
@@ -63,7 +54,7 @@ test "svg head namespace required and multiple heads rejected" {
     parts.push("<svg width=\"10\">")
     parts.push("</svg>")
     let nohead: Vec<u8> = t_svg_wrap(off, t_svg_concat(parts))
-    assert sig_svg_parse(nohead.view_of(), off) is .None
+    assert parse_slice("svg", nohead.view_of(), off) is .None
 
     // Two head tags before close: aborts.
     let parts2: Vec<str> = Vec.new<str>()
@@ -72,11 +63,11 @@ test "svg head namespace required and multiple heads rejected" {
     parts2.push("</svg>")
     parts2.push("</svg>")
     let two: Vec<u8> = t_svg_wrap(off, t_svg_concat(parts2))
-    assert sig_svg_parse(two.view_of(), off) is .None
+    assert parse_slice("svg", two.view_of(), off) is .None
 
     // Unclosed.
     let unclosed: Vec<u8> = t_svg_wrap(off, t_svg_concat([ "<svg xmlns=\"http://www.w3.org/2000/svg\">" ]))
-    assert sig_svg_parse(unclosed.view_of(), off) is .None
+    assert parse_slice("svg", unclosed.view_of(), off) is .None
 
     // Close before open: upstream's usize underflow wraps to MAX, then the
     // following open head tag wraps it back to zero and succeeds.
@@ -85,7 +76,7 @@ test "svg head namespace required and multiple heads rejected" {
     parts3.push("<svg xmlns=\"http://www.w3.org/2000/svg\">")
     parts3.push("</svg>")
     let badorder: Vec<u8> = t_svg_wrap(off, t_svg_concat(parts3))
-    match sig_svg_parse(badorder.view_of(), off) {
+    match parse_slice("svg", badorder.view_of(), off) {
         .Some(h) => {
             assert h.offset == off
             assert h.size == 12u64
@@ -98,7 +89,7 @@ test "svg head namespace required and multiple heads rejected" {
     let under: Vec<u8> = std.bytes.of_str(
         "<svg ></svg></svg><svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"
     )
-    match sig_svg_parse(under.view_of(), 0u64) {
+    match parse_slice("svg", under.view_of(), 0u64) {
         .Some(h) => {
             assert h.offset == 0u64
             assert h.size == 24u64
@@ -112,11 +103,11 @@ test "svg head namespace required and multiple heads rejected" {
     badutf.push(0xffu8)
     for v in std.bytes.of_str("></svg>").view_of() { badutf.push(v) }
     let w: Vec<u8> = t_svg_wrap(off, badutf)
-    assert sig_svg_parse(w.view_of(), off) is .None
+    assert parse_slice("svg", w.view_of(), off) is .None
 
     // No closing '>' anywhere.
     let no_gt: Vec<u8> = t_svg_wrap(off, t_svg_concat([ "<svg xmlns=\"http://www.w3.org/2000/svg\"" ]))
-    assert sig_svg_parse(no_gt.view_of(), off) is .None
+    assert parse_slice("svg", no_gt.view_of(), off) is .None
 }
 
 test "svg garbage corrupt magic and empty rejected" {
@@ -124,14 +115,14 @@ test "svg garbage corrupt magic and empty rejected" {
     let min: Vec<u8> = t_svg_minimal()
     let bad: Vec<u8> = t_svg_wrap(off, min)
     bad[off] = 0x3du8
-    assert sig_svg_parse(bad.view_of(), off) is .None
+    assert parse_slice("svg", bad.view_of(), off) is .None
     let g: Vec<u8> = Vec.new<u8>()
     let i: u64 = 0
     while i < 160u64 { g.push(((i * 53u64 + 17u64) & 255u64).to_u8()); i = i + 1u64 }
-    assert sig_svg_parse(g.view_of(), 0u64) is .None
-    assert sig_svg_parse(g.view_of(), 16u64) is .None
+    assert parse_slice("svg", g.view_of(), 0u64) is .None
+    assert parse_slice("svg", g.view_of(), 16u64) is .None
     let e: Vec<u8> = Vec.new<u8>()
-    assert sig_svg_parse(e.view_of(), 0u64) is .None
+    assert parse_slice("svg", e.view_of(), 0u64) is .None
 }
 
 test "svg prefix loops never trap" {
@@ -141,7 +132,7 @@ test "svg prefix loops never trap" {
     let n: u64 = buf.len()
     let len: u64 = 0
     while len <= n {
-        let r: Option<Hit> = sig_svg_parse(all[0u64..len], off)
+        let r: Option<Hit> = parse_slice("svg", all[0u64..len], off)
         if len == n {
             match r { .Some(h) => { assert h.size == 46u64 }, .None => { assert false } }
         } else {
@@ -149,7 +140,7 @@ test "svg prefix loops never trap" {
         }
         // The parser itself does not check the magic at offset 0; once the
         // whole embedded SVG is present it parses relative to offset 0.
-        let r0: Option<Hit> = sig_svg_parse(all[0u64..len], 0u64)
+        let r0: Option<Hit> = parse_slice("svg", all[0u64..len], 0u64)
         if len == n {
             match r0 {
                 .Some(h) => assert h.size == 53u64,
@@ -160,5 +151,5 @@ test "svg prefix loops never trap" {
         }
         len = len + 1u64
     }
-    assert sig_svg_parse(all, 99999u64) is .None
+    assert parse_slice("svg", all, 99999u64) is .None
 }

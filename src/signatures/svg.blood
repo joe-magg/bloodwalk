@@ -1,78 +1,47 @@
-/// svg: port of binwalk 3.1.0 signatures/svg.rs (+ structures/svg.rs and the
-/// extractor dry-run in extractors/svg.rs).
+/// svg: port of binwalk 3.1.0 signatures/svg.rs (+ structures/svg.rs).
 ///
-/// The parser scans all overlapping occurrences of "<svg " and "</svg>" from
-/// the match offset. Each occurrence is parsed by reading through the first
-/// '>' (the entire tag prefix must be valid UTF-8). The tag is:
-///   - open if its text starts with "<svg ",
-///   - close if it starts with "</svg>",
-///   - head if its text contains xmlns="http://www.w3.org/2000/svg".
-/// Success requires exactly one head tag and all open tags closed, at which
-/// point total size = relative offset of the current match + 6 (the '</svg>'
-/// length). More than one head tag or a tag parse error aborts the scan.
-/// The parser does not re-check the magic bytes; the signature matcher does.
-///
-/// Upstream decrements a usize on every close tag without checking for zero;
-/// in release builds an underflow wraps to usize::MAX. A signed counter gives
-/// the same zero checks (and the same success after one following open tag)
-/// for any finite input without risking a trap.
+/// Walks the "<svg " and "</svg>" tags from the match on, each up to its first
+/// '>', until every open one is closed. Exactly one, the head, must name the SVG
+/// namespace.
 namespace bloodwalk
-
-priv fn svg_open_pat() -> Vec<u8> {
-    [0x3cu8, 0x73u8, 0x76u8, 0x67u8, 0x20u8].to_vec()
-}
-
-priv fn svg_close_pat() -> Vec<u8> {
-    [0x3cu8, 0x2fu8, 0x73u8, 0x76u8, 0x67u8, 0x3eu8].to_vec()
-}
 
 pub fn sig_svg_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("svg", svg_open_pat()))
+    t.push(mk_magic("svg", b"<svg ".to_vec()))
     t
 }
 
-pub fn sig_svg_parse(data: [u8], off: u64) -> Option<Hit> {
-    if off > data.len() { return .None }
-
-    let close_pat: Vec<u8> = svg_close_pat()
-    let head_magic: str = "xmlns=\"http://www.w3.org/2000/svg\""
-
-    let head_tag_count: u64 = 0
+pub fn sig_svg_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
+    let found_head: bool = false
+    // Signed: upstream's count wraps below zero and back, with the same outcome.
     let unclosed: i64 = 0
-    let next_open: u64 = find_from(data, off, svg_open_pat().view_of()) ?? data.len()
-    let next_close: u64 = find_from(data, off, close_pat.view_of()) ?? data.len()
-    while next_open < data.len() || next_close < data.len() {
-        let abs: u64 = if next_open < next_close { next_open } else { next_close }
-        if abs == next_open {
-            next_open = find_from(data, abs + 1u64, svg_open_pat().view_of()) ?? data.len()
-        } else {
-            next_close = find_from(data, abs + 1u64, close_pat.view_of()) ?? data.len()
-        }
+    // One search for what both tags share, so that neither is looked for far
+    // beyond the other.
+    let from: u64 = off
+    while find_input(input, from, b"svg") is .Some(name) {
+        from = name + 3u64
+        let is_open: bool = name > off && starts_with(data, name - 1u64, b"<svg ")
+        let is_close: bool = name > off + 1u64 && starts_with(data, name - 2u64, b"</svg>")
+        if !is_open && !is_close { continue }
 
-        // parse_svg_tag on data[abs..]: find first '>' and validate prefix.
-        let gt: u64 = std.bytes.find_byte(data, abs, data.len(), 0x3Eu8)
-        if gt == data.len() { return .None }
-        let tag_string: str = try {
-            std.text.from_utf8_slice(data[abs..gt + 1u64])?
-        } catch {
-            std.Malformed { .. } => return .None,
-        }
-        let is_open: bool = tag_string.starts_with("<svg ")
-        let is_close: bool = tag_string.starts_with("</svg>")
-        let is_head: bool = tag_string.contains(head_magic)
+        let tag: u64 = if is_open { name - 1u64 } else { name - 2u64 }
+        let .Some(end) = find_input(input, tag, b">") else { return .None }
+        let text: [u8] = data[tag..end]
+        try { std.bytes.validate_utf8(text)? } catch { std.Malformed { .. } => return .None }
 
-        if is_head { head_tag_count = head_tag_count + 1u64 }
-        if is_open { unclosed = unclosed + 1 }
-        if is_close { unclosed = unclosed - 1 }
-        if head_tag_count > 1u64 { return .None }
-        if head_tag_count == 1u64 && unclosed == 0 {
-            let total_size: u64 = abs - off + 6u64
+        if find_from(text, 0u64, b"xmlns=\"http://www.w3.org/2000/svg\"") is .Some(_) {
+            if found_head { return .None }
+            found_head = true
+        }
+        unclosed = if is_open { unclosed + 1i64 } else { unclosed - 1i64 }
+        if found_head && unclosed == 0i64 {
+            let size: u64 = tag - off + 6u64
             return .Some(Hit {
                 name: "svg",
                 offset: off,
-                size: total_size,
-                description: "SVG image, total size: ${total_size} bytes",
+                size: size,
+                description: "SVG image, total size: ${size} bytes",
                 confidence: CONF_MED,
                 declined: off == 0u64,
             })

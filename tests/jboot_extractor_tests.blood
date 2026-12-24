@@ -34,23 +34,11 @@ priv fn jbx_sch2_valid(base: u64, tail: u64) -> Vec<u8> {
     v
 }
 
-test "ext_jboot_sch2 dry-run validates and writes nothing" {
+test "ext_jboot_sch2 writes kernel.bin after 40-byte header" {
     provide { std.sys.MemFs } {
         let base: u64 = 7u64
         let buf: Vec<u8> = jbx_sch2_valid(base, 4u64)
-        let r: ExtrResult = ext_jboot_sch2(buf.view_of(), base, 56u64, "/out", true)
-        assert r.success
-        assert r.size == 56u64
-        assert r.out_dir == "/out"
-        assert !(std.sys.Fs.exists("/out/kernel.bin")?)
-    }
-}
-
-test "ext_jboot_sch2 dry=false writes kernel.bin after 40-byte header" {
-    provide { std.sys.MemFs } {
-        let base: u64 = 7u64
-        let buf: Vec<u8> = jbx_sch2_valid(base, 4u64)
-        let r: ExtrResult = ext_jboot_sch2(buf.view_of(), base, 56u64, "/out", false)
+        let r: ExtrResult = extract_bytes("jboot_sch2", buf.view_of(), base, "/out")
         assert r.success
         assert r.size == 56u64
         let data: Vec<u8> = std.sys.Fs.read("/out/kernel.bin")?
@@ -65,6 +53,6 @@ test "ext_jboot_sch2 rejects invalid header" {
         let base: u64 = 7u64
         let sch2: Vec<u8> = jbx_sch2_valid(base, 4u64)
         sch2[base + 32u64] = sch2[base + 32u64] ^ 1u8
-        assert !ext_jboot_sch2(sch2.view_of(), base, 56u64, "/out", true).success
+        assert !extract_bytes("jboot_sch2", sch2.view_of(), base, "/out").success
     }
 }

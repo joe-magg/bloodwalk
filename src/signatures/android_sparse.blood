@@ -34,15 +34,11 @@
 /// size: N, block size: N, chunk count: N, total size: N bytes`.
 namespace bloodwalk
 
-priv fn android_sparse_bytes(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
+priv const ANDROID_SPARSE_MAGIC: [u8; 4] = b"\x3a\xff\x26\xed"
 
 pub fn sig_android_sparse_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("android_sparse", android_sparse_bytes([
-        0x3Au8, 0xFFu8, 0x26u8, 0xEDu8
-    ])))
+    t.push(mk_magic("android_sparse", ANDROID_SPARSE_MAGIC.to_vec()))
     t
 }
 
@@ -54,18 +50,9 @@ priv const ANDROID_SPARSE_CHUNK_TYPE_DONT_CARE: u64 = 0xCAC3u64
 priv const ANDROID_SPARSE_CHUNK_TYPE_CRC: u64 = 0xCAC4u64
 
 pub fn sig_android_sparse_parse(data: [u8], off: u64) -> Option<Hit> {
-    let HEADER_SIZE: u64 = ANDROID_SPARSE_HEADER_SIZE
-    let CHUNK_HEADER_SIZE: u64 = ANDROID_SPARSE_CHUNK_HEADER_SIZE
-    let CHUNK_TYPE_RAW: u64 = ANDROID_SPARSE_CHUNK_TYPE_RAW
-    let CHUNK_TYPE_FILL: u64 = ANDROID_SPARSE_CHUNK_TYPE_FILL
-    let CHUNK_TYPE_DONT_CARE: u64 = ANDROID_SPARSE_CHUNK_TYPE_DONT_CARE
-    let CHUNK_TYPE_CRC: u64 = ANDROID_SPARSE_CHUNK_TYPE_CRC
-
     // parse_android_sparse_header: 28-byte fixed header.
-    if !has_bytes(data, off, HEADER_SIZE) { return .None }
-    if !starts_with(data, off, android_sparse_bytes([
-        0x3Au8, 0xFFu8, 0x26u8, 0xEDu8
-    ])) {
+    if !has_bytes(data, off, ANDROID_SPARSE_HEADER_SIZE) { return .None }
+    if !starts_with(data, off, ANDROID_SPARSE_MAGIC) {
         return .None
     }
     let .Some(major_version) = get_u16le(data, off + 4u64) else { return .None }
@@ -73,12 +60,10 @@ pub fn sig_android_sparse_parse(data: [u8], off: u64) -> Option<Hit> {
     let .Some(header_size) = get_u16le(data, off + 8u64) else { return .None }
     let .Some(chunk_header_size) = get_u16le(data, off + 10u64) else { return .None }
     let .Some(block_size) = get_u32le(data, off + 12u64) else { return .None }
-    let .Some(block_count) = get_u32le(data, off + 16u64) else { return .None }
     let .Some(chunk_count) = get_u32le(data, off + 20u64) else { return .None }
-    let _unchecked_blocks: u64 = block_count
 
     if major_version != 1u64 || minor_version != 0u64 { return .None }
-    if header_size != HEADER_SIZE || chunk_header_size != CHUNK_HEADER_SIZE { return .None }
+    if header_size != ANDROID_SPARSE_HEADER_SIZE || chunk_header_size != ANDROID_SPARSE_CHUNK_HEADER_SIZE { return .None }
     if block_size % 4u64 != 0u64 { return .None }
 
     // extract_android_sparse dry-run: header-only chunk walk.
@@ -86,7 +71,7 @@ pub fn sig_android_sparse_parse(data: [u8], off: u64) -> Option<Hit> {
     let processed_chunk_count: u64 = 0u64
     let have_last: bool = false
     let last_chunk_offset: u64 = 0u64
-    let next_chunk_offset: u64 = off + HEADER_SIZE
+    let next_chunk_offset: u64 = off + ANDROID_SPARSE_HEADER_SIZE
 
     loop {
         // Rust is_offset_safe: previous < next and next < available_data.
@@ -94,18 +79,16 @@ pub fn sig_android_sparse_parse(data: [u8], off: u64) -> Option<Hit> {
         if next_chunk_offset >= available_data { break }
 
         // parse_android_sparse_chunk_header: needs 12 bytes at next_chunk_offset.
-        if !has_bytes(data, next_chunk_offset, CHUNK_HEADER_SIZE) { break }
+        if !has_bytes(data, next_chunk_offset, ANDROID_SPARSE_CHUNK_HEADER_SIZE) { break }
         let .Some(chunk_type) = get_u16le(data, next_chunk_offset) else { break }
         let .Some(reserved) = get_u16le(data, next_chunk_offset + 2u64) else { break }
-        let .Some(chunk_blocks) = get_u32le(data, next_chunk_offset + 4u64) else { break }
         let .Some(chunk_total_size) = get_u32le(data, next_chunk_offset + 8u64) else { break }
-        let _unchecked_chunk_blocks: u64 = chunk_blocks
 
         if reserved != 0u64 { break }
-        let is_raw: bool = chunk_type == CHUNK_TYPE_RAW
-        let is_fill: bool = chunk_type == CHUNK_TYPE_FILL
-        let is_dont_care: bool = chunk_type == CHUNK_TYPE_DONT_CARE
-        let is_crc: bool = chunk_type == CHUNK_TYPE_CRC
+        let is_raw: bool = chunk_type == ANDROID_SPARSE_CHUNK_TYPE_RAW
+        let is_fill: bool = chunk_type == ANDROID_SPARSE_CHUNK_TYPE_FILL
+        let is_dont_care: bool = chunk_type == ANDROID_SPARSE_CHUNK_TYPE_DONT_CARE
+        let is_crc: bool = chunk_type == ANDROID_SPARSE_CHUNK_TYPE_CRC
         if !(is_raw || is_fill || is_dont_care || is_crc) { break }
 
         processed_chunk_count = processed_chunk_count + 1u64

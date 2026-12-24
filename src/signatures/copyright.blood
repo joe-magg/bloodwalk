@@ -1,70 +1,41 @@
-/// Copyright text: port of Binwalk 3.1.0 signatures/copyright.rs.
-///
-/// Binwalk registers three 9-byte magics ("copyright", "Copyright",
-/// "COPYRIGHT") under the registry name "copyright". The Rust parser reads a
-/// C-style string starting at the match offset via `common::get_cstring`:
-///   - only a NUL byte (0x00) terminates the string (EOF also ends it);
-///   - the whole byte run up to NUL/EOF is decoded as UTF-8, and if it is not
-///     valid UTF-8 `get_cstring` returns "" (so the candidate is rejected);
-///   - non-printable bytes that are valid UTF-8 are kept as-is.
-/// The hit is accepted iff the string's byte length is > 9 (bare "copyright"
-/// or shorter is rejected). Size is that byte length; confidence is HIGH.
-/// Description is `Copyright text: "<first 100 chars>"` — Rust's `{:.100}`
-/// truncates by Unicode scalar count, not bytes (replicated here).
-///
-/// As in Rust, the parser does not re-check the magic bytes itself (the
-/// registry only invokes it after a magic match).
+/// Copyright text: port of Binwalk 3.1.0 signatures/copyright.rs. The text runs to
+/// the next NUL or the end of the file, and is rejected if it is not UTF-8 or no
+/// longer than the word "copyright" itself.
 namespace bloodwalk
 
 pub fn sig_copyright_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("copyright", std.bytes.of_str("copyright")))
-    t.push(mk_magic("copyright", std.bytes.of_str("Copyright")))
-    t.push(mk_magic("copyright", std.bytes.of_str("COPYRIGHT")))
+    t.push(mk_magic("copyright", b"copyright".to_vec()))
+    t.push(mk_magic("copyright", b"Copyright".to_vec()))
+    t.push(mk_magic("copyright", b"COPYRIGHT".to_vec()))
     t
 }
 
-/// First 100 Unicode scalar values of `s` (matches Rust's `{:.100}` for str).
-priv fn sig_copyright_truncate_100(s: str) -> str {
-    let bs: Vec<u8> = std.bytes.of_str(s)
-    let n: u64 = bs.len()
+pub fn sig_copyright_parse(input: std.ReadMap, off: u64, mut last_end: NextFound) -> Option<Hit> {
+    let data: [u8] = input.view_of()
+    if off > data.len() { return .None }
+    let end: u64 = find_next(mut last_end, off) { from => .Some(text_end_input(input, from)) } ?? off
+    let text: [u8] = data[off..end]
+    if text.len() <= 9u64 || !ends_text(data, end) { return .None }
+
+    // The text can be as large as the file: only the part shown is copied. As
+    // Rust's `{:.100}`, that is 100 characters, not bytes.
+    let shown: u64 = 0u64
     let chars: u64 = 0u64
-    let cut: u64 = n
-    let i: u64 = 0u64
-    while i < n {
-        let b: u8 = bs[i]
-        // UTF-8 scalar start: anything that is not a 10xxxxxx continuation.
-        if (b & 0xc0u8) != 0x80u8 {
-            if chars == 100u64 {
-                cut = i
-                break
-            }
+    while shown < text.len() {
+        if (text[shown] & 0xC0u8) != 0x80u8 {
+            if chars == 100u64 { break }
             chars = chars + 1u64
         }
-        i = i + 1u64
+        shown = shown + 1u64
     }
-    if cut == n { s.clone() } else { s[0u64..cut].clone() }
-}
-
-pub fn sig_copyright_parse(data: [u8], off: u64) -> Option<Hit> {
-    if off > data.len() { return .None }
-
-    // Same semantics as Rust get_cstring(&file_data[offset..]): NUL/EOF ends
-    // the byte run; invalid UTF-8 anywhere before it yields "".
-    let copyright_string: str = cstring(data, off, data.len() - off)
-    let slen: u64 = copyright_string.len()
-
-    // Must be more than just the 9-byte "copyright" magic text.
-    if slen <= 9u64 { return .None }
-
-    let shown: str = sig_copyright_truncate_100(copyright_string)
-    let description: str = "Copyright text: \"${shown}\""
-
-    .Some(Hit {
-        name: "copyright",
-        offset: off,
-        size: slen,
-        description: description,
-        confidence: CONF_HIGH,
-    })
+    try {
+        .Some(Hit {
+            name: "copyright",
+            offset: off,
+            size: text.len(),
+            description: "Copyright text: \"${std.text.from_utf8_slice(text[0u64..shown])?}\"",
+            confidence: CONF_HIGH,
+        })
+    } catch { std.Malformed { .. } => .None }
 }

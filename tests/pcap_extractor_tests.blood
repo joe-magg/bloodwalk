@@ -45,24 +45,12 @@ priv fn xtpcap_valid(prefix: u64, big: bool) -> Vec<u8> {
     b
 }
 
-test "ext_pcap dry-run validates blocks and reports size without writing" {
+test "ext_pcap writes capture.pcapng with exact source slice" {
     provide { std.sys.MemFs } {
         let buf: Vec<u8> = xtpcap_valid(6u64, false)
-        let r: ExtrResult = ext_pcap(buf.view_of(), 6u64, 0u64, "/out_pcap", true)
+        let r: ExtrResult = extract_bytes("pcapng", buf.view_of(), 6u64, "/out_pcapw")
         assert r.success
-        assert r.size == 48u64
-        assert r.out_dir == "/out_pcap"
         assert r.do_not_recurse
-        let exists: bool = std.sys.Fs.exists("/out_pcap/capture.pcapng")?
-        assert !exists
-    }
-}
-
-test "ext_pcap dry=false writes capture.pcapng with exact source slice" {
-    provide { std.sys.MemFs } {
-        let buf: Vec<u8> = xtpcap_valid(6u64, false)
-        let r: ExtrResult = ext_pcap(buf.view_of(), 6u64, 0u64, "/out_pcapw", false)
-        assert r.success
         assert r.size == 48u64
         let data: Vec<u8> = std.sys.Fs.read("/out_pcapw/capture.pcapng")?
         assert data.len() == 48u64
@@ -77,7 +65,7 @@ test "ext_pcap dry=false writes capture.pcapng with exact source slice" {
 test "ext_pcap supports big-endian sections and rejects incomplete/garbage input" {
     provide { std.sys.MemFs } {
         let big: Vec<u8> = xtpcap_valid(0u64, true)
-        let rb: ExtrResult = ext_pcap(big.view_of(), 0u64, 0u64, "/out_pcapb", true)
+        let rb: ExtrResult = extract_bytes("pcapng", big.view_of(), 0u64, "/out_pcapb")
         assert rb.success
         assert rb.size == 48u64
 
@@ -85,19 +73,19 @@ test "ext_pcap supports big-endian sections and rejects incomplete/garbage input
         let only_section: Vec<u8> = Vec.new<u8>()
         let i: u64 = 0u64
         while i < 28u64 { only_section.push(big[i]); i = i + 1u64 }
-        let r1: ExtrResult = ext_pcap(only_section.view_of(), 0u64, 0u64, "/out_pcapf", false)
+        let r1: ExtrResult = extract_bytes("pcapng", only_section.view_of(), 0u64, "/out_pcapf")
         assert !r1.success
 
         // Bad footer size on the second block leaves only one valid block.
         let bad_footer: Vec<u8> = xtpcap_valid(0u64, false)
         xtpcap_u32le(mut bad_footer, 44u64, 24u64)
-        let r2: ExtrResult = ext_pcap(bad_footer.view_of(), 0u64, 0u64, "/out_pcapf", true)
+        let r2: ExtrResult = extract_bytes("pcapng", bad_footer.view_of(), 0u64, "/out_pcapf")
         assert !r2.success
 
         let junk: Vec<u8> = Vec.new<u8>()
         let k: u64 = 0u64
         while k < 64u64 { junk.push(0x41u8); k = k + 1u64 }
-        let r3: ExtrResult = ext_pcap(junk.view_of(), 0u64, 0u64, "/out_pcapf", true)
+        let r3: ExtrResult = extract_bytes("pcapng", junk.view_of(), 0u64, "/out_pcapf")
         assert !r3.success
         let exists: bool = std.sys.Fs.exists("/out_pcapf/capture.pcapng")?
         assert !exists

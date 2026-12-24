@@ -1,0 +1,132 @@
+/// The `-L` table: port of display.rs `print_signature_list`.
+namespace bloodwalk
+
+/// One signature-list (-L) row; the utility column comes from the extractor
+/// registry (`extractor_utility`).
+pub struct SignatureListEntry {
+    description: str
+    name: str
+    /// Searched for only at a fixed offset; shown in another color.
+    short: bool = false
+}
+
+/// `Extraction Utility` column of -L.
+pub fn extractor_utility(name: str) -> str {
+    if external_tool(name) is .Some(tool) { return tool.command.clone() }
+    if has_internal_extractor(name) { "Built-in" } else { "None" }
+}
+
+pub fn signature_list_entries() -> Vec<SignatureListEntry> {
+    let t: Vec<SignatureListEntry> = Vec.new<SignatureListEntry>()
+    t.push(SignatureListEntry { description: "gzip compressed data", name: "gzip" })
+    t.push(SignatureListEntry { description: "Debian package file", name: "deb" })
+    t.push(SignatureListEntry { description: "7-zip archive data", name: "7zip" })
+    t.push(SignatureListEntry { description: "XZ compressed data", name: "xz" })
+    t.push(SignatureListEntry { description: "POSIX tar archive", name: "tarball" })
+    t.push(SignatureListEntry { description: "SquashFS file system", name: "squashfs" })
+    t.push(SignatureListEntry { description: "DLOB firmware header", name: "dlob" })
+    t.push(SignatureListEntry { description: "LZMA compressed data", name: "lzma" })
+    t.push(SignatureListEntry { description: "bzip2 compressed data", name: "bzip2" })
+    t.push(SignatureListEntry { description: "uImage firmware image", name: "uimage" })
+    t.push(SignatureListEntry { description: "PackImg firmware header", name: "packimg" })
+    t.push(SignatureListEntry { description: "CRC32 polynomial table", name: "crc32" })
+    t.push(SignatureListEntry { description: "SHA256 hash constants", name: "sha256" })
+    t.push(SignatureListEntry { description: "CPIO ASCII archive", name: "cpio" })
+    t.push(SignatureListEntry { description: "ISO9660 primary volume", name: "iso9660" })
+    t.push(SignatureListEntry { description: "Linux kernel version", name: "linux_kernel" })
+    t.push(SignatureListEntry { description: "Linux kernel boot image", name: "linux_boot_image" })
+    t.push(SignatureListEntry { description: "ZSTD compressed data", name: "zstd" })
+    t.push(SignatureListEntry { description: "ZIP archive", name: "zip" })
+    t.push(SignatureListEntry { description: "Intel serial flash for PCH ROM", name: "pchrom" })
+    t.push(SignatureListEntry { description: "UEFI PI firmware volume", name: "uefi_pi_volume" })
+    t.push(SignatureListEntry { description: "UEFI capsule image", name: "uefi_capsule" })
+    t.push(SignatureListEntry { description: "PDF document", name: "pdf" })
+    t.push(SignatureListEntry { description: "ELF binary", name: "elf" })
+    t.push(SignatureListEntry { description: "CramFS filesystem", name: "cramfs" })
+    t.push(SignatureListEntry { description: "QNX IFS image", name: "qnx_ifs" })
+    t.push(SignatureListEntry { description: "RomFS filesystem", name: "romfs" })
+    t.push(SignatureListEntry { description: "EXT filesystem", name: "ext" })
+    t.push(SignatureListEntry { description: "Microsoft Cabinet archive", name: "cab" })
+    t.push(SignatureListEntry { description: "JFFS2 filesystem", name: "jffs2" })
+    t.push(SignatureListEntry { description: "YAFFSv2 filesystem", name: "yaffs" })
+    t.push(SignatureListEntry { description: "LZ4 compressed data", name: "lz4" })
+    t.push(SignatureListEntry { description: "LZO compressed data", name: "lzop" })
+    t.push(SignatureListEntry { description: "Windows PE binary", name: "pe" })
+    t.push(SignatureListEntry { description: "Zlib compressed file", name: "zlib", short: true })
+    t.push(SignatureListEntry { description: "GPG signed file", name: "gpg_signed", short: true })
+    t.push(SignatureListEntry { description: "PEM certificate", name: "pem_certificate" })
+    t.push(SignatureListEntry { description: "PEM public key", name: "pem_public_key" })
+    t.push(SignatureListEntry { description: "PEM private key", name: "pem_private_key" })
+    t.push(SignatureListEntry { description: "CHK firmware header", name: "chk" })
+    t.push(SignatureListEntry { description: "TRX firmware image", name: "trx" })
+    t.push(SignatureListEntry { description: "Motorola S-record", name: "srecord" })
+    t.push(SignatureListEntry { description: "Motorola S-record (generic)", name: "srecord_generic", short: true })
+    t.push(SignatureListEntry { description: "Android sparse image", name: "android_sparse" })
+    t.push(SignatureListEntry { description: "Device tree blob (DTB)", name: "dtb" })
+    t.push(SignatureListEntry { description: "UBI image", name: "ubi" })
+    t.push(SignatureListEntry { description: "UBIFS image", name: "ubifs" })
+    t.push(SignatureListEntry { description: "CFE bootloader", name: "cfe" })
+    t.push(SignatureListEntry { description: "SEAMA firmware header", name: "seama" })
+    t.push(SignatureListEntry { description: "compress'd data", name: "compressd", short: true })
+    t.push(SignatureListEntry { description: "RAR archive", name: "rar" })
+    t.push(SignatureListEntry { description: "PNG image", name: "png" })
+    t.push(SignatureListEntry { description: "JPEG image", name: "jpeg" })
+    t.push(SignatureListEntry { description: "Arcadyan obfuscated LZMA", name: "arcadyan" })
+    t.push(SignatureListEntry { description: "Copyright text", name: "copyright" })
+    t.push(SignatureListEntry { description: "VxWorks WIND kernel version", name: "wind_kernel" })
+    t.push(SignatureListEntry { description: "VxWorks symbol table", name: "vxworks_symtab" })
+    t.push(SignatureListEntry { description: "eCos kernel exception handler", name: "ecos" })
+    t.push(SignatureListEntry { description: "Apple Disk iMaGe", name: "dmg" })
+    t.push(SignatureListEntry { description: "RIFF image", name: "riff" })
+    t.push(SignatureListEntry { description: "OpenSSL encryption", name: "openssl" })
+    t.push(SignatureListEntry { description: "LZFSE compressed data", name: "lzfse" })
+    t.push(SignatureListEntry { description: "DOS Master Boot Record", name: "mbr", short: true })
+    t.push(SignatureListEntry { description: "TP-Link firmware header", name: "tplink" })
+    t.push(SignatureListEntry { description: "HP Printer Job Language data", name: "pjl" })
+    t.push(SignatureListEntry { description: "JBOOT firmware header", name: "jboot_arm" })
+    t.push(SignatureListEntry { description: "JBOOT STAG header", name: "jboot_stag" })
+    t.push(SignatureListEntry { description: "JBOOT SCH2 header", name: "jboot_sch2" })
+    t.push(SignatureListEntry { description: "Pcap-NG capture file", name: "pcapng" })
+    t.push(SignatureListEntry { description: "RSA encrypted session key", name: "rsa" })
+    t.push(SignatureListEntry { description: "GIF image", name: "gif" })
+    t.push(SignatureListEntry { description: "SVG image", name: "svg" })
+    t.push(SignatureListEntry { description: "Linux kernel ARM64 boot image", name: "linux_arm64_boot_image" })
+    t.push(SignatureListEntry { description: "FAT file system", name: "fat", short: true })
+    t.push(SignatureListEntry { description: "EFI Global Partition Table", name: "efigpt" })
+    t.push(SignatureListEntry { description: "RTK firmware header", name: "rtk", short: true })
+    t.push(SignatureListEntry { description: "AES S-Box", name: "aes_sbox" })
+    t.push(SignatureListEntry { description: "LUKS header", name: "luks" })
+    t.push(SignatureListEntry { description: "TP-Link RTOS firmware", name: "tplink_rtos" })
+    t.push(SignatureListEntry { description: "BIN firmware header", name: "binhdr" })
+    t.push(SignatureListEntry { description: "Autel obfuscated firmware", name: "autel" })
+    t.push(SignatureListEntry { description: "NTFS partition", name: "ntfs" })
+    t.push(SignatureListEntry { description: "APple File System", name: "apfs" })
+    t.push(SignatureListEntry { description: "BTRFS file system", name: "btrfs" })
+    t.push(SignatureListEntry { description: "Windows CE binary image", name: "wince" })
+    t
+}
+
+pub fn ascii_lower(s: str) -> str { std.text.ascii_lower_str(s) }
+
+/// The rows as listed: by description, ignoring case.
+pub fn sorted_signature_list_entries() -> Vec<SignatureListEntry> {
+    let entries: Vec<SignatureListEntry> = signature_list_entries()
+    entries.sort_by_key() { e => ascii_lower(e.description) }
+    entries
+}
+
+pub fn signature_list_text(width: u64, color: bool) -> str {
+    let delim: str = text_line(line_delimiter_for(width), ANSI_HEADER, color)
+    let header: str = "${pad_to_length("Signature Description", COLUMN1_WIDTH)}${pad_to_length("Signature Name", COLUMN2_WIDTH)}Extraction Utility"
+    let out: str = "${delim}${text_line(header, ANSI_HEADER, color)}${delim}"
+    let entries: Vec<SignatureListEntry> = sorted_signature_list_entries()
+    let extractable: u64 = 0u64
+    for e in entries {
+        let utility: str = extractor_utility(e.name)
+        if utility != "None" { extractable = extractable + 1u64 }
+        let line: str = "${pad_to_length(e.description, COLUMN1_WIDTH)}${pad_to_length(e.name, COLUMN2_WIDTH)}${utility}"
+        out.push(text_line(line, if e.short { ANSI_YELLOW } else { ANSI_GREEN }, color))
+    }
+    out.push("${delim}\nTotal signatures: ${entries.len()}\nExtractable signatures: ${extractable}\n")
+    out
+}

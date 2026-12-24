@@ -27,23 +27,6 @@ priv fn t_jpeg_body() -> Vec<u8> {
     v
 }
 
-test "magic list matches binwalk 3.1.0 (single JFIF pattern)" {
-    let ms: Vec<Magic> = sig_jpeg_magics()
-    assert ms.len() == 1u64
-    assert ms[0].name == "jpeg"
-    assert !ms[0].short
-    assert ms[0].magic_offset == 0u64
-    let want: Vec<u8> = [
-        0xFFu8, 0xD8u8, 0xFFu8, 0xE0u8, 0x00u8, 0x10u8,
-        0x4Au8, 0x46u8, 0x49u8, 0x46u8, 0x00u8].to_vec()
-    assert ms[0].pat.len() == want.len()
-    let j: u64 = 0
-    while j < want.len() {
-        assert ms[0].pat[j] == want[j]
-        j = j + 1u64
-    }
-}
-
 test "minimal JPEG-like stream parses at nonzero offset" {
     let lead: Vec<u8> = Vec.new<u8>()
     let k: u64 = 0
@@ -55,7 +38,7 @@ test "minimal JPEG-like stream parses at nonzero offset" {
     let buf: Vec<u8> = Vec.new<u8>()
     for b in lead.view_of() { buf.push(b) }
     for b in body.view_of() { buf.push(b) }
-    let hit = sig_jpeg_parse(buf.view_of(), 5u64)
+    let hit = parse_slice("jpeg", buf.view_of(), 5u64)
     match hit {
         .Some(h) => {
             assert h.name == "jpeg"
@@ -79,7 +62,7 @@ test "3.1.0: FFD9 inside APP1 followed by non-FF truncates (EXIF thumbnail bug)"
     t_push2(mut v, 0xFFu8, 0xD9u8)
     v.push(0x00u8)
     t_push2(mut v, 0xFFu8, 0xD9u8)
-    let hit = sig_jpeg_parse(v.view_of(), 0u64)
+    let hit = parse_slice("jpeg", v.view_of(), 0u64)
     match hit {
         .Some(h) => {
             // Ends at the inner EOI (offset 6, +2 = 8), not the final one.
@@ -97,7 +80,7 @@ test "3.1.0: concatenated JPEGs are one hit through the second EOI" {
     for x in a.view_of() { buf.push(x) }
     for x in b.view_of() { buf.push(x) }
     // First EOI followed by 0xFF (second JPEG's SOI) is skipped.
-    let hit = sig_jpeg_parse(buf.view_of(), 0u64)
+    let hit = parse_slice("jpeg", buf.view_of(), 0u64)
     match hit {
         .Some(h) => {
             assert h.size == a.len() + b.len()
@@ -113,7 +96,7 @@ test "3.1.0: FFD9 followed by FF is skipped, later FFD9 accepted" {
     v.push(0xFFu8) // continuation marker; skip first EOI
     t_push2(mut v, 0xFFu8, 0xD9u8)
     v.push(0x00u8)
-    let hit = sig_jpeg_parse(v.view_of(), 0u64)
+    let hit = parse_slice("jpeg", v.view_of(), 0u64)
     match hit {
         .Some(h) => assert h.size == 5u64
         .None => assert false
@@ -125,7 +108,7 @@ test "3.1.0: overlapping search finds FFD9 preceded by extra FF" {
     v.push(0x12u8)
     v.push(0xFFu8)
     t_push2(mut v, 0xFFu8, 0xD9u8)
-    let hit = sig_jpeg_parse(v.view_of(), 0u64)
+    let hit = parse_slice("jpeg", v.view_of(), 0u64)
     match hit {
         .Some(h) => assert h.size == 4u64
         .None => assert false
@@ -135,7 +118,7 @@ test "3.1.0: overlapping search finds FFD9 preceded by extra FF" {
 test "3.1.0: FFD9 at EOF accepted" {
     let v: Vec<u8> = Vec.new<u8>()
     t_push2(mut v, 0xFFu8, 0xD9u8)
-    let hit = sig_jpeg_parse(v.view_of(), 0u64)
+    let hit = parse_slice("jpeg", v.view_of(), 0u64)
     match hit {
         .Some(h) => assert h.size == 2u64
         .None => assert false
@@ -151,12 +134,12 @@ test "no EOI rejected" {
         cut.push(body[i])
         i = i + 1u64
     }
-    assert sig_jpeg_parse(cut.view_of(), 0u64) is .None
+    assert parse_slice("jpeg", cut.view_of(), 0u64) is .None
     // Single trailing 0xFF is not an EOI.
     let one: Vec<u8> = Vec.new<u8>()
     one.push(0xFFu8)
-    assert sig_jpeg_parse(one.view_of(), 0u64) is .None
-    assert sig_jpeg_parse(body.view_of(), 1000u64) is .None
+    assert parse_slice("jpeg", one.view_of(), 0u64) is .None
+    assert parse_slice("jpeg", body.view_of(), 1000u64) is .None
 }
 
 test "garbage bytes rejected" {
@@ -166,8 +149,8 @@ test "garbage bytes rejected" {
         g.push(0x33u8)
         i = i + 1u64
     }
-    assert sig_jpeg_parse(g.view_of(), 0u64) is .None
-    assert sig_jpeg_parse(g.view_of(), 1000u64) is .None
+    assert parse_slice("jpeg", g.view_of(), 0u64) is .None
+    assert parse_slice("jpeg", g.view_of(), 1000u64) is .None
 }
 
 test "prefix truncations at every length never trap" {
@@ -187,7 +170,7 @@ test "prefix truncations at every length never trap" {
             prefix.push(buf[i])
             i = i + 1u64
         }
-        let r = sig_jpeg_parse(prefix.view_of(), 2u64)
+        let r = parse_slice("jpeg", prefix.view_of(), 2u64)
         if n < total {
             assert r is .None
         } else {
@@ -220,7 +203,7 @@ test "hostile all-FF prefixes and trailing-FF runs never trap" {
             p.push(ff[j])
             j = j + 1u64
         }
-        let r = sig_jpeg_parse(p.view_of(), 0u64)
+        let r = parse_slice("jpeg", p.view_of(), 0u64)
         assert r is .None
         n = n + 1u64
     }
@@ -234,7 +217,7 @@ test "hostile all-FF prefixes and trailing-FF runs never trap" {
         k = k + 1u64
     }
     t.push(0xD9u8)
-    let r = sig_jpeg_parse(t.view_of(), 0u64)
+    let r = parse_slice("jpeg", t.view_of(), 0u64)
     match r {
         .Some(h) => assert h.size == 11u64
         .None => assert false

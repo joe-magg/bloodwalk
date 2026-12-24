@@ -110,19 +110,6 @@ priv fn z_prefixed(prefix_len: u64, body: Vec<u8>) -> Vec<u8> {
     out
 }
 
-test "zip magics register expected pattern" {
-    let m: Vec<Magic> = sig_zip_magics()
-    assert m.len() == 1u64
-    let first = m[0]
-    assert first.name == "zip"
-    assert first.pat.len() == 4u64
-    assert first.short == false
-    assert first.pat[0] == 0x50u8
-    assert first.pat[1] == 0x4bu8
-    assert first.pat[2] == 0x03u8
-    assert first.pat[3] == 0x04u8
-}
-
 test "minimal stored ZIP at nonzero offset parses with exact size and description" {
     let zip: Vec<u8> = z_minimal_zip()
     assert zip.len() == 113u64

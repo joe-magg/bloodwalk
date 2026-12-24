@@ -32,26 +32,13 @@ priv fn xtjpeg_prefixed(prefix: u64, body: [u8]) -> Vec<u8> {
     v
 }
 
-test "ext_jpeg dry-run reports FFD9 size and writes nothing" {
+test "ext_jpeg writes image.jpg with exact source slice" {
     provide { std.sys.MemFs } {
         let body: Vec<u8> = xtjpeg_body()
         let buf: Vec<u8> = xtjpeg_prefixed(3u64, body.view_of())
-        let r: ExtrResult = ext_jpeg(buf.view_of(), 3u64, 29u64, "/out_jpeg", true)
+        let r: ExtrResult = extract_bytes("jpeg", buf.view_of(), 3u64, "/out_jpegw")
         assert r.success
-        assert r.size == body.len()
-        assert r.out_dir == "/out_jpeg"
         assert r.do_not_recurse
-        let exists: bool = std.sys.Fs.exists("/out_jpeg/image.jpg")?
-        assert !exists
-    }
-}
-
-test "ext_jpeg dry=false writes image.jpg with exact source slice" {
-    provide { std.sys.MemFs } {
-        let body: Vec<u8> = xtjpeg_body()
-        let buf: Vec<u8> = xtjpeg_prefixed(3u64, body.view_of())
-        let r: ExtrResult = ext_jpeg(buf.view_of(), 3u64, 29u64, "/out_jpegw", false)
-        assert r.success
         assert r.size == body.len()
         let data: Vec<u8> = std.sys.Fs.read("/out_jpegw/image.jpg")?
         assert data.len() == body.len()
@@ -70,7 +57,7 @@ test "ext_jpeg 3.1.0 semantics: skips FFD9 followed by FF, truncates at inner EO
         xtjpeg_pair(mut v, 0xFFu8, 0xD9u8)
         v.push(0xFFu8)
         xtjpeg_pair(mut v, 0xFFu8, 0xD9u8)
-        let r: ExtrResult = ext_jpeg(v.view_of(), 0u64, 0u64, "/out_jpegc", true)
+        let r: ExtrResult = extract_bytes("jpeg", v.view_of(), 0u64, "/out_jpegc")
         assert r.success
         assert r.size == 5u64
 
@@ -79,7 +66,7 @@ test "ext_jpeg 3.1.0 semantics: skips FFD9 followed by FF, truncates at inner EO
         xtjpeg_pair(mut inner, 0xFFu8, 0xD9u8)
         inner.push(0x00u8)
         xtjpeg_pair(mut inner, 0xFFu8, 0xD9u8)
-        let ir: ExtrResult = ext_jpeg(inner.view_of(), 0u64, 0u64, "/out_jpegc", true)
+        let ir: ExtrResult = extract_bytes("jpeg", inner.view_of(), 0u64, "/out_jpegi")
         assert ir.success
         assert ir.size == 2u64
     }
@@ -91,7 +78,7 @@ test "ext_jpeg rejects no-EOI and garbage without writing" {
         let cut: Vec<u8> = Vec.new<u8>()
         let i: u64 = 0u64
         while i < body.len() - 2u64 { cut.push(body[i]); i = i + 1u64 }
-        let bad: ExtrResult = ext_jpeg(cut.view_of(), 0u64, 0u64, "/out_jpege", true)
+        let bad: ExtrResult = extract_bytes("jpeg", cut.view_of(), 0u64, "/out_jpege")
         assert !bad.success
         assert bad.size == 0u64
         assert bad.do_not_recurse
@@ -99,7 +86,7 @@ test "ext_jpeg rejects no-EOI and garbage without writing" {
         let junk: Vec<u8> = Vec.new<u8>()
         let k: u64 = 0u64
         while k < 32u64 { junk.push(0x33u8); k = k + 1u64 }
-        let jr: ExtrResult = ext_jpeg(junk.view_of(), 0u64, 0u64, "/out_jpege", false)
+        let jr: ExtrResult = extract_bytes("jpeg", junk.view_of(), 0u64, "/out_jpege")
         assert !jr.success
         let exists: bool = std.sys.Fs.exists("/out_jpege/image.jpg")?
         assert !exists
@@ -116,7 +103,7 @@ test "ext_jpeg prefix truncations never trap" {
             let p: Vec<u8> = Vec.new<u8>()
             let i: u64 = 0u64
             while i < n { p.push(buf[i]); i = i + 1u64 }
-            let r: ExtrResult = ext_jpeg(p.view_of(), 2u64, 0u64, "/out_jpegp", true)
+            let r: ExtrResult = extract_bytes("jpeg", p.view_of(), 2u64, "/out_jpegp")
             if n < 2u64 + body.len() {
                 assert !r.success
             } else {

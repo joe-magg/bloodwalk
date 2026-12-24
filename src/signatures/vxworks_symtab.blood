@@ -16,58 +16,17 @@
 ///   at the first invalid entry or end of data. Success requires at least
 ///   250 entries; size = consumed entries * 16. Description:
 ///   "VxWorks symbol table, total size: <size> bytes", confidence high.
-/// - Parser also verifies one of the six magics at `off` (Rust relies on
-///   the scanner's magic match).
 namespace bloodwalk
-
-priv fn vxworks_symtab_bytes(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
 
 pub fn sig_vxworks_symtab_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("vxworks_symtab", vxworks_symtab_bytes([
-        0x00u8, 0x00u8, 0x05u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
-    ])))
-    t.push(mk_magic("vxworks_symtab", vxworks_symtab_bytes([
-        0x00u8, 0x00u8, 0x07u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
-    ])))
-    t.push(mk_magic("vxworks_symtab", vxworks_symtab_bytes([
-        0x00u8, 0x00u8, 0x09u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
-    ])))
-    t.push(mk_magic("vxworks_symtab", vxworks_symtab_bytes([
-        0x00u8, 0x05u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
-    ])))
-    t.push(mk_magic("vxworks_symtab", vxworks_symtab_bytes([
-        0x00u8, 0x07u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
-    ])))
-    t.push(mk_magic("vxworks_symtab", vxworks_symtab_bytes([
-        0x00u8, 0x09u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
-    ])))
+    t.push(mk_magic("vxworks_symtab", b"\x00\x00\x05\x00\x00\x00\x00\x00"))
+    t.push(mk_magic("vxworks_symtab", b"\x00\x00\x07\x00\x00\x00\x00\x00"))
+    t.push(mk_magic("vxworks_symtab", b"\x00\x00\x09\x00\x00\x00\x00\x00"))
+    t.push(mk_magic("vxworks_symtab", b"\x00\x05\x00\x00\x00\x00\x00\x00"))
+    t.push(mk_magic("vxworks_symtab", b"\x00\x07\x00\x00\x00\x00\x00\x00"))
+    t.push(mk_magic("vxworks_symtab", b"\x00\x09\x00\x00\x00\x00\x00\x00"))
     t
-}
-
-/// Allocation-free membership check for the six registered 8-byte patterns.
-priv fn vxworks_symtab_magic_at(data: [u8], off: u64) -> bool {
-    if !has_bytes(data, off, 8u64) { return false }
-    let .Some(b0) = get_u8(data, off) else { return false }
-    let .Some(b1) = get_u8(data, off + 1u64) else { return false }
-    let .Some(b2) = get_u8(data, off + 2u64) else { return false }
-    let .Some(b3) = get_u8(data, off + 3u64) else { return false }
-    let .Some(b4) = get_u8(data, off + 4u64) else { return false }
-    let .Some(b5) = get_u8(data, off + 5u64) else { return false }
-    let .Some(b6) = get_u8(data, off + 6u64) else { return false }
-    let .Some(b7) = get_u8(data, off + 7u64) else { return false }
-    if b0 != 0u8 || b3 != 0u8 || b4 != 0u8 || b5 != 0u8 || b6 != 0u8 || b7 != 0u8 {
-        return false
-    }
-    if b1 == 0u8 {
-        return b2 == 5u8 || b2 == 7u8 || b2 == 9u8
-    }
-    if b2 == 0u8 {
-        return b1 == 5u8 || b1 == 7u8 || b1 == 9u8
-    }
-    false
 }
 
 priv fn vxworks_symtab_u32(data: [u8], at: u64, big: bool) -> Option<u64> {
@@ -78,25 +37,16 @@ pub fn sig_vxworks_symtab_parse(data: [u8], off: u64) -> Option<Hit> {
     let MAGIC_OFFSET: u64 = 8u64
     let MIN_VALID_ENTRIES: u64 = 250u64
     if off < MAGIC_OFFSET { return .None }
-    if !vxworks_symtab_magic_at(data, off) { return .None }
 
     let start: u64 = off - MAGIC_OFFSET
 
     // get_symtab_endianness reads byte 9 of the symbol table data: 0 => big.
-    if !has_bytes(data, start, 10u64) { return .None }
     let .Some(probe) = get_u8(data, start + 9u64) else { return .None }
     let big_endian: bool = probe == 0u8
 
-    let cur_start: u64 = start
     let cur: u64 = start
     let count: u64 = 0
-    let done: bool = false
-    while !done {
-        // is_offset_safe: cur < available_data (cur always > previous).
-        if cur >= data.len() { break }
-        // parse_symtab_entry requires the full 16-byte entry.
-        if !has_bytes(data, cur, 16u64) { break }
-
+    while cur < data.len() && data.len() - cur >= 16u64 {
         let .Some(name_ptr) = vxworks_symtab_u32(data, cur, big_endian) else { break }
         let .Some(value_ptr) = vxworks_symtab_u32(data, cur + 4u64, big_endian) else { break }
         let .Some(stype) = vxworks_symtab_u32(data, cur + 8u64, big_endian) else { break }
@@ -110,7 +60,7 @@ pub fn sig_vxworks_symtab_parse(data: [u8], off: u64) -> Option<Hit> {
     }
 
     if count >= MIN_VALID_ENTRIES {
-        let size: u64 = cur - cur_start
+        let size: u64 = cur - start
         .Some(Hit {
             name: "vxworks_symtab",
             offset: start,

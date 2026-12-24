@@ -1,34 +1,17 @@
-/// aes_sbox: port of binwalk signatures/aes.rs (aes_sbox_magic/parser).
-///
-/// Two 8-byte prefix patterns of the AES S-Box (forward table) and inverse
-/// S-Box (reverse table). Rust validates nothing else: confidence LOW, size 0
-/// (unknown; scan post-pass fills), description "AES S-Box".
+/// aes_sbox: port of binwalk signatures/aes.rs. The first eight bytes of the AES
+/// S-box, or of its inverse; upstream validates nothing beyond the magic.
 namespace bloodwalk
-
-priv fn aes_sbox_bytes(vals: Vec<u8>) -> Vec<u8> { vals.clone() }
 
 pub fn sig_aes_sbox_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("aes_sbox", aes_sbox_bytes([
-        0x63u8, 0x7cu8, 0x77u8, 0x7bu8, 0xf2u8, 0x6bu8, 0x6fu8, 0xc5u8,
-    ])))
-    t.push(mk_magic("aes_sbox", aes_sbox_bytes([
-        0x52u8, 0x09u8, 0x6au8, 0xd5u8, 0x30u8, 0x36u8, 0xa5u8, 0x38u8,
-    ])))
+    t.push(mk_magic("aes_sbox", b"\x63\x7C\x77\x7B\xF2\x6B\x6F\xC5".to_vec()))
+    t.push(mk_magic("aes_sbox", b"\x52\x09\x6A\xD5\x30\x36\xA5\x38".to_vec()))
     t
 }
 
 pub fn sig_aes_sbox_parse(data: [u8], off: u64) -> Option<Hit> {
-    if !has_bytes(data, off, 8u64) { return .None }
-    let fwd: Vec<u8> = aes_sbox_bytes([
-        0x63u8, 0x7cu8, 0x77u8, 0x7bu8, 0xf2u8, 0x6bu8, 0x6fu8, 0xc5u8,
-    ])
-    let rev: Vec<u8> = aes_sbox_bytes([
-        0x52u8, 0x09u8, 0x6au8, 0xd5u8, 0x30u8, 0x36u8, 0xa5u8, 0x38u8,
-    ])
-    if !starts_with(data, off, fwd.view_of()) && !starts_with(data, off, rev.view_of()) {
-        return .None
-    }
+    let magics: Vec<Magic> = sig_aes_sbox_magics()
+    if !starts_with(data, off, magics[0].pat) && !starts_with(data, off, magics[1].pat) { return .None }
     .Some(Hit {
         name: "aes_sbox",
         offset: off,

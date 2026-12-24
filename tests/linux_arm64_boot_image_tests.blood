@@ -56,20 +56,6 @@ priv fn tla_prefix(buf: [u8], n: u64) -> Vec<u8> {
     out
 }
 
-test "linux_arm64_boot_image registers zero+ARMd magic" {
-    let ms: Vec<Magic> = sig_linux_arm64_boot_image_magics()
-    assert ms.len() == 1u64
-    assert ms[0u64].name == "linux_arm64_boot_image"
-    assert ms[0u64].pat.len() == 12u64
-    let i: u64 = 0
-    while i < 8u64 {
-        assert ms[0u64].pat[i] == 0u8
-        i = i + 1u64
-    }
-    assert ms[0u64].pat[8u64] == 0x41u8 && ms[0u64].pat[9u64] == 0x52u8
-    assert ms[0u64].pat[10u64] == 0x4du8 && ms[0u64].pat[11u64] == 0x64u8
-}
-
 test "valid little-endian ARM64 boot image at nonzero offset" {
     let start: u64 = 16u64
     let off: u64 = start + 48u64

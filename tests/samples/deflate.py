@@ -19,6 +19,34 @@ def raw_deflate(data):
     c = zlib.compressobj(level=9, wbits=-15)
     return c.compress(data) + c.flush()
 
+def dynamic_block(literals, distances):
+    """A dynamic block of eight 'a' that declares this many codes. Only 'a', the end
+    marker and the first two distances have one."""
+    lengths = [0] * (literals + distances)
+    for i in (97, 256, literals, literals + 1):
+        lengths[i] = 1
+    bits = ["1", "01"]  # last block, dynamic; numbers are written from their lowest bit
+    number = lambda v, n: bits.append(f"{v:0{n}b}"[::-1])
+    number(literals - 257, 5)
+    number(distances - 1, 5)
+    number(18 - 4, 4)
+    for symbol in (16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1):
+        number({0: 1, 1: 2, 18: 2}.get(symbol, 0), 3)
+    i = 0
+    while i < len(lengths):
+        run = next((k for k in range(i, len(lengths)) if lengths[k]), len(lengths)) - i
+        if run >= 11:
+            run = min(run, 138)
+            bits.append("11")
+            number(run - 11, 7)
+        else:
+            run = 1
+            bits.append("10" if lengths[i] else "0")
+        i += run
+    bits.append("0" * 8 + "1")
+    text = "".join(bits)
+    return bytes(int(text[k:k + 8][::-1], 2) for k in range(0, len(text), 8))
+
 def gzip_header(flags=0, mtime=0, xfl=0, osid=3, extra=b"", name=None, comment=None):
     h = bytearray(b"\x1f\x8b\x08")
     h.append(flags)
@@ -75,6 +103,9 @@ def main():
     write(outdir, "gzip_bad_block_type.bin", h[:10] + b"\x07" + b"\x00" * 8)
     write(outdir, "gzip_truncated_deflate.bin", (h[:10] + raw_deflate(b"abcdef")[:-1]) + b"\x00" * 12)
     write(outdir, "gzip_trailing_bad_trailer.bin", h[:10] + raw_deflate(b"trailer ignored") + b"\xff\xff\xff\xff\x00\x00\x00\x00")
+    # At most 286 literal and 30 distance codes may be declared.
+    for literals, distances in ((257, 2), (286, 30), (287, 2), (288, 2), (257, 31), (257, 32)):
+        write(outdir, f"gzip_codes_{literals}_{distances}.gz", h[:10] + dynamic_block(literals, distances) + bytes(8))
     # miniz_oxide accepts wrapping-window corruptions that strict inflaters reject:
     # single-byte flips at offsets 55/56 of the upstream gzip fixture.
     upstream_gz = bytes.fromhex(

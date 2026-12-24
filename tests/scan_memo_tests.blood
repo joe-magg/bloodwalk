@@ -1,0 +1,55 @@
+/// Tests for scan_memo.blood and `text_end`: remembering must not change answers.
+/// The parsers' use of it is compared with Binwalk in tests/t.
+namespace bloodwalk
+
+test "find_next gives what a search from there would, in any order of offsets" {
+    let data: [u8] = b"..x....x.x..."
+    let last: NextFound = NextFound {}
+    for off in [0u64, 1u64, 2u64, 3u64, 3u64, 7u64, 8u64, 1u64, 10u64, 12u64, 5u64, 10u64, 0u64] {
+        assert find_next(mut last, off) { from => find_from(data, from, b"x") } == find_from(data, off, b"x")
+    }
+}
+
+test "find_next searches again only when it has to" {
+    let last: NextFound = NextFound {}
+    let searches: u64 = 0u64
+    for off in 0u64..100u64 {
+        let _ = find_next(mut last, off) { from =>
+            searches = searches + 1u64
+            if from <= 40u64 { .Some(40u64) } else { .None }
+        }
+    }
+    assert searches == 2u64
+}
+
+test "on_dead_chain knows exactly the headers of the chain, from its start on" {
+    let chain: DeadChain = DeadChain {}
+    assert !on_dead_chain(mut chain, 0u64) { _ => .Some(10u64) }
+    chain = DeadChain { next: 20u64 }
+    for at in 0u64..100u64 {
+        let known: bool = on_dead_chain(mut chain, at) { h => if h < 60u64 { .Some(10u64) } else { .None } }
+        assert known == (at == 20u64 || at == 30u64 || at == 40u64 || at == 50u64 || at == 60u64)
+    }
+}
+
+test "text_end stops at a NUL, at malformed text, and at the end" {
+    assert text_end(b"abc\x00def", 0u64, 7u64) == 3u64
+    assert text_end(b"abc", 1u64, 3u64) == 3u64
+    assert text_end(b"", 0u64, 0u64) == 0u64
+    assert text_end(b"ab\xffcd", 0u64, 5u64) == 2u64
+    // Cut short by the end, a NUL or other text: never past the bad character.
+    assert text_end(b"ab\xe2\x82", 0u64, 4u64) == 3u64
+    assert text_end(b"ab\xe2\x82\x00", 0u64, 5u64) == 3u64
+    assert text_end(b"ab\xe2\x82Copyright", 0u64, 13u64) == 3u64
+}
+
+test "text_end does not mind characters across its blocks" {
+    for pad in 4088u64..4100u64 {
+        let data: Vec<u8> = Vec.filled<u8>(pad, 0x61u8)
+        for b in b"\xf0\x9f\x98\x80\xe2\x82\xac" { data.push(b) }
+        for _i in 0u64..5000u64 { data.push(0x62u8) }
+        assert text_end(data, 0u64, data.len()) == data.len()
+        data[pad + 6u64] = 0x62u8
+        assert text_end(data, 0u64, data.len()) == pad + 5u64
+    }
+}

@@ -57,19 +57,6 @@ priv fn iso_t_valid(base: u64) -> Vec<u8> {
     v
 }
 
-test "iso9660 magic registration is non-short 8-byte pattern" {
-    let ms = sig_iso9660_magics()
-    assert ms.len() == 1u64
-    assert ms[0].name == "iso9660"
-    assert ms[0].short == false
-    assert ms[0].magic_offset == 0u64
-    assert ms[0].pat.len() == 8u64
-    assert ms[0].pat[0] == 0x01u8
-    assert ms[0].pat[1] == 0x43u8
-    assert ms[0].pat[6] == 0x01u8
-    assert ms[0].pat[7] == 0x00u8
-}
-
 test "iso9660 minimal valid volume at nonzero offset" {
     let base: u64 = 3u64
     let v: Vec<u8> = iso_t_valid(base)

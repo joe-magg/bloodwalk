@@ -448,7 +448,8 @@ priv fn fz_uimage_case() -> FzCase {
 }
 
 priv fn fz_fuzz(c: FzCase, seed: u64) {
-    let none: Vec<str> = Vec.new<str>()
+    let normal: ScanState = scan_state_new([], [], false)
+    let all: ScanState = scan_state_new([], [], true)
     let iters: u64 = 72u64
     let i: u64 = 0u64
     let state: u64 = seed ^ 0x9E3779B97F4A7C15u64
@@ -510,8 +511,8 @@ priv fn fz_fuzz(c: FzCase, seed: u64) {
             let _parsed_at: Option<Hit> = parse_vec(c.name, m, o)
         }
         if i % 8u64 == 0u64 {
-            let _h_safe: Vec<Hit> = scan(m.view_of(), none.view_of(), none.view_of(), false)
-            let _h_all: Vec<Hit> = scan(m.view_of(), none.view_of(), none.view_of(), true)
+            let _h_safe: Vec<Hit> = scan_with(normal, m.view_of())
+            let _h_all: Vec<Hit> = scan_with(all, m.view_of())
         }
         i = i + 1u64
     }

@@ -1,41 +1,26 @@
-/// GPG signed file: port of binwalk signatures/gpg.rs (+ extractors/zlib.rs).
-///
-/// Magic: A3 01, registered short (short=true, magic_offset=0). The parser
-/// dry-runs the same raw DEFLATE stream as zlib: bytes at off + 2 (the GPG
-/// header replaces zlib's two header bytes), requiring non-empty output.
-/// Size = 2 + consumed deflate bytes; description "GPG signed file, total
-/// size: N bytes", confidence CONFIDENCE_HIGH.
+/// GPG signed file: port of binwalk signatures/gpg.rs. Upstream treats it as a
+/// zlib stream with another two-byte header and without the checksum.
 namespace bloodwalk
-
-priv fn gpg_bytes(vals: Vec<u8>) -> Vec<u8> {
-    vals.clone()
-}
 
 pub fn sig_gpg_magics() -> Vec<Magic> {
     let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_short_magic("gpg_signed", gpg_bytes([0xA3u8, 0x01u8]), 0u64))
+    t.push(mk_short_magic("gpg_signed", b"\xA3\x01".to_vec(), 0u64))
     t
 }
 
 pub fn sig_gpg_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
-    let data: [u8] = input.view_of()
-    if !has_bytes(data, off, 2u64) { return .None }
-    let start: u64 = off + 2u64
-    if start >= data.len() { return .None }
-
-    let inf: DfResult = deflate_inflate(input, start)
+    if !has_bytes(input.view_of(), off, 3u64) { return .None }
+    let inf: DfResult = deflate_inflate(input, off + 2u64)
     if !inf.ok || inf.out_len == 0u64 { return .None }
-
     .Some(sig_gpg_hit(off, 2u64 + inf.consumed))
 }
 
 pub fn sig_gpg_hit(off: u64, total_size: u64) -> Hit {
-    let description: str = "GPG signed file, total size: ${total_size} bytes"
     Hit {
         name: "gpg_signed",
         offset: off,
         size: total_size,
-        description: description,
+        description: "GPG signed file, total size: ${total_size} bytes",
         confidence: CONF_HIGH,
     }
 }

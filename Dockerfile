@@ -1,11 +1,18 @@
 # bloodwalk with every external tool. Build with ./build_docker.sh
-FROM ubuntu:24.04 AS build
-RUN apt-get update && apt-get install -y ca-certificates clang curl git lld
-ARG BLOOD_VERSION=0.0.19
+
+# The build is pinned in full, so that anyone can reproduce the released binary.
+# It is linked statically with musl, so that it runs on any distribution, and
+# for generic CPUs, which costs under 2% more instructions.
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS build
+RUN apt-get update && apt-get install -y ca-certificates
+ARG SNAPSHOT=20261220T000000Z
+RUN apt-get update --snapshot "$SNAPSHOT" \
+    && apt-get install -y --snapshot "$SNAPSHOT" clang curl git lld musl-dev
+ARG BLOOD_VERSION=0.0.22
 ARG TARGETARCH=amd64
 RUN case "$TARGETARCH" in \
-        amd64) arch=x86_64 sum=1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8 ;; \
-        arm64) arch=arm64 sum=248d179c4d42c238a05ab8508b5de2c9ee32782290532274e8056393e46d1e90 ;; \
+        amd64) arch=x86_64 sum=f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b ;; \
+        arm64) arch=arm64 sum=2a40114ff137097ea3910351f8859762712af567d5d4387ccf92ed15071da468 ;; \
         *) echo "no Blood release for $TARGETARCH"; exit 1 ;; \
     esac \
     && curl -fsSL -o /tmp/blood.tar.gz "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-$arch.tar.gz" \
@@ -14,7 +21,20 @@ RUN case "$TARGETARCH" in \
 WORKDIR /src
 COPY package.blood package.lock ./
 COPY src src
-RUN /opt/blood/blood pkg fetch && /opt/blood/blood build --release bloodwalk.main -o /bloodwalk
+RUN /opt/blood/blood pkg fetch \
+    && BLOOD_CPU=generic /opt/blood/blood build --release bloodwalk.main --target "$(uname -m)-unknown-linux-musl" -o /bloodwalk
+
+# What build_release.sh packs: the program, its licence, and those of the work it is
+# made from. A static binary contains parts of Blood's standard library and of musl.
+FROM build AS release
+COPY LICENSE /release/
+COPY LICENSE-binwalk /tmp/
+RUN cp /bloodwalk /release/ \
+    && add() { printf '======== %s ========\n\n' "$1"; cat "$2"; printf '\n\n'; } \
+    && { add Binwalk /tmp/LICENSE-binwalk; add Blood /opt/blood/LICENSE; \
+         add "Third parties in Blood" /opt/blood/THIRD-PARTY-NOTICES.md; \
+         add Unicode /opt/blood/UNICODE-LICENSE.txt; \
+         add musl /usr/share/doc/musl-dev/copyright; } > /release/THIRD-PARTY-LICENSES.txt
 
 FROM ubuntu:24.04
 COPY dependencies /tmp/dependencies

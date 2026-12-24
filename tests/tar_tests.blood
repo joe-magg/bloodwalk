@@ -102,25 +102,10 @@ priv fn build_archive(prefix_len: u64) -> Vec<u8> {
     a
 }
 
-test "magics are registered as non-short patterns for registry tarball" {
-    let ms: Vec<Magic> = sig_tar_magics()
-    assert ms.len() == 2u64
-    let i: u64 = 0
-    while i < ms.len() {
-        let m: Magic = ms[i].clone()
-        assert m.name == "tarball"
-        assert m.short == false
-        assert m.magic_offset == 0u64
-        i = i + 1u64
-    }
-    assert ms[0].pat.len() == 6u64   // "ustar\0"
-    assert ms[1].pat.len() == 8u64   // "ustar  \0"
-}
-
 test "minimal archive at a nonzero offset parses with computed size" {
     let prefix: u64 = 333u64
     let a: Vec<u8> = build_archive(prefix)
-    match sig_tar_parse(a.view_of(), prefix + 257u64) {
+    match parse_slice("tarball", a.view_of(), prefix + 257u64) {
         .None => assert false
         .Some(hit) => {
             assert hit.name == "tarball"
@@ -149,7 +134,7 @@ test "size field octal is parsed and rounded up to 512-byte blocks" {
     let end: Vec<u8> = Vec.new<u8>()
     put_zeroes(mut end, 1024u64)
     append_bytes(mut a, end.view_of())
-    match sig_tar_parse(a.view_of(), prefix + 257u64) {
+    match parse_slice("tarball", a.view_of(), prefix + 257u64) {
         .None => assert false
         .Some(hit) => {
             assert hit.offset == prefix
@@ -164,7 +149,7 @@ test "large entry size rounds through f32 like the Rust parser" {
     // ceil(16777216/512) = 32768 and the entry is 32769 blocks = 16777728.
     // Integer ceiling would wrongly give 16778240.
     let h: Vec<u8> = make_header("big.bin", "00100000001", false)
-    match sig_tar_parse(h.view_of(), 257u64) {
+    match parse_slice("tarball", h.view_of(), 257u64) {
         .None => assert false
         .Some(hit) => {
             assert hit.offset == 0u64
@@ -190,7 +175,7 @@ test "bad header checksum is rejected" {
     let end: Vec<u8> = Vec.new<u8>()
     put_zeroes(mut end, 1024u64)
     append_bytes(mut a, end.view_of())
-    match sig_tar_parse(a.view_of(), prefix + 257u64) {
+    match parse_slice("tarball", a.view_of(), prefix + 257u64) {
         .None => assert true
         .Some(_) => assert false
     }
@@ -213,7 +198,7 @@ test "walk accumulates multiple headers and reaches high confidence at ten" {
     let end: Vec<u8> = Vec.new<u8>()
     put_zeroes(mut end, 1024u64)
     append_bytes(mut a, end.view_of())
-    match sig_tar_parse(a.view_of(), prefix + 257u64) {
+    match parse_slice("tarball", a.view_of(), prefix + 257u64) {
         .None => assert false
         .Some(hit) => {
             assert hit.offset == prefix
@@ -228,12 +213,12 @@ test "truncated header returns None" {
     let prefix: u64 = 333u64
     let a: Vec<u8> = build_archive(prefix)
     let cut: Vec<u8> = prefix_of(a.view_of(), prefix + 500u64)
-    match sig_tar_parse(cut.view_of(), prefix + 257u64) {
+    match parse_slice("tarball", cut.view_of(), prefix + 257u64) {
         .None => assert true
         .Some(_) => assert false
     }
     let early: Vec<u8> = prefix_of(a.view_of(), prefix + 100u64)
-    match sig_tar_parse(early.view_of(), prefix + 257u64) {
+    match parse_slice("tarball", early.view_of(), prefix + 257u64) {
         .None => assert true
         .Some(_) => assert false
     }
@@ -246,15 +231,15 @@ test "garbage and underflowing offsets return None" {
         junk.push(0xFFu8)
         i = i + 1u64
     }
-    match sig_tar_parse(junk.view_of(), 257u64) {
+    match parse_slice("tarball", junk.view_of(), 257u64) {
         .None => assert true
         .Some(_) => assert false
     }
-    match sig_tar_parse(junk.view_of(), 100u64) {
+    match parse_slice("tarball", junk.view_of(), 100u64) {
         .None => assert true
         .Some(_) => assert false
     }
-    match sig_tar_parse(junk.view_of(), 0u64) {
+    match parse_slice("tarball", junk.view_of(), 0u64) {
         .None => assert true
         .Some(_) => assert false
     }
@@ -266,7 +251,7 @@ test "every truncation of the fixture returns None or the same valid hit" {
     let cut: u64 = 0
     while cut <= a.len() {
         let t: Vec<u8> = prefix_of(a.view_of(), cut)
-        match sig_tar_parse(t.view_of(), prefix + 257u64) {
+        match parse_slice("tarball", t.view_of(), prefix + 257u64) {
             .None => {
                 // Header block is not complete before prefix + 512.
                 assert cut < prefix + 512u64

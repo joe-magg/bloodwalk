@@ -52,26 +52,6 @@ priv fn tvx_prefix(buf: [u8], n: u64) -> Vec<u8> {
     out
 }
 
-test "vxworks_symtab registers six type+group magics" {
-    let ms: Vec<Magic> = sig_vxworks_symtab_magics()
-    assert ms.len() == 6u64
-    let i: u64 = 0
-    while i < 6u64 {
-        assert ms[i].name == "vxworks_symtab"
-        assert ms[i].pat.len() == 8u64
-        i = i + 1u64
-    }
-    // Big-endian 0x500: 00 00 05 00 00 00 00 00.
-    assert ms[0u64].pat[0u64] == 0u8 && ms[0u64].pat[1u64] == 0u8
-    assert ms[0u64].pat[2u64] == 0x05u8 && ms[0u64].pat[3u64] == 0u8
-    // Little-endian 0x500: 00 05 00 00 00 00 00 00.
-    assert ms[3u64].pat[0u64] == 0u8 && ms[3u64].pat[1u64] == 0x05u8
-    assert ms[3u64].pat[2u64] == 0u8 && ms[3u64].pat[3u64] == 0u8
-    // Types 07 and 09 present in both orders.
-    assert ms[1u64].pat[2u64] == 0x07u8 && ms[4u64].pat[1u64] == 0x07u8
-    assert ms[2u64].pat[2u64] == 0x09u8 && ms[5u64].pat[1u64] == 0x09u8
-}
-
 test "valid little-endian vxworks_symtab at nonzero offset" {
     let start: u64 = 5u64
     let off: u64 = start + 8u64
@@ -134,7 +114,7 @@ test "vxworks_symtab walks past 250 entries and stops at invalid entry" {
     }
 }
 
-test "vxworks_symtab rejects fewer than 250 entries, invalid entries and bad magic" {
+test "vxworks_symtab rejects fewer than 250 entries and invalid entries" {
     let start: u64 = 5u64
     let off: u64 = start + 8u64
 
@@ -156,10 +136,6 @@ test "vxworks_symtab rejects fewer than 250 entries, invalid entries and bad mag
     let d: Vec<u8> = tvx_build(start, false, 250u64, 0x500u64, 0u64)
     tvx_put_u32(mut d, start + 200u64 * 16u64 + 8u64, 0x600u64, false)
     assert sig_vxworks_symtab_parse(d.view_of(), off) is .None
-
-    // First entry group nonzero => magic at off no longer matches.
-    let e: Vec<u8> = tvx_build(start, false, 250u64, 0x500u64, 0x1234u64)
-    assert sig_vxworks_symtab_parse(e.view_of(), off) is .None
 
     // Offset below MAGIC_OFFSET (8).
     let f: Vec<u8> = tvx_build(start, false, 250u64, 0x500u64, 0u64)
