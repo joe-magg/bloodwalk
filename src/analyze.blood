@@ -105,6 +105,44 @@ priv fn earlier_extraction(kept: Map<u64, HitExtraction>, hit: Hit) -> Option<Hi
     .None
 }
 
+/// Signatures whose parsers decode data slowly, and of which a file can have many.
+priv fn slow_to_parse(name: str) -> bool { name == "xz" || name == "lzma" || name == "bzip2" }
+
+/// What a parser said, and the extraction if it did that as well.
+priv struct Parsed {
+    hit: Option<Hit>
+    done: Option<ExtrResult>
+}
+
+priv fn parse_for(name: str, input: std.ReadMap, off: u64, file_path: str, extracting: bool) -> Parsed needs { std.sys.Fs } {
+    if !extracting { return Parsed { hit: parse_sig(name, input, off), done: .None } }
+    let (hit, done) = parse_extracting(name, input, off, extraction_output_dir(file_path, off))
+    Parsed { hit: hit, done: done }
+}
+
+/// Parse all of `next` with up to `jobs` threads. The scan will most likely ask for
+/// them one by one, and nothing depends on whether it does.
+priv fn parse_ahead(input: std.ReadMap, file_path: str, extracting: bool, next: [(str, u64)], jobs: u64, mut ahead: Map<u64, Parsed>) needs { std.sys.Fs, std.tasks.Tasks } {
+    let taken = std.sync.Atomic.new(0u64)
+    let parts = std.tasks.par_map(workers(next.len(), jobs)) { _w =>
+        let mine: Vec<(u64, Parsed)> = []
+        loop {
+            let i = taken.fetch_add(1, std.sync.Ordering.Relaxed)
+            if i >= next.len() { break }
+            let off = next[i].1
+            mine.push((off, parse_for(next[i].0, input, off, file_path, extracting)))
+        }
+        mine
+    }
+    for part in move parts { for (off, parsed) in move part { ahead.insert(off, parsed) } }
+}
+
+/// Forget what was parsed for nothing, and what it extracted.
+priv fn discard_parsed(file_path: str, extracting: bool, mut ahead: Map<u64, Parsed>) needs { std.sys.Fs } {
+    if extracting { for off in ahead.keys_view() { remove_tree_quiet(extraction_output_dir(file_path, off)) } }
+    ahead.clear()
+}
+
 /// Scan, and optionally extract, one file. `source` is what to read;
 /// `file_path` names the outputs (they differ only for the first file). Hits
 /// have distinct offsets, hence distinct output directories, so up to `jobs`
@@ -121,17 +159,25 @@ pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, j
     let kept: Map<u64, HitExtraction> = Map.new<u64, HitExtraction>()
     // Results of an earlier run must survive a rejected hit.
     let keep: bool = o.extract && !path_taken(base)
-    let hits: Vec<Hit> = if keep {
-        scan_parsing(state, data) { name, off =>
-            if kept.contains(off) { return parse_sig(name, data, off) }
-            let outdir: str = extraction_output_dir(file_path, off)
-            let (hit, done) = parse_extracting(name, data, off, outdir)
-            if done is .Some(r) {
-                kept.insert(off, HitExtraction { attempted: true, success: true, output_dir: outdir, do_not_recurse: false, extractor: "${name}_built_in", size: r.size })
-            }
-            hit
+    // Parsed ahead of the scan, by offset. `reach` is how many streams to parse at once. It
+    // doubles while all of them get asked for, and starts over when the scan has passed
+    // over some: the blocks of a file system can look like thousands of streams.
+    let ahead: Map<u64, Parsed> = Map.new<u64, Parsed>()
+    let reach: u64 = 0
+    let hits = scan_parsing(state, data) { name, off =>
+        if kept.contains(off) { return parse_sig(name, data, off) }
+        if jobs > 1 && slow_to_parse(name) && !ahead.contains(off) {
+            reach = if reach == 0 || ahead.len() > 0 { 1 } else { std.num.min(reach * 2, jobs * 8) }
+            discard_parsed(file_path, keep, mut ahead)
+            if reach > 1 { parse_ahead(data, file_path, keep, upcoming(state, data, off, reach, { n => slow_to_parse(n) }), jobs, mut ahead) }
         }
-    } else { scan_input(state, data) }
+        let parsed = ahead.remove(off) ?? parse_for(name, data, off, file_path, keep)
+        if parsed.done is .Some(r) {
+            kept.insert(off, HitExtraction { attempted: true, success: true, output_dir: extraction_output_dir(file_path, off), do_not_recurse: false, extractor: "${name}_built_in", size: r.size })
+        }
+        parsed.hit.clone()
+    }
+    discard_parsed(file_path, keep, mut ahead)
     release_pages(data)
     // The scan can still reject a hit after its parser accepted it.
     let used: Set<u64> = Set.new<u64>()

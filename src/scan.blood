@@ -60,6 +60,28 @@ pub fn scan_input(state: ScanState, input: std.ReadMap) -> Vec<Hit> {
     scan_parsing(state, input) { name, off => parse_sig(name, input, off) }
 }
 
+/// The next matches of the signatures that `wanted` picks, from the one at `from` on, as
+/// name and offset; at most `limit`, and none further than `LOOK_AHEAD` bytes away.
+pub fn upcoming(state: ScanState, input: std.ReadMap, from: u64, limit: u64, wanted: |str| -> bool) -> Vec<(str, u64)> {
+    let data = input.view_of()[..std.num.min(input.len(), from.saturating_add(LOOK_AHEAD))]
+    let found: Vec<(str, u64)> = []
+    let node: u64 = 0
+    let i = from
+    while i < data.len() && found.len() < limit {
+        let (at, reached) = ac_advance(data, state.ac, i, node)
+        if at >= data.len() { break }
+        node = reached
+        i = at + 1
+        for pattern in state.ac.out[node] {
+            let name: str = state.patterns[pattern].name
+            if wanted(name) { found.push((name.clone(), i - state.ac.pat_len[pattern])) }
+        }
+    }
+    found
+}
+
+priv const LOOK_AHEAD: u64 = 67108864
+
 /// `scan_input` with something else in place of `parse_sig`, except for the signatures
 /// that use the memo.
 pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |str, u64| -> Option<Hit> from { parse }) -> Vec<Hit> {
