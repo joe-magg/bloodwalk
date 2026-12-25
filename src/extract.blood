@@ -8,7 +8,8 @@ pub fn has_internal_extractor(name: str) -> bool {
         "gzip" | "jboot_sch2" | "jpeg" | "mbr" | "pcapng" |
         "pem_certificate" | "pem_private_key" | "pem_public_key" | "png" | "riff" | "romfs" |
         "svg" | "trx" | "uimage" | "vxworks_symtab" | "wince" | "xz" |
-        "zlib" => true,
+        "zlib" | "openssl" | "dlink_tlv" | "dlke" | "shrs" | "encrpted_img" |
+        "dkbs" | "encfw" | "mh01" | "dms" => true,
         _ => false,
     }
 }
@@ -56,6 +57,9 @@ pub fn extract_sig(name: str, input: std.ReadMap, off: u64, outdir: str) -> Extr
         "autel" => ext_autel(input, off, outdir),
         "riff" => ext_riff(input, off, outdir),
         "vxworks_symtab" => ext_vxworks_symtab(input, off, outdir),
+        "openssl" | "dlink_tlv" | "dlke" | "shrs" | "encrpted_img" | "dkbs" | "encfw" => ext_encfw(input, off, outdir),
+        "mh01" => ext_mh01(input, off, outdir),
+        "dms" => ext_dms(input, off, outdir),
         _ => extr_result(false, 0u64),
     }
 }

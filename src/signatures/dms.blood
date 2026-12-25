@@ -1,6 +1,36 @@
-/// dms: not written yet.
+/// DMS firmware image: port of binwalk signatures/dms.rs
+/// (+ structures/dms.rs). The magic `0><1` sits four bytes into a header whose
+/// 16-bit words are swapped; the parser swaps the first 0x100 bytes and checks
+/// the big-endian fields unknown1, magic_p1 (0x4D47), magic_p2 (0x3C31303E),
+/// unknown2, image_size. The reported size is image_size, unchecked.
 namespace bloodwalk
 
-pub fn sig_dms_magics() -> Vec<Magic> { [] }
+pub fn sig_dms_magics() -> Vec<Magic> { [mk_magic("dms", b"0><1")] }
 
-pub fn sig_dms_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+pub fn sig_dms_parse(data: [u8], off: u64) -> Option<Hit> {
+    let MAGIC_OFFSET: u64 = 4u64
+    let MIN_SIZE: u64 = 0x100u64
+    if off < MAGIC_OFFSET { return .None }
+    let base: u64 = off - MAGIC_OFFSET
+    if base > data.len() || !has_bytes(data, base, MIN_SIZE) { return .None }
+    let swapped: [u8; 256] = [0u8; 256]
+    for i in 0..64u64 {
+        let p: u64 = base + 4u64 * i
+        let q: u64 = 4u64 * i
+        swapped[q] = data[p + 2u64]
+        swapped[q + 1u64] = data[p + 3u64]
+        swapped[q + 2u64] = data[p]
+        swapped[q + 3u64] = data[p + 1u64]
+    }
+    let magic_p1: u64 = swapped[2].to_u64() * 256u64 + swapped[3].to_u64()
+    let magic_p2: u64 = swapped[4].to_u64() * 16777216u64 + swapped[5].to_u64() * 65536u64 + swapped[6].to_u64() * 256u64 + swapped[7].to_u64()
+    if magic_p1 != 0x4D47u64 || magic_p2 != 0x3C31303Eu64 { return .None }
+    let image_size: u64 = swapped[12].to_u64() * 16777216u64 + swapped[13].to_u64() * 65536u64 + swapped[14].to_u64() * 256u64 + swapped[15].to_u64()
+    .Some(Hit {
+        name: "dms",
+        offset: base,
+        size: image_size,
+        description: "DMS firmware image, total size: ${image_size} bytes",
+        confidence: CONF_MED,
+    })
+}

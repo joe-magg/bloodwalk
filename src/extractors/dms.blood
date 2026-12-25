@@ -1,0 +1,33 @@
+/// DMS extractor: port of binwalk extractors/swapped.rs (u16 swap). Every
+/// four-byte group `abcd` becomes `cdab`; a trailing partial group is dropped.
+/// The whole rest of the input is swapped into swapped.bin, written in pieces.
+namespace bloodwalk
+
+priv const EXT_DMS_CHUNK: u64 = 1048576u64
+
+pub fn ext_dms(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
+    if off > data.len() { return extr_result(false, 0u64) }
+    let remaining: u64 = data.len() - off
+    let total: u64 = remaining - remaining % 4u64
+    if total == 0u64 { return extr_result(false, 0u64) }
+    let end: u64 = off + total
+    let at: u64 = off
+    let released: u64 = off
+    while at < end {
+        let n: u64 = if end - at < EXT_DMS_CHUNK { end - at } else { EXT_DMS_CHUNK }
+        let out: Vec<u8> = Vec.with_capacity<u8>(n)
+        let i: u64 = 0u64
+        while i < n {
+            out.push(data[at + i + 2u64])
+            out.push(data[at + i + 3u64])
+            out.push(data[at + i])
+            out.push(data[at + i + 1u64])
+            i = i + 4u64
+        }
+        if !append_file_under(outdir, "swapped.bin", out.view_of()) { return extr_result(false, total) }
+        at = at + n
+        release_behind(input, mut released, at)
+    }
+    extr_result(true, total)
+}

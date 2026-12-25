@@ -1,6 +1,40 @@
-/// dkbs: not written yet.
+/// DKBS firmware header: port of binwalk signatures/dkbs.rs
+/// (+ structures/dkbs.rs).
+///
+/// The `_dkbs_` magic occurs 7 bytes into a 0xA0-byte header. The header has a
+/// board ID (0x00), version (0x28) and boot device (0x70) as NUL-terminated
+/// strings, and a payload size at 0x68: big endian when its top byte is zero,
+/// otherwise little endian. The whole header plus the data must be present.
 namespace bloodwalk
 
-pub fn sig_dkbs_magics() -> Vec<Magic> { [] }
+pub fn sig_dkbs_magics() -> Vec<Magic> { [mk_magic("dkbs", b"_dkbs_")] }
 
-pub fn sig_dkbs_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+pub fn sig_dkbs_parse(data: [u8], off: u64) -> Option<Hit> {
+    let MAGIC_OFFSET: u64 = 7u64
+    let HEADER_SIZE: u64 = 0xA0u64
+    if off < MAGIC_OFFSET { return .None }
+    let base: u64 = off - MAGIC_OFFSET
+    if base > data.len() || !has_bytes(data, base, HEADER_SIZE) { return .None }
+    let board_id: str = cstring(data, base, 0x20u64)
+    let version: str = cstring(data, base + 0x28u64, 0x20u64)
+    let boot_device: str = cstring(data, base + 0x70u64, 0x20u64)
+    if dkbs_strings_valid(board_id, version, boot_device) == false { return .None }
+    let big = get_u32be(data, base + 0x68u64)?
+    let data_size: u64 = if (big & 0xFF000000u64) == 0u64 { big } else { get_u32le(data, base + 0x68u64)? }
+    let endianness: str = if (big & 0xFF000000u64) == 0u64 { "big" } else { "little" }
+    if data_size == 0u64 { return .None }
+    let available: u64 = data.len() - base
+    if available < HEADER_SIZE + data_size { return .None }
+    let description: str = "DKBS firmware header, board ID: ${board_id}, firmware version: ${version}, boot device: ${boot_device}, endianness: ${endianness}, header size: 160 bytes, data size: ${data_size}"
+    .Some(Hit {
+        name: "dkbs",
+        offset: base,
+        size: HEADER_SIZE,
+        description: description,
+        confidence: if base == 0u64 { CONF_HIGH } else { CONF_MED },
+    })
+}
+
+priv fn dkbs_strings_valid(a: str, b: str, c: str) -> bool {
+    a.len() > 0u64 && b.len() > 0u64 && c.len() > 0u64
+}
