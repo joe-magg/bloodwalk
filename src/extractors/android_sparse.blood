@@ -1,8 +1,8 @@
-/// Port of binwalk extractors/androidsparse.rs. Images can expand to many times
-/// their size, or claim to, so output is written in pieces.
-/// Chunks are RAW (stored), FILL (each block repeats the chunk's data, whole, until
-/// it holds at least `block_size` bytes), DONT_CARE (zeros) and CRC (ignored).
-/// A chunk that runs past the end of the file is an error.
+/// Android sparse image extractor. Images can expand to many times their size,
+/// or claim to, so output is written in pieces and both the declared total size
+/// and the cumulative chunks' blocks are bounded.
+/// Chunks are RAW (stored), FILL (its 4 bytes repeated to fill each block),
+/// DONT_CARE (zeros) and CRC (ignored).
 namespace bloodwalk
 
 priv const EXTSPARSE_FLUSH: u64 = 1048576u64
@@ -64,29 +64,62 @@ pub fn ext_android_sparse(input: std.ReadMap, off: u64, outdir: str) -> ExtrResu
     let fail: ExtrResult = extr_result(false, 0u64)
     let header: u64 = 28u64
     let chunk_header: u64 = 12u64
+    let max_unsparsed: u64 = 17179869184u64
     if !has_bytes(data, off, header) { return fail }
     if get_u16le(data, off + 4u64) != .Some(1u64) || get_u16le(data, off + 6u64) != .Some(0u64) { return fail }
     if get_u16le(data, off + 8u64) != .Some(header) || get_u16le(data, off + 10u64) != .Some(chunk_header) { return fail }
     let .Some(block_size) = get_u32le(data, off + 12u64) else { return fail }
+    let .Some(block_count) = get_u32le(data, off + 16u64) else { return fail }
     let .Some(chunk_count) = get_u32le(data, off + 20u64) else { return fail }
     if block_size % 4u64 != 0u64 { return fail }
+    if block_size > 0u64 && block_count > max_unsparsed / block_size { return fail }
 
     let out: SparseOutput = SparseOutput { dir: outdir.clone(), pending: Vec.new<u8>() }
     let released: u64 = off
-    let chunks: u64 = 0u64
+    let available: u64 = data.len()
+    let processed: u64 = 0u64
+    let blocks_written: u64 = 0u64
+    let have_last: bool = false
+    let last: u64 = 0u64
     let at: u64 = off + header
-    while has_bytes(data, at, chunk_header) {
+    while !(have_last && last >= at) && at < available {
+        if !has_bytes(data, at, chunk_header) { break }
         let .Some(kind) = get_u16le(data, at) else { break }
+        let .Some(reserved) = get_u16le(data, at + 2u64) else { break }
         let .Some(blocks) = get_u32le(data, at + 4u64) else { break }
         let .Some(size) = get_u32le(data, at + 8u64) else { break }
-        if kind < 0xCAC1u64 || kind > 0xCAC4u64 || get_u16le(data, at + 2u64) != .Some(0u64) { break }
-        if size < chunk_header || !has_bytes(data, at, size) { return fail }
-        if !extsparse_chunk(input, at + chunk_header, at + size, kind, blocks, block_size, mut out) { return fail }
+        if reserved != 0u64 { break }
+        if size < chunk_header { break }
+        let data_size: u64 = size - chunk_header
+        let is_raw: bool = kind == 0xCAC1u64
+        let is_fill: bool = kind == 0xCAC2u64
+        let is_dont_care: bool = kind == 0xCAC3u64
+        let is_crc: bool = kind == 0xCAC4u64
+        if !(is_raw || is_fill || is_dont_care || is_crc) { break }
+        if is_fill && data_size != 4u64 { break }
+        if is_dont_care && data_size != 0u64 { break }
+        if is_crc && data_size != 4u64 { break }
+        if blocks > block_count || blocks_written > block_count - blocks { break }
+        blocks_written = blocks_written + blocks
+        if is_raw {
+            if block_size == 0u64 {
+                if data_size != 0u64 { break }
+            } else {
+                if blocks > 18446744073709551615u64 / block_size { break }
+                if blocks * block_size != data_size { break }
+            }
+        }
+        let start: u64 = at + chunk_header
+        if !has_bytes(data, start, data_size) { break }
+        if !extsparse_chunk(input, start, start + data_size, kind, blocks, block_size, mut out) { break }
         release_behind(input, mut released, at)
-        chunks = chunks + 1u64
+        processed = processed + 1u64
+        have_last = true
+        last = at
         at = at + size
-        if size == 0u64 { break }
     }
-    if chunks != chunk_count || !extsparse_flush(mut out) { return fail }
-    extr_result(true, at - off)
+    if processed == chunk_count && extsparse_flush(mut out) {
+        return extr_result(true, at - off)
+    }
+    fail
 }

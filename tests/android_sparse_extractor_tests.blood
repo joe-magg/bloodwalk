@@ -111,33 +111,69 @@ test "ext_android_sparse fails when a RAW payload is truncated" {
     }
 }
 
-test "ext_android_sparse FILL repeats whole payload past block_size" {
+test "ext_android_sparse FILL repeats its four bytes across blocks" {
     provide { std.sys.MemFs } {
         let off: u64 = 0u64
         let buf: Vec<u8> = asx_header(off, 8u64, 2u64, 1u64)
-        // payload length 3, block_size 8 -> fill_block is 9 bytes per block.
-        asx_append_chunk(mut buf, 0xCAC2u64, 2u64, 15u64, [1u8, 2u8, 3u8])
-        let r: ExtrResult = extract_bytes("android_sparse", buf.view_of(), off, "/out_fill_uneven")
+        asx_append_chunk(mut buf, 0xCAC2u64, 2u64, 16u64, [1u8, 2u8, 3u8, 4u8])
+        let r: ExtrResult = extract_bytes("android_sparse", buf.view_of(), off, "/out_fill_even")
         assert r.success
-        assert r.size == 43u64
-        let data: Vec<u8> = std.sys.Fs.read("/out_fill_uneven/unsparsed.img")?
-        assert data.len() == 18u64
-        assert data[8u64] == 3u8 && data[9u64] == 1u8 && data[17u64] == 3u8
+        assert r.size == 44u64
+        let data: Vec<u8> = std.sys.Fs.read("/out_fill_even/unsparsed.img")?
+        assert data.len() == 16u64
+        assert data[0u64] == 1u8 && data[4u64] == 1u8
+        assert data[3u64] == 4u8 && data[15u64] == 4u8
     }
 }
 
-test "ext_android_sparse RAW writes declared payload regardless of block count" {
+test "ext_android_sparse rejects RAW payload not matching block count" {
     provide { std.sys.MemFs } {
         let off: u64 = 0u64
         let buf: Vec<u8> = asx_header(off, 4u64, 2u64, 1u64)
         // claims 2 blocks but payload is only 4 bytes (total_size 16).
         asx_append_chunk(mut buf, 0xCAC1u64, 2u64, 16u64, [9u8, 8u8, 7u8, 6u8])
         let r: ExtrResult = extract_bytes("android_sparse", buf.view_of(), off, "/out_rawbad")
-        assert r.success
-        assert r.size == 44u64
-        let data: Vec<u8> = std.sys.Fs.read("/out_rawbad/unsparsed.img")?
-        assert data.len() == 4u64
-        assert data[0u64] == 9u8 && data[3u64] == 6u8
+        assert !r.success
+    }
+}
+
+test "ext_android_sparse enforces header cap and block budget" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 3u64
+        // > 16 GiB declared output: rejected before any chunk walk.
+        let huge: Vec<u8> = asx_header(off, 0xFFFFFFFCu64, 0xFFFFFFFFu64, 0u64)
+        assert !extract_bytes("android_sparse", huge.view_of(), off, "/out_huge").success
+        // Chunk asks for more blocks than the header declares.
+        let over: Vec<u8> = asx_header(off, 4u64, 1u64, 1u64)
+        asx_append_chunk(mut over, 0xCAC3u64, 2u64, 12u64, [])
+        assert !extract_bytes("android_sparse", over.view_of(), off, "/out_over").success
+        // Second chunk pushes cumulative blocks past the header count.
+        let split: Vec<u8> = asx_header(off, 4u64, 1u64, 2u64)
+        asx_append_chunk(mut split, 0xCAC3u64, 1u64, 12u64, [])
+        asx_append_chunk(mut split, 0xCAC3u64, 1u64, 12u64, [])
+        assert !extract_bytes("android_sparse", split.view_of(), off, "/out_split").success
+    }
+}
+
+test "ext_android_sparse rejects malformed chunk payload sizes" {
+    provide { std.sys.MemFs } {
+        let off: u64 = 0u64
+        // total_size below header size.
+        let small: Vec<u8> = asx_header(off, 4u64, 1u64, 1u64)
+        asx_append_chunk(mut small, 0xCAC3u64, 1u64, 11u64, [])
+        assert !extract_bytes("android_sparse", small.view_of(), off, "/out_small").success
+        // FILL payload not 4 bytes.
+        let fill: Vec<u8> = asx_header(off, 4u64, 1u64, 1u64)
+        asx_append_chunk(mut fill, 0xCAC2u64, 1u64, 12u64, [])
+        assert !extract_bytes("android_sparse", fill.view_of(), off, "/out_fill0").success
+        // DONT_CARE with a payload.
+        let dc: Vec<u8> = asx_header(off, 4u64, 1u64, 1u64)
+        asx_append_chunk(mut dc, 0xCAC3u64, 1u64, 16u64, [1u8, 2u8, 3u8, 4u8])
+        assert !extract_bytes("android_sparse", dc.view_of(), off, "/out_dc").success
+        // CRC without its 4-byte payload.
+        let crc: Vec<u8> = asx_header(off, 4u64, 0u64, 1u64)
+        asx_append_chunk(mut crc, 0xCAC4u64, 0u64, 12u64, [])
+        assert !extract_bytes("android_sparse", crc.view_of(), off, "/out_crc").success
     }
 }
 
