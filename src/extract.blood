@@ -5,7 +5,7 @@ namespace bloodwalk
 pub fn has_internal_extractor(name: str) -> bool {
     match name {
         "android_sparse" | "arcadyan" | "autel" | "bzip2" | "gif" | "gpg_signed" |
-        "gzip" | "jboot_sch2" | "jpeg" | "mbr" | "pcapng" |
+        "gzip" | "jboot_sch2" | "jpeg" | "lzma" | "mbr" | "pcapng" |
         "pem_certificate" | "pem_private_key" | "pem_public_key" | "png" | "riff" | "romfs" |
         "svg" | "trx" | "uimage" | "vxworks_symtab" | "wince" | "xz" |
         "zlib" => true,
@@ -66,31 +66,34 @@ pub fn extract_sig(name: str, input: std.ReadMap, off: u64, outdir: str) -> Extr
 /// Returns the hit, and the extraction if it is already done. Nothing is left
 /// in `outdir` otherwise.
 pub fn parse_extracting(name: str, input: std.ReadMap, off: u64, outdir: str) -> (Option<Hit>, Option<ExtrResult>) needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    let lzma_size: u64 = 0u64
-    let r: ExtrResult = match name {
+    let data = input.view_of()
+    let r = match name {
         "gzip" => ext_gzip(input, off, outdir),
         "zlib" | "gpg_signed" => ext_zlib(input, off, outdir),
         "bzip2" => ext_bzip2(input, off, outdir),
-        "lzma" => {
-            let .Some(size) = sig_lzma_header(data, off) else { return (.None, .None) }
-            lzma_size = size
-            ext_lzma(input, off, outdir)
-        }
+        "xz" => ext_lzma(input, off, outdir),
+        "lzma" if sig_lzma_header_ok(data, off) => ext_lzma(input, off, outdir),
         _ => return (parse_sig(name, input, off), .None),
     }
     if !r.success || !dir_has_any_entry(outdir) {
         // Streams rejected before their first output were never written.
         if std.sys.Fs.exists(outdir) ?? true { remove_tree_quiet(outdir) }
-        return (if r.success || r.write_failed { parse_sig(name, input, off) } else { .None }, .None)
+        if r.success || r.write_failed { return (parse_sig(name, input, off), .None) }
+        return (if name == "xz" { sig_xz_hit(input, off, .Damaged) } else { .None }, .None)
     }
     let hit: Option<Hit> = match name {
         "gzip" => sig_gzip_hit(data, off, r.size),
         "zlib" => .Some(sig_zlib_hit(off, r.size)),
         // Upstream counts a checksum in this extractor's size, but not in the hit's.
-        "gpg_signed" => .Some(sig_gpg_hit(off, r.size - 4u64)),
+        "gpg_signed" => .Some(sig_gpg_hit(off, r.size - 4)),
         "bzip2" => .Some(sig_bzip2_hit(off, r.size)),
-        _ => .Some(sig_lzma_hit(data, off, lzma_size, r.size)),
+        "lzma" => .Some(sig_lzma_hit(data, off, r.size)),
+        _ => sig_xz_hit(input, off, .Size(r.size)),
     }
+    // A later stream can be damaged, which is a case for another extractor.
+    if hit is .Some(h) { if h.prefer.len() > 0 {
+        remove_tree_quiet(outdir)
+        return (hit, .None)
+    } }
     (hit, .Some(r))
 }

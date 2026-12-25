@@ -1,0 +1,48 @@
+diff --git a/src/main.rs b/src/main.rs
+index 2f5f293..4122ed7 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -155,7 +155,8 @@ fn main() -> ExitCode {
+      * Main loop.
+      * Loop until all pending thread jobs are complete and there are no more files in the queue.
+      */
+-    while !target_files.is_empty() || workers.active_count() > 0 {
++    let mut spawned: usize = 0;
++    while !target_files.is_empty() || file_count < spawned {
+         // If there are files waiting to be analyzed and there is at least one free thread in the pool
+         if !target_files.is_empty() && workers.active_count() < workers.max_count() {
+             // Get the next file path from the target_files queue
+@@ -164,6 +165,7 @@ fn main() -> ExitCode {
+                 .expect("Failed to retrieve next file from the queue");
+ 
+             // Spawn a new worker for the new file
++            spawned += 1;
+             spawn_worker(
+                 &workers,
+                 binwalker.clone(),
+diff --git a/src/signatures/xz.rs b/src/signatures/xz.rs
+index 10479a4..105a28b 100644
+--- a/src/signatures/xz.rs
++++ b/src/signatures/xz.rs
+@@ -25,7 +25,7 @@ pub fn xz_parser(file_data: &[u8], offset: usize) -> Result<SignatureResult, Sig
+     let mut next_offset = offset;
+     let mut previous_offset = None;
+     let mut stream_header_count = 0;
+-    let available_data = file_data.len() - offset;
++    let available_data = file_data.len();
+ 
+     // XZ streams can be concatenated together, need to process them all to determine the size of an XZ file
+     while is_offset_safe(available_data, next_offset, previous_offset) {
+diff --git a/src/signatures/zip.rs b/src/signatures/zip.rs
+index 0c90136..5e6f6c9 100644
+--- a/src/signatures/zip.rs
++++ b/src/signatures/zip.rs
+@@ -38,7 +38,7 @@ pub fn zip_parser(file_data: &[u8], offset: usize) -> Result<SignatureResult, Si
+             }
+             // If the ZIP file is corrupted and no EOCD header exists, attempt to parse all the individual ZIP file headers
+             Err(_) => {
+-                let available_data = file_data.len() - offset;
++                let available_data = file_data.len();
+                 let mut previous_file_header_offset = None;
+                 let mut next_file_header_offset = offset + zip_file_header.total_size;
+ 

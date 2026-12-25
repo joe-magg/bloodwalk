@@ -1,4 +1,4 @@
-/// lzma: port of binwalk 3.1.0 signatures/lzma.rs (+ structures/lzma.rs).
+/// lzma: port of signatures/lzma.rs (+ structures/lzma.rs).
 ///
 /// The header (properties, dictionary size, decompressed size) has no real magic,
 /// so the patterns are the common combinations of its first two fields, and the
@@ -22,32 +22,30 @@ pub fn sig_lzma_magics() -> Vec<Magic> {
 }
 
 pub fn sig_lzma_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
-    let data: [u8] = input.view_of()
-    let decompressed_size = sig_lzma_header(data, off)?
-    let (ok, consumed, out_len) = lzma_auto_decompress_count(input, off)
-    if !ok || out_len == 0u64 { return .None }
-    .Some(sig_lzma_hit(data, off, decompressed_size, consumed))
+    let data = input.view_of()
+    if !sig_lzma_header_ok(data, off) { return .None }
+    let (ok, consumed, _) = lzma_auto_decompress_count(input, off)
+    if ok { .Some(sig_lzma_hit(data, off, consumed)) } else { .None }
 }
 
-/// The decompressed size field of a plausible header: between 256 bytes and 4 GiB,
-/// or all ones for unknown, and followed by a zero byte.
-pub fn sig_lzma_header(data: [u8], off: u64) -> Option<u64> {
-    if !has_bytes(data, off, 14u64) || data[off + 13u64] != 0u8 { return .None }
-    let decompressed_size = get_u64le(data, off + 5u64)?
-    if decompressed_size < 256u64 { return .None }
-    if decompressed_size > 0xFFFFFFFFu64 && decompressed_size != std.u64.MAX { return .None }
-    .Some(decompressed_size)
+/// The uncompressed size is between 256 bytes and 4 GiB, or all ones for unknown, and
+/// followed by a zero byte.
+pub fn sig_lzma_header_ok(data: [u8], off: u64) -> bool {
+    if !has_bytes(data, off, 14) || data[off + 13] != 0 { return false }
+    let size = std.bytes.load_u64_le(data, off + 5)
+    size == std.u64.MAX || (size >= 256 && size <= 0xFFFFFFFF)
 }
 
 /// The hit for a stream already known to be valid, of `consumed` bytes.
-pub fn sig_lzma_hit(data: [u8], off: u64, decompressed_size: u64, consumed: u64) -> Hit {
-    let dictionary_size: u64 = get_u32le(data, off + 1u64) ?? 0u64
-    let uncompressed: str = if decompressed_size == std.u64.MAX { "-1" } else { "${decompressed_size}" }
+pub fn sig_lzma_hit(data: [u8], off: u64, consumed: u64) -> Hit requires has_bytes(data, off, 14) {
+    let dictionary = std.bytes.load_u32_le(data, off + 1)
+    let size = std.bytes.load_u64_le(data, off + 5)
+    let uncompressed = if size == std.u64.MAX { "-1" } else { "${size}" }
     Hit {
         name: "lzma",
         offset: off,
         size: consumed,
-        description: "LZMA compressed data, properties: 0x${hex_upper(data[off].to_u64())}, dictionary size: ${dictionary_size} bytes, compressed size: ${consumed} bytes, uncompressed size: ${uncompressed} bytes",
+        description: "LZMA compressed data, properties: 0x${hex_upper(data[off].to_u64())}, dictionary size: ${dictionary} bytes, compressed size: ${consumed} bytes, uncompressed size: ${uncompressed} bytes",
         confidence: CONF_HIGH,
     }
 }

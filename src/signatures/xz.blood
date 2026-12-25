@@ -1,50 +1,48 @@
-/// XZ: port of binwalk 3.1.0 signatures/xz.rs (+ structures/xz.rs).
+/// XZ: one or more streams, each decoded in full to validate it and to learn its size.
+/// Only the checksum of the 12-byte stream header is verified before that. A stream that
+/// turns out damaged is still reported, for 7z, which may extract a part of it.
 ///
-/// Upstream 3.1.0 does not decode during signature validation:
-///   - parse_xz_header requires 12 bytes and checks only that
-///     crc32(flags bytes 6..8) == header_crc (u32 LE at 8..12); magic bytes
-///     and flags are never compared.
-///   - xz_stream_size scans data[offset+12..] for every "YZ" occurrence and
-///     takes the first one where footer_start = match_offset - 10 is
-///     non-negative, 4-byte aligned, has 12 bytes, and its CRC32 over
-///     footer[4..10] matches footer_crc (u32 LE at footer[0..4]). The
-///     reported size is 12 + footer_start + 12.
-///   - Description is always "XZ compressed data, total size: N bytes".
+/// Deviation: upstream misses streams in the second half of a file (it compares an
+/// offset in the file with the size of what is left of it).
 namespace bloodwalk
 
 pub fn sig_xz_magics() -> Vec<Magic> { [mk_magic("xz", b"\xFD7zXZ\x00")] }
 
-priv fn xz_stream_size(input: std.ReadMap, base: u64) -> Option<u64> {
-    let data: [u8] = input.view_of()
-    // The footer magic ends the 12-byte footer, which is aligned to 4 bytes.
-    let from: u64 = base + 10u64
-    while find_input(input, from, b"YZ") is .Some(p) {
-        let footer: u64 = p - 10u64
-        if (footer - base) % 4u64 == 0u64 {
-            let stored = get_u32le(data, footer)?
-            if crc32(data, footer + 4u64, 6u64) == stored { return .Some(footer - base + 12u64) }
-        }
-        from = p + 1u64
-    }
-    .None
+priv fn xz_header_ok(data: [u8], at: u64) -> bool {
+    has_bytes(data, at, 12) && std.hash.crc32(data[at + 6..at + 8]) == std.bytes.load_u32_le(data, at + 8)
 }
 
-pub fn sig_xz_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
-    let data: [u8] = input.view_of()
-    if off >= data.len() { return .None }
-    if !has_bytes(data, off, 12u64) { return .None }
-    let stored_crc = get_u32le(data, off + 8u64)?
-    if crc32(data, off + 6u64, 2u64) != stored_crc { return .None }
+/// What is already known of the first stream.
+@derive(Copy)
+pub enum XzFirst { Unknown, Damaged, Size(u64) }
 
-    let base: u64 = off + 12u64
-    if base >= data.len() { return .None }
-    let stream_data_size = xz_stream_size(input, base)?
-    let total: u64 = 12u64 + stream_data_size
+pub fn sig_xz_parse(input: std.ReadMap, off: u64) -> Option<Hit> { sig_xz_hit(input, off, .Unknown) }
+
+pub fn sig_xz_hit(input: std.ReadMap, off: u64, first: XzFirst) -> Option<Hit> {
+    let data = input.view_of()
+    if !xz_header_ok(data, off) { return .None }
+    let size: u64 = 0
+    let damaged = false
+    while !damaged && xz_header_ok(data, off + size) {
+        let known = if size == 0 { first } else { XzFirst.Unknown }
+        let stream: Option<u64> = match known {
+            .Size(n) => .Some(n),
+            .Damaged => .None,
+            .Unknown => {
+                let (ok, consumed, _) = lzma_auto_decompress_count(input, off + size)
+                if ok { .Some(consumed) } else { .None }
+            }
+        }
+        match stream { .Some(n) => { size = size + n }, .None => { damaged = true } }
+    }
+    let state = if damaged { ", valid header with malformed data stream" } else { "" }
+    let total = if size > 0 { ", total size: ${size} bytes" } else { "" }
     .Some(Hit {
         name: "xz",
         offset: off,
-        size: total,
-        description: "XZ compressed data, total size: ${total} bytes",
+        size: size,
+        description: "XZ compressed data${state}${total}",
         confidence: CONF_HIGH,
+        prefer: if damaged { "7zip" } else { "" },
     })
 }

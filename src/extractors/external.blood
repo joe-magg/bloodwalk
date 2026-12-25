@@ -24,7 +24,7 @@ priv fn seven_zip(extension: str) -> ExternalTool {
 /// (or it has none). Also those that a hit can ask for with `Hit.prefer`.
 pub fn external_tool(name: str) -> Option<ExternalTool> {
     match name {
-        "7zip" | "zip" | "cpio" | "cramfs" | "compressd" | "efigpt" | "lzma" | "apfs" | "arj" => .Some(seven_zip("bin")),
+        "7zip" | "zip" | "cpio" | "cramfs" | "compressd" | "efigpt" | "apfs" | "arj" => .Some(seven_zip("bin")),
         // 7z does not recognise some kinds of ISO image by another name.
         "iso9660" => .Some(seven_zip("iso")),
         "tarball" => .Some(ExternalTool { command: "tar", extension: "tar", args: ["-x", "-f", CARVED], exit_codes: [2u64] }),
