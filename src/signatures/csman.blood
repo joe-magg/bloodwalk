@@ -1,6 +1,167 @@
-/// csman: not written yet.
+/// csman: port of binwalk 3.1.0 signatures/csman.rs (+ structures/csman.rs and
+/// the dry run of extractors/csman.rs). The header gives an endianness and a
+/// block of entries, optionally raw-DEFLATE compressed after a two-byte prefix.
+/// Entry data is decoded in pieces and never held whole; output is capped at
+/// upstream's 100 MiB decompression limit.
 namespace bloodwalk
 
-pub fn sig_csman_magics() -> Vec<Magic> { [] }
+pub const CSMAN_MAX_DECOMPRESSED: u64 = 104857600u64
+priv const CSMAN_HEADER_SIZE: u64 = 16u64
 
-pub fn sig_csman_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+@derive(Copy)
+pub struct CsmanHeader {
+    compressed: bool
+    data_size: u64
+    little: bool
+}
+
+pub fn csman_parse_header(data: [u8]) -> Option<CsmanHeader> {
+    if !has_bytes(data, 0u64, CSMAN_HEADER_SIZE) { return .None }
+    let big_magic = get_u16be(data, 0u64)?
+    let little: bool = big_magic == 0x4353u64
+    let compressed_size: u64 = 0u64
+    let decompressed_size: u64 = 0u64
+    if little {
+        compressed_size = get_u32le(data, 4u64)?
+        decompressed_size = get_u32le(data, 12u64)?
+    } else {
+        compressed_size = get_u32be(data, 4u64)?
+        decompressed_size = get_u32be(data, 12u64)?
+    }
+    let compressed: bool = compressed_size != decompressed_size
+    if compressed {
+        if get_u8(data, CSMAN_HEADER_SIZE) is .Some(b) {
+            if b != 0x78u8 { return .None }
+        }
+    }
+    .Some(CsmanHeader { compressed: compressed, data_size: compressed_size, little: little })
+}
+
+@derive(Copy)
+priv struct CsmanValState {
+    little: bool
+    entries: u64 = 0u64
+    hdr: [u8; 6]
+    hdr_len: u64 = 0u64
+    value_left: u64 = 0u64
+}
+
+priv fn csman_feed_val(mut st: CsmanValState, chunk: [u8]) -> () {
+    let at: u64 = 0u64
+    while at < chunk.len() {
+        if st.value_left > 0u64 {
+            let take: u64 = if st.value_left < chunk.len() - at { st.value_left } else { chunk.len() - at }
+            st.value_left = st.value_left - take
+            at = at + take
+            if st.value_left == 0u64 { st.entries = st.entries + 1u64 }
+        } else {
+            let need: u64 = 6u64 - st.hdr_len
+            let take: u64 = if need < chunk.len() - at { need } else { chunk.len() - at }
+            for i in 0u64..take { st.hdr[st.hdr_len + i] = chunk[at + i] }
+            st.hdr_len = st.hdr_len + take
+            at = at + take
+            if st.hdr_len == 6u64 {
+                let size: u64 = if st.little {
+                    st.hdr[4].to_u64() | (st.hdr[5].to_u64() << 8u64)
+                } else {
+                    (st.hdr[4].to_u64() << 8u64) | st.hdr[5].to_u64()
+                }
+                st.hdr_len = 0u64
+                st.value_left = size
+                if size == 0u64 { st.entries = st.entries + 1u64 }
+            }
+        }
+    }
+}
+
+priv fn csman_val_finish(st: CsmanValState) -> bool {
+    if st.value_left != 0u64 || st.hdr_len == 0u64 { return false }
+    if st.hdr_len < 4u64 { return false }
+    let tag: u64 = if st.little {
+        st.hdr[0].to_u64() | (st.hdr[1].to_u64() << 8u64) | (st.hdr[2].to_u64() << 16u64) | (st.hdr[3].to_u64() << 24u64)
+    } else {
+        (st.hdr[0].to_u64() << 24u64) | (st.hdr[1].to_u64() << 16u64) | (st.hdr[2].to_u64() << 8u64) | st.hdr[3].to_u64()
+    }
+    tag == 0u64 && st.entries > 0u64
+}
+
+priv fn csman_validate_slice(entries: [u8], little: bool) -> bool {
+    let st: CsmanValState = CsmanValState { little: little, entries: 0u64, hdr: [0u8; 6], hdr_len: 0u64, value_left: 0u64 }
+    csman_feed_val(mut st, entries)
+    csman_val_finish(st)
+}
+
+/// Decode the raw DEFLATE stream in `input[start..end]`, counting output and
+/// validating entries piece by piece.
+priv fn csman_validate_inflate(input: std.ReadMap, start: u64, end: u64, little: bool) -> bool {
+    if start > end || end > input.len() { return false }
+    let data: [u8] = input.view_of()[start..end]
+    let st: DfState = df_new()
+    let vs: CsmanValState = CsmanValState { little: little, entries: 0u64, hdr: [0u8; 6], hdr_len: 0u64, value_left: 0u64 }
+    let total: u64 = 0u64
+    let released: u64 = start
+    loop {
+        release_behind(input, mut released, start + st.br.at)
+        if st.phase is DfPhase.Header {
+            if st.last { break }
+            if !df_header(mut st, data) { return false }
+            continue
+        }
+        let step: DfStep = if st.phase is DfPhase.Stored { df_stored(mut st, data) } else { df_codes(mut st, data) }
+        if step == DfStep.Bad { return false }
+        if step == DfStep.BlockEnd {
+            st.phase = DfPhase.Header
+            continue
+        }
+        if st.out_pos > DF_WINDOW {
+            total = total + (st.out_pos - DF_WINDOW)
+            if total > CSMAN_MAX_DECOMPRESSED { return false }
+            csman_feed_val(mut vs, st.out.view_of()[DF_WINDOW..st.out_pos])
+        }
+        df_next_piece(mut st)
+    }
+    if st.out_pos > DF_WINDOW {
+        total = total + (st.out_pos - DF_WINDOW)
+        if total > CSMAN_MAX_DECOMPRESSED { return false }
+        csman_feed_val(mut vs, st.out.view_of()[DF_WINDOW..st.out_pos])
+    }
+    csman_val_finish(vs)
+}
+
+pub fn sig_csman_magics() -> Vec<Magic> {
+    [mk_short_magic("csman", b"SC", 0u64), mk_short_magic("csman", b"CS", 0u64)]
+}
+
+/// The hit for an already validated header, without checking the entries.
+pub fn sig_csman_hit(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
+    if off > data.len() { return .None }
+    let .Some(h) = csman_parse_header(data[off..]) else { return .None }
+    if !has_bytes(data, off + CSMAN_HEADER_SIZE, h.data_size) { return .None }
+    let size: u64 = CSMAN_HEADER_SIZE + h.data_size
+    .Some(Hit {
+        name: "csman",
+        offset: off,
+        size: size,
+        description: "CSman DAT file, total size: ${size} bytes",
+        confidence: CONF_HIGH,
+    })
+}
+
+pub fn sig_csman_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
+    let data: [u8] = input.view_of()
+    if !starts_with(data, off, b"SC") && !starts_with(data, off, b"CS") { return .None }
+    if off > data.len() { return .None }
+    let .Some(h) = csman_parse_header(data[off..]) else { return .None }
+    let entries_start: u64 = off + CSMAN_HEADER_SIZE
+    if !has_bytes(data, entries_start, h.data_size) { return .None }
+    let ok: bool = if h.compressed {
+        if h.data_size < 2u64 { false }
+        else { csman_validate_inflate(input, entries_start + 2u64, entries_start + h.data_size, h.little) }
+    } else {
+        let end: u64 = entries_start + h.data_size
+        csman_validate_slice(data[entries_start..end], h.little)
+    }
+    if !ok { return .None }
+    sig_csman_hit(input, off)
+}

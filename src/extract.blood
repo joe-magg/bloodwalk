@@ -4,8 +4,8 @@ namespace bloodwalk
 
 pub fn has_internal_extractor(name: str) -> bool {
     match name {
-        "android_sparse" | "arcadyan" | "autel" | "bzip2" | "gif" | "gpg_signed" |
-        "gzip" | "jboot_sch2" | "jpeg" | "mbr" | "pcapng" |
+        "android_sparse" | "arcadyan" | "autel" | "bzip2" | "csman" | "dxbc" | "gif" | "gpg_signed" |
+        "gzip" | "jboot_sch2" | "jpeg" | "matter_ota" | "mbr" | "pcapng" |
         "pem_certificate" | "pem_private_key" | "pem_public_key" | "png" | "riff" | "romfs" |
         "svg" | "trx" | "uimage" | "vxworks_symtab" | "wince" | "xz" |
         "zlib" => true,
@@ -49,6 +49,9 @@ pub fn extract_sig(name: str, input: std.ReadMap, off: u64, outdir: str) -> Extr
         "svg" => ext_svg(input, off, outdir),
         "mbr" => ext_mbr(input, off, outdir),
         "pcapng" => ext_pcap(input, off, outdir),
+        "csman" => ext_csman(input, off, outdir),
+        "dxbc" => ext_dxbc(input, off, outdir),
+        "matter_ota" => ext_matter_ota(input, off, outdir),
         "pem_certificate" | "pem_public_key" | "pem_private_key" => ext_pem(input, off, outdir),
         "wince" => ext_wince(input, off, outdir),
         // The decoder tells the two apart, as upstream's does.
@@ -72,6 +75,7 @@ pub fn parse_extracting(name: str, input: std.ReadMap, off: u64, outdir: str) ->
         "gzip" => ext_gzip(input, off, outdir),
         "zlib" | "gpg_signed" => ext_zlib(input, off, outdir),
         "bzip2" => ext_bzip2(input, off, outdir),
+        "csman" => ext_csman(input, off, outdir),
         "lzma" => {
             let .Some(size) = sig_lzma_header(data, off) else { return (.None, .None) }
             lzma_size = size
@@ -90,6 +94,7 @@ pub fn parse_extracting(name: str, input: std.ReadMap, off: u64, outdir: str) ->
         // Upstream counts a checksum in this extractor's size, but not in the hit's.
         "gpg_signed" => .Some(sig_gpg_hit(off, r.size - 4u64)),
         "bzip2" => .Some(sig_bzip2_hit(off, r.size)),
+        "csman" => sig_csman_hit(input, off),
         _ => .Some(sig_lzma_hit(data, off, lzma_size, r.size)),
     }
     (hit, .Some(r))

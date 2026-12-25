@@ -1,0 +1,19 @@
+/// Port of binwalk extractors/matter_ota.rs: carves the payload after the fixed
+/// header and the TLV block as matter_payload.bin.
+namespace bloodwalk
+
+pub fn ext_matter_ota(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    let r: ExtrResult = extr_result(false, 0u64)
+    let data: [u8] = input.view_of()
+    if off > data.len() { return r }
+    let .Some(h) = matter_parse_header(data[off..]) else { return r }
+    let total_header_size: u64 = MATTER_FIXED_HEADER + h.header_size
+    r.success = true
+    r.size = h.total_size
+    let payload_start: u64 = off.wrapping_add(total_header_size)
+    let payload_end: u64 = payload_start.wrapping_add(h.payload_size)
+    if payload_start <= payload_end && payload_end <= data.len() {
+        r.success = carve_input(outdir, "matter_payload.bin", input, payload_start, payload_end - payload_start)
+    }
+    r
+}

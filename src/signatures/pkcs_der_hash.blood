@@ -1,6 +1,36 @@
-/// pkcs_der_hash: not written yet.
+/// pkcs_der_hash: port of binwalk 3.1.0 signatures/pkcs_der.rs. DigestInfo
+/// prefixes for MD5, SHA-1, SHA-256, SHA-384 and SHA-512; the size is the prefix
+/// length and the description names the hash.
 namespace bloodwalk
 
-pub fn sig_pkcs_der_hash_magics() -> Vec<Magic> { [] }
+priv const PKCS_DER_MD5: [u8; 18] = b"\x30\x20\x30\x0c\x06\x08\x2a\x86\x48\x86\xf7\x0d\x02\x05\x05\x00\x04\x10"
+priv const PKCS_DER_SHA1: [u8; 15] = b"\x30\x21\x30\x09\x06\x05\x2b\x0e\x03\x02\x1a\x05\x00\x04\x14"
+priv const PKCS_DER_SHA256: [u8; 19] = b"\x30\x31\x30\x0d\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x01\x05\x00\x04\x20"
+priv const PKCS_DER_SHA384: [u8; 19] = b"\x30\x41\x30\x0d\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x02\x05\x00\x04\x30"
+priv const PKCS_DER_SHA512: [u8; 18] = b"\x30\x51\x30\x0d\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x03\x05\x00\x04"
 
-pub fn sig_pkcs_der_hash_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+pub fn sig_pkcs_der_hash_magics() -> Vec<Magic> {
+    [
+        mk_magic("pkcs_der_hash", PKCS_DER_MD5.to_vec()),
+        mk_magic("pkcs_der_hash", PKCS_DER_SHA1.to_vec()),
+        mk_magic("pkcs_der_hash", PKCS_DER_SHA256.to_vec()),
+        mk_magic("pkcs_der_hash", PKCS_DER_SHA384.to_vec()),
+        mk_magic("pkcs_der_hash", PKCS_DER_SHA512.to_vec()),
+    ]
+}
+
+pub fn sig_pkcs_der_hash_parse(data: [u8], off: u64) -> Option<Hit> {
+    let (name, size) = if starts_with(data, off, PKCS_DER_MD5) { ("MD5", 18u64) }
+        else if starts_with(data, off, PKCS_DER_SHA1) { ("SHA1", 15u64) }
+        else if starts_with(data, off, PKCS_DER_SHA256) { ("SHA256", 19u64) }
+        else if starts_with(data, off, PKCS_DER_SHA384) { ("SHA384", 19u64) }
+        else if starts_with(data, off, PKCS_DER_SHA512) { ("SHA512", 18u64) }
+        else { return .None }
+    .Some(Hit {
+        name: "pkcs_der_hash",
+        offset: off,
+        size: size,
+        description: "PKCS DER hash, ${name}",
+        confidence: CONF_MED,
+    })
+}

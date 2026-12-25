@@ -1,6 +1,141 @@
-/// matter_ota: not written yet.
+/// matter_ota: port of binwalk 3.1.0 signatures/matter_ota.rs (+
+/// structures/matter_ota.rs and extractors/matter_ota.rs). The header carries a
+/// TLV block whose size is checked against the declared payload and total sizes.
 namespace bloodwalk
 
-pub fn sig_matter_ota_magics() -> Vec<Magic> { [] }
+pub struct MatterOtaHeader {
+    total_size: u64
+    header_size: u64
+    vendor_id: u64
+    product_id: u64
+    version: str
+    payload_size: u64
+    image_digest_type: u64
+    image_digest: str
+}
 
-pub fn sig_matter_ota_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+priv const MATTER_MAGIC: [u8; 4] = b"\x1e\xf1\xee\x1b"
+priv const MATTER_FIXED_HEADER: u64 = 16u64
+priv const MATTER_FIELDS: [str; 10] = [
+    "VendorID", "ProductID", "SoftwareVersion", "SoftwareVersionString", "PayloadSize",
+    "MinApplicableSoftwareVersion", "MaxApplicableSoftwareVersion", "ReleaseNotesURL",
+    "ImageDigestType", "ImageDigest",
+]
+
+priv fn matter_read_le(data: [u8], at: u64, width: u64) -> Option<u64> {
+    if width == 1u64 {
+        let .Some(b) = get_u8(data, at) else { return .None }
+        return .Some(b.to_u64())
+    }
+    if width == 2u64 { return get_u16le(data, at) }
+    if width == 4u64 { return get_u32le(data, at) }
+    get_u64le(data, at)
+}
+
+priv fn matter_parse_tlv(data: [u8], mut result: MatterOtaHeader) -> bool {
+    let next: u64 = 0u64
+    let last: u64 = 0u64
+    let has_last: bool = false
+    while next < data.len() && (!has_last || last < next) {
+        let rest: [u8] = data[next..]
+        let control: u8 = rest[0]
+        let element_type: u8 = control & 0x1Fu8
+        let tag_control: u8 = control >> 5u8
+        let width: u64 = match element_type & 3u8 {
+            0u8 => 1u64,
+            1u8 => 2u64,
+            2u8 => 4u64,
+            _ => 8u64,
+        }
+        let tag: Option<u64> = match tag_control {
+            0u8 => .None,
+            1u8 => {
+                let .Some(t) = get_u8(rest, 1u64) else { return false }
+                .Some(t.to_u64())
+            }
+            _ => return false,
+        }
+        let field_offset: u64 = if tag_control == 0u8 { 1u64 } else { 2u64 }
+        let new_offset: u64 = 0u64
+        if element_type == 21u8 || element_type == 24u8 {
+            new_offset = field_offset
+            if tag is .Some(t) {
+                if t >= MATTER_FIELDS.len() { return false }
+            }
+        } else if element_type >= 4u8 && element_type <= 7u8 {
+            let .Some(v) = matter_read_le(rest, field_offset, width) else { return false }
+            new_offset = field_offset + width
+            if tag is .Some(t) {
+                if t >= MATTER_FIELDS.len() { return false }
+                match t {
+                    0u64 => result.vendor_id = v,
+                    1u64 => result.product_id = v,
+                    4u64 => result.payload_size = v,
+                    8u64 => result.image_digest_type = v,
+                    _ => {},
+                }
+            }
+        } else if element_type >= 12u8 && element_type <= 15u8 {
+            let .Some(len) = matter_read_le(rest, field_offset, width) else { return false }
+            let start: u64 = field_offset + width
+            if len > rest.len() - start { return false }
+            let s: str = cstring(rest, start, len)
+            new_offset = start + len
+            if tag is .Some(t) {
+                if t >= MATTER_FIELDS.len() { return false }
+                if t == 3u64 { result.version = s.clone() }
+            }
+        } else if element_type >= 16u8 && element_type <= 19u8 {
+            let .Some(len) = matter_read_le(rest, field_offset, width) else { return false }
+            let start: u64 = field_offset + width
+            if len > rest.len() - start { return false }
+            new_offset = start + len
+            if tag is .Some(t) {
+                if t >= MATTER_FIELDS.len() { return false }
+                if t == 9u64 { result.image_digest = std.enc.hex_str_in(rest[start..start + len], .Lower) }
+            }
+        } else {
+            return false
+        }
+        last = next
+        has_last = true
+        next = next + new_offset
+    }
+    true
+}
+
+/// Parse a Matter OTA header at the start of `data`.
+pub fn matter_parse_header(data: [u8]) -> Option<MatterOtaHeader> {
+    if !has_bytes(data, 0u64, MATTER_FIXED_HEADER) { return .None }
+    let total_size = get_u64le(data, 4u64)?
+    let header_size = get_u32le(data, 12u64)?
+    if !has_bytes(data, MATTER_FIXED_HEADER, header_size) { return .None }
+    let header_data: [u8] = data[MATTER_FIXED_HEADER..MATTER_FIXED_HEADER + header_size]
+    let result: MatterOtaHeader = MatterOtaHeader {
+        total_size: total_size,
+        header_size: header_size,
+        vendor_id: 0u64,
+        product_id: 0u64,
+        version: "",
+        payload_size: 0u64,
+        image_digest_type: 0u64,
+        image_digest: "",
+    }
+    if !matter_parse_tlv(header_data, mut result) { return .None }
+    if result.payload_size.wrapping_add(MATTER_FIXED_HEADER).wrapping_add(header_size) != total_size { return .None }
+    .Some(result)
+}
+
+pub fn sig_matter_ota_magics() -> Vec<Magic> { [mk_short_magic("matter_ota", MATTER_MAGIC.to_vec(), 0u64)] }
+
+pub fn sig_matter_ota_parse(data: [u8], off: u64) -> Option<Hit> {
+    if !starts_with(data, off, MATTER_MAGIC) || off >= data.len() { return .None }
+    let .Some(h) = matter_parse_header(data[off..]) else { return .None }
+    .Some(Hit {
+        name: "matter_ota",
+        offset: off,
+        size: h.header_size,
+        description: "Matter OTA firmware, total size: ${h.total_size} bytes, tlv header size: ${h.header_size} bytes, vendor id: 0x${std.text.fmt_hex_u64(h.vendor_id, 0u64)}, product id: 0x${std.text.fmt_hex_u64(h.product_id, 0u64)}, version: ${h.version}, payload size: ${h.payload_size} bytes, digest type: ${h.image_digest_type}, payload digest: ${h.image_digest}",
+        confidence: CONF_HIGH,
+    })
+}

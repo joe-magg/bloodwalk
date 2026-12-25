@@ -1,0 +1,178 @@
+/// Port of binwalk extractors/csman.rs: validates the CSMAN DAT entries and
+/// writes each one as its key in uppercase hex, .dat, streaming decompressed
+/// entries to disk under upstream's 100 MiB decompression limit.
+namespace bloodwalk
+
+priv struct CsmanWriteState {
+    little: bool
+    outdir: str
+    entries: u64
+    hdr: [u8; 6]
+    hdr_len: u64
+    value_left: u64
+    pending_name: str
+    file_started: bool
+    processed: Map<u64, u64>
+    created: Vec<str>
+    write_failed: bool
+}
+
+priv fn csman_write_entry(mut st: CsmanWriteState, key: u64, size: u64) -> bool needs { std.sys.Fs } {
+    let base: str = "${std.text.fmt_hex_u64_upper(key, 8u64)}.dat"
+    let file_name: str = ""
+    if st.processed.get_cloned(key) is .Some(n) {
+        file_name = "${base}_${n}"
+        st.processed.insert(key, n + 1u64)
+    } else {
+        file_name = base
+        st.processed.insert(key, 1u64)
+    }
+    st.pending_name = file_name
+    st.file_started = false
+    st.value_left = size
+    if size == 0u64 {
+        let empty: Vec<u8> = Vec.new<u8>()
+        if !write_file_under(st.outdir, st.pending_name, empty.view_of()) {
+            st.write_failed = true
+            return false
+        }
+        st.created.push(st.pending_name.clone())
+        st.entries = st.entries + 1u64
+    }
+    true
+}
+
+priv fn csman_write_part(mut st: CsmanWriteState, part: [u8]) -> bool needs { std.sys.Fs } {
+    let ok: bool = false
+    if st.file_started {
+        ok = append_file_under(st.outdir, st.pending_name, part)
+    } else {
+        st.file_started = true
+        ok = write_file_under(st.outdir, st.pending_name, part)
+        if ok { st.created.push(st.pending_name.clone()) }
+    }
+    if !ok { st.write_failed = true }
+    ok
+}
+
+priv fn csman_feed_write(mut st: CsmanWriteState, chunk: [u8]) -> bool needs { std.sys.Fs } {
+    let at: u64 = 0u64
+    while at < chunk.len() {
+        if st.value_left > 0u64 {
+            let take: u64 = if st.value_left < chunk.len() - at { st.value_left } else { chunk.len() - at }
+            if !csman_write_part(mut st, chunk[at..at + take]) { return false }
+            st.value_left = st.value_left - take
+            at = at + take
+            if st.value_left == 0u64 { st.entries = st.entries + 1u64 }
+        } else {
+            let need: u64 = 6u64 - st.hdr_len
+            let take: u64 = if need < chunk.len() - at { need } else { chunk.len() - at }
+            for i in 0u64..take { st.hdr[st.hdr_len + i] = chunk[at + i] }
+            st.hdr_len = st.hdr_len + take
+            at = at + take
+            if st.hdr_len == 6u64 {
+                let key: u64 = 0u64
+                let size: u64 = 0u64
+                if st.little {
+                    key = st.hdr[0].to_u64() | (st.hdr[1].to_u64() << 8u64) | (st.hdr[2].to_u64() << 16u64) | (st.hdr[3].to_u64() << 24u64)
+                    size = st.hdr[4].to_u64() | (st.hdr[5].to_u64() << 8u64)
+                } else {
+                    key = (st.hdr[0].to_u64() << 24u64) | (st.hdr[1].to_u64() << 16u64) | (st.hdr[2].to_u64() << 8u64) | st.hdr[3].to_u64()
+                    size = (st.hdr[4].to_u64() << 8u64) | st.hdr[5].to_u64()
+                }
+                st.hdr_len = 0u64
+                if !csman_write_entry(mut st, key, size) { return false }
+            }
+        }
+    }
+    true
+}
+
+priv fn csman_write_finish(st: CsmanWriteState) -> bool {
+    if st.write_failed || st.value_left != 0u64 || st.hdr_len == 0u64 { return false }
+    if st.hdr_len < 4u64 { return false }
+    let tag: u64 = if st.little {
+        st.hdr[0].to_u64() | (st.hdr[1].to_u64() << 8u64) | (st.hdr[2].to_u64() << 16u64) | (st.hdr[3].to_u64() << 24u64)
+    } else {
+        (st.hdr[0].to_u64() << 24u64) | (st.hdr[1].to_u64() << 16u64) | (st.hdr[2].to_u64() << 8u64) | st.hdr[3].to_u64()
+    }
+    tag == 0u64 && st.entries > 0u64
+}
+
+priv fn csman_write_inflate(input: std.ReadMap, start: u64, end: u64, mut st: CsmanWriteState) -> bool needs { std.sys.Fs } {
+    if start > end || end > input.len() { return false }
+    let data: [u8] = input.view_of()[start..end]
+    let ds: DfState = df_new()
+    let total: u64 = 0u64
+    let released: u64 = start
+    loop {
+        release_behind(input, mut released, start + ds.br.at)
+        if ds.phase is DfPhase.Header {
+            if ds.last { break }
+            if !df_header(mut ds, data) { return false }
+            continue
+        }
+        let step: DfStep = if ds.phase is DfPhase.Stored { df_stored(mut ds, data) } else { df_codes(mut ds, data) }
+        if step == DfStep.Bad { return false }
+        if step == DfStep.BlockEnd {
+            ds.phase = DfPhase.Header
+            continue
+        }
+        if ds.out_pos > DF_WINDOW {
+            total = total + (ds.out_pos - DF_WINDOW)
+            if total > CSMAN_MAX_DECOMPRESSED { return false }
+            if !csman_feed_write(mut st, ds.out.view_of()[DF_WINDOW..ds.out_pos]) { return false }
+        }
+        df_next_piece(mut ds)
+    }
+    if ds.out_pos > DF_WINDOW {
+        total = total + (ds.out_pos - DF_WINDOW)
+        if total > CSMAN_MAX_DECOMPRESSED { return false }
+        if !csman_feed_write(mut st, ds.out.view_of()[DF_WINDOW..ds.out_pos]) { return false }
+    }
+    true
+}
+
+pub fn ext_csman(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    let r: ExtrResult = extr_result(false, 0u64)
+    let data: [u8] = input.view_of()
+    if off > data.len() { return r }
+    let .Some(h) = csman_parse_header(data[off..]) else { return r }
+    let entries_start: u64 = off + CSMAN_HEADER_SIZE
+    if !has_bytes(data, entries_start, h.data_size) { return r }
+    let total: u64 = CSMAN_HEADER_SIZE + h.data_size
+    let st: CsmanWriteState = CsmanWriteState {
+        little: h.little,
+        outdir: outdir.clone(),
+        entries: 0u64,
+        hdr: [0u8; 6],
+        hdr_len: 0u64,
+        value_left: 0u64,
+        pending_name: "",
+        file_started: false,
+        processed: Map.new<u64, u64>(),
+        created: Vec.new<str>(),
+        write_failed: false,
+    }
+    let entries_end: u64 = entries_start + h.data_size
+    let parsed: bool = if h.compressed {
+        if h.data_size < 2u64 { false }
+        else { csman_write_inflate(input, entries_start + 2u64, entries_end, mut st) }
+    } else {
+        csman_feed_write(mut st, data[entries_start..entries_end])
+    }
+    let ok: bool = parsed && csman_write_finish(st)
+    if ok {
+        r.success = true
+        r.size = total
+    } else {
+        for name in st.created.view_of() {
+            let _removed: bool = try { std.sys.Fs.remove(safe_join(st.outdir, name))?; true } catch { std.sys.IoError { .. } => false }
+        }
+        if st.write_failed {
+            r.size = total
+            r.write_failed = true
+        }
+    }
+    r
+}

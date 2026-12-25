@@ -1,0 +1,125 @@
+/// Tests for signatures/dxbc.blood
+namespace bloodwalk
+
+priv fn dxt_u32le(mut v: Vec<u8>, x: u64) {
+    v.push((x & 255u64).to_u8())
+    v.push(((x >> 8u64) & 255u64).to_u8())
+    v.push(((x >> 16u64) & 255u64).to_u8())
+    v.push(((x >> 24u64) & 255u64).to_u8())
+}
+
+priv fn dxt_put_u32le(mut v: Vec<u8>, at: u64, x: u64) {
+    v[at] = (x & 255u64).to_u8()
+    v[at + 1u64] = ((x >> 8u64) & 255u64).to_u8()
+    v[at + 2u64] = ((x >> 16u64) & 255u64).to_u8()
+    v[at + 3u64] = ((x >> 24u64) & 255u64).to_u8()
+}
+
+priv fn dxt_header(one: u64, total: u64, count: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    for b in b"DXBC" { v.push(b) }
+    for _i in 0u64..16u64 { v.push(0u8) }
+    dxt_u32le(mut v, one)
+    dxt_u32le(mut v, total)
+    dxt_u32le(mut v, count)
+    v
+}
+
+/// Header + one offset table entry pointing at a 4-byte chunk id at 36.
+priv fn dxt_one(chunk: [u8; 4], total: u64) -> Vec<u8> {
+    let v: Vec<u8> = dxt_header(1u64, total, 1u64)
+    dxt_u32le(mut v, 36u64)
+    for b in chunk { v.push(b) }
+    v
+}
+
+test "dxbc parses no-chunk and shader model variants" {
+    let empty: Vec<u8> = dxt_header(1u64, 32u64, 0u64)
+    let .Some(h0) = parse_slice("dxbc", empty.view_of(), 0u64) else {
+        assert false
+        return
+    }
+    assert h0.size == 32u64
+    assert h0.confidence == CONF_HIGH
+    assert h0.description == "DirectX shader bytecode, Unknown Shader Model"
+
+    let shdr: Vec<u8> = dxt_one(b"SHDR", 40u64)
+    let .Some(h1) = parse_slice("dxbc", shdr.view_of(), 0u64) else {
+        assert false
+        return
+    }
+    assert h1.size == 40u64
+    assert h1.description == "DirectX shader bytecode, Shader Model 4"
+
+    let shex: Vec<u8> = dxt_one(b"SHEX", 40u64)
+    let .Some(h2) = parse_slice("dxbc", shex.view_of(), 0u64) else {
+        assert false
+        return
+    }
+    assert h2.description == "DirectX shader bytecode, Shader Model 5"
+
+    // Both models present: SHDR wins.
+    let both: Vec<u8> = dxt_header(1u64, 44u64, 2u64)
+    dxt_u32le(mut both, 40u64)
+    dxt_u32le(mut both, 44u64)
+    for b in b"SHDR" { both.push(b) }
+    for b in b"SHEX" { both.push(b) }
+    let .Some(h3) = parse_slice("dxbc", both.view_of(), 0u64) else {
+        assert false
+        return
+    }
+    assert h3.description == "DirectX shader bytecode, Shader Model 4"
+}
+
+test "dxbc rejects bad headers and handles large sizes and offsets" {
+    let bad_one: Vec<u8> = dxt_one(b"SHDR", 40u64)
+    dxt_put_u32le(mut bad_one, 20u64, 0u64)
+    assert parse_slice("dxbc", bad_one.view_of(), 0u64) is .None
+
+    let too_many: Vec<u8> = dxt_header(1u64, 32u64, 33u64)
+    assert parse_slice("dxbc", too_many.view_of(), 0u64) is .None
+    let thirty_two: Vec<u8> = dxt_header(1u64, 32u64, 32u64)
+    // No offset table bytes present yet.
+    assert parse_slice("dxbc", thirty_two.view_of(), 0u64) is .None
+
+    let max_size: Vec<u8> = dxt_one(b"SHDR", 0xFFFFFFFFu64)
+    let .Some(h) = parse_slice("dxbc", max_size.view_of(), 0u64) else {
+        assert false
+        return
+    }
+    assert h.size == 0xFFFFFFFFu64
+
+    // Chunk offset may point at the header itself (DXBC), or past EOF.
+    let zero_off: Vec<u8> = dxt_one(b"SHDR", 40u64)
+    dxt_put_u32le(mut zero_off, 32u64, 0u64)
+    let .Some(hz) = parse_slice("dxbc", zero_off.view_of(), 0u64) else {
+        assert false
+        return
+    }
+    assert hz.description == "DirectX shader bytecode, Unknown Shader Model"
+    let far_off: Vec<u8> = dxt_one(b"SHDR", 40u64)
+    dxt_put_u32le(mut far_off, 32u64, 0xFFFFFFFFu64)
+    assert parse_slice("dxbc", far_off.view_of(), 0u64) is .None
+
+    let junk: Vec<u8> = b"\x00DXBC".to_vec()
+    assert parse_slice("dxbc", junk.view_of(), 1u64) is .None
+    assert parse_slice("dxbc", max_size.view_of(), 18446744073709551615u64) is .None
+}
+
+test "dxbc prefix truncations never trap" {
+    let full: Vec<u8> = dxt_one(b"SHDR", 40u64)
+    let n: u64 = 0u64
+    while n <= full.len() {
+        let p: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < n { p.push(full[i]); i = i + 1u64 }
+        let r: Option<Hit> = parse_slice("dxbc", p.view_of(), 0u64)
+        if n == full.len() {
+            assert r is .Some(_)
+        } else {
+            assert r is .None
+        }
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}

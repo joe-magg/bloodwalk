@@ -1,6 +1,25 @@
-/// md5: not written yet.
+/// md5: port of binwalk 3.1.0 signatures/hashes.rs (md5_magic/md5_parser). The
+/// first four MD5 round constants; upstream validates nothing beyond the magic.
 namespace bloodwalk
 
-pub fn sig_md5_magics() -> Vec<Magic> { [] }
+/// Big endian first, as in upstream's magic list.
+pub fn sig_md5_magics() -> Vec<Magic> {
+    [
+        mk_magic("md5", b"\xd7\x6a\xa4\x78\xe8\xc7\xb7\x56\x24\x20\x70\xdb\xc1\xbd\xce\xee"),
+        mk_magic("md5", b"\x78\xa4\x6a\xd7\x56\xb7\xc7\xe8\xdb\x70\x20\x24\xee\xce\xbd\xc1"),
+    ]
+}
 
-pub fn sig_md5_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+pub fn sig_md5_parse(data: [u8], off: u64) -> Option<Hit> {
+    let magics: Vec<Magic> = sig_md5_magics()
+    let endian: str = if starts_with(data, off, magics[0].pat) { "big" }
+        else if starts_with(data, off, magics[1].pat) { "little" }
+        else { return .None }
+    .Some(Hit {
+        name: "md5",
+        offset: off,
+        size: 16u64,
+        description: "MD5 hash constants, ${endian} endian",
+        confidence: CONF_LOW,
+    })
+}

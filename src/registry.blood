@@ -356,7 +356,7 @@ pub fn parse_sig_with(name: str, input: std.ReadMap, off: u64, mut memo: ScanMem
         "wince" => sig_wince_parse(data, off),
         "dahua_zip" => sig_dahua_zip_parse(data, off),
         "mh01" => sig_mh01_parse(data, off),
-        "csman" => sig_csman_parse(data, off),
+        "csman" => sig_csman_parse(input, off),
         "dxbc" => sig_dxbc_parse(data, off),
         "dlink_tlv" => sig_dlink_tlv_parse(data, off),
         "dlke" => sig_dlke_parse(data, off),

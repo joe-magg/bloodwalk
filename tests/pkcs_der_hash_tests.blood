@@ -1,0 +1,46 @@
+/// Tests for signatures/pkcs_der_hash.blood
+namespace bloodwalk
+
+test "pkcs der hash identifies every digest prefix" {
+    let ms: Vec<Magic> = sig_pkcs_der_hash_magics()
+    let names: [str; 5] = ["MD5", "SHA1", "SHA256", "SHA384", "SHA512"]
+    assert ms.len() == 5u64
+    for i in 0u64..5u64 {
+        let m: Magic = ms[i]
+        let buf: Vec<u8> = b"\xaa\xbb\xcc".to_vec()
+        for b in m.pat.view_of() { buf.push(b) }
+        buf.push(0x55u8)
+        let .Some(h) = sig_pkcs_der_hash_parse(buf.view_of(), 3u64) else {
+            assert false
+            continue
+        }
+        assert h.name == "pkcs_der_hash"
+        assert h.offset == 3u64
+        assert h.size == m.pat.len()
+        assert h.confidence == CONF_MED
+        assert h.description == "PKCS DER hash, ${names[i]}"
+    }
+}
+
+test "pkcs der hash rejects short/corrupt prefixes and never traps" {
+    let ms: Vec<Magic> = sig_pkcs_der_hash_magics()
+    for m in ms.view_of() {
+        let pat: [u8] = m.pat.view_of()
+        let n: u64 = 0u64
+        while n < pat.len() {
+            let p: Vec<u8> = Vec.new<u8>()
+            let i: u64 = 0u64
+            while i < n { p.push(pat[i]); i = i + 1u64 }
+            assert sig_pkcs_der_hash_parse(p.view_of(), 0u64) is .None
+            n = n + 1u64
+        }
+        let bad: Vec<u8> = pat.to_vec()
+        bad[pat.len() - 1u64] = bad[pat.len() - 1u64] ^ 1u8
+        assert sig_pkcs_der_hash_parse(bad.view_of(), 0u64) is .None
+    }
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_pkcs_der_hash_parse(empty.view_of(), 0u64) is .None
+    let pat: [u8] = ms[0].pat.view_of()
+    assert sig_pkcs_der_hash_parse(pat, 18446744073709551615u64) is .None
+    assert sig_pkcs_der_hash_parse(pat, 4294967295u64) is .None
+}

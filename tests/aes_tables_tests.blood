@@ -1,0 +1,60 @@
+/// Tests for signatures/aes_tables.blood
+namespace bloodwalk
+
+priv fn aet_magics_all() -> Vec<Magic> {
+    let all: Vec<Magic> = Vec.new<Magic>()
+    all.append_move(sig_aes_forward_table_magics())
+    all.append_move(sig_aes_reverse_table_magics())
+    all.append_move(sig_aes_rcon_magics())
+    all.append_move(sig_aes_acceleration_table_magics())
+    all
+}
+
+test "aes tables accept every magic at a nonzero offset" {
+    let all: Vec<Magic> = aet_magics_all()
+    let desc: [str; 4] = ["AES Forward Table", "AES Reverse Table", "AES RCON", "AES Acceleration Table"]
+    for m in all.view_of() {
+        let buf: Vec<u8> = b"\x11\x22\x33".to_vec()
+        for b in m.pat.view_of() { buf.push(b) }
+        buf.push(0x99u8)
+        let .Some(h) = parse_slice(m.name, buf.view_of(), 3u64) else {
+            assert false
+            continue
+        }
+        assert h.name == m.name
+        assert h.offset == 3u64
+        assert h.size == 0u64
+        assert h.confidence == CONF_LOW
+        assert desc.any({ d => d == h.description })
+    }
+}
+
+test "aes tables reject corrupt or short magic and never trap" {
+    let all: Vec<Magic> = aet_magics_all()
+    for m in all.view_of() {
+        let pat: [u8] = m.pat.view_of()
+        let i: u64 = 0u64
+        while i < pat.len() {
+            let buf: Vec<u8> = b"\xaa\xbb".to_vec()
+            let j: u64 = 0u64
+            while j < i {
+                buf.push(pat[j])
+                j = j + 1u64
+            }
+            assert parse_slice(m.name, buf.view_of(), 2u64) is .None
+            i = i + 1u64
+        }
+        // A flipped first byte never matches any other table pattern.
+        let bad: Vec<u8> = b"\xaa".to_vec()
+        bad.push(pat[0] ^ 0x80u8)
+        let j2: u64 = 1u64
+        while j2 < pat.len() {
+            bad.push(pat[j2])
+            j2 = j2 + 1u64
+        }
+        assert parse_slice(m.name, bad.view_of(), 1u64) is .None
+        let empty: Vec<u8> = Vec.new<u8>()
+        assert parse_slice(m.name, empty.view_of(), 0u64) is .None
+        assert parse_slice(m.name, pat, 18446744073709551615u64) is .None
+    }
+}
