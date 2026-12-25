@@ -24,7 +24,7 @@ test "ext_gzip rejects invalid and truncated input" {
         let junk: Vec<u8> = [0x00u8, 0x11u8, 0x22u8, 0x33u8]
         let r: ExtrResult = extract_bytes("gzip", junk.view_of(), 0u64, "/out")
         assert !r.success
-        assert r.size == 0u64
+        assert r.size is .None
 
         let full: Vec<u8> = extg_fixture()
         let cut: Vec<u8> = Vec.new<u8>()
@@ -43,7 +43,7 @@ test "ext_gzip writes decompressed.bin under outdir" {
         let buf: Vec<u8> = extg_fixture()
         let r: ExtrResult = extract_bytes("gzip", buf.view_of(), 3u64, "/out")
         assert r.success
-        assert r.size == 7u64
+        assert r.size == .Some(7u64)
         let data: Vec<u8> = std.sys.Fs.read("/out/decompressed.bin")?
         assert data.len() == 2u64
         assert data[0u64] == 0x68u8

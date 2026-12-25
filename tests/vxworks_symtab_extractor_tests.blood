@@ -40,7 +40,7 @@ test "ext_vxworks_symtab writes pretty JSON in serde field order" {
         let buf: Vec<u8> = extvx_build(5u64, false, 250u64, 0x500u64)
         let r: ExtrResult = extract_bytes("vxworks_symtab", buf.view_of(), 5u64, "/out")
         assert r.success
-        assert r.size == 4000u64
+        assert r.size == .Some(4000u64)
         assert r.do_not_recurse
         let data: Vec<u8> = std.sys.Fs.read("/out/symtab.json")?
         let json: str = try { std.bytes.to_str(data.view_of())? } catch { std.Malformed { .. } => "" }
@@ -56,7 +56,7 @@ test "ext_vxworks_symtab big-endian types map to symtype strings" {
         let buf: Vec<u8> = extvx_build(4u64, true, 250u64, 0x700u64)
         let r: ExtrResult = extract_bytes("vxworks_symtab", buf.view_of(), 4u64, "/out")
         assert r.success
-        assert r.size == 4000u64
+        assert r.size == .Some(4000u64)
         let data: Vec<u8> = std.sys.Fs.read("/out/symtab.json")?
         let json: str = try { std.bytes.to_str(data.view_of())? } catch { std.Malformed { .. } => "" }
         assert json.contains("\"symtype\": \"initialized data\"")
@@ -69,14 +69,14 @@ test "ext_vxworks_symtab requires 250 valid entries and never traps" {
         let less: Vec<u8> = extvx_build(5u64, false, 249u64, 0x500u64)
         let rl: ExtrResult = extract_bytes("vxworks_symtab", less.view_of(), 5u64, "/out")
         assert !rl.success
-        assert rl.size == 0u64
+        assert rl.size is .None
 
         // 251 entries but the last one has name_ptr == 0: stops at 250 anyway.
         let mut_buf: Vec<u8> = extvx_build(5u64, false, 251u64, 0x500u64)
         extvx_put_u32(mut mut_buf, 5u64 + 250u64 * 16u64, 0u64, false)
         let r2: ExtrResult = extract_bytes("vxworks_symtab", mut_buf.view_of(), 5u64, "/out")
         assert r2.success
-        assert r2.size == 4000u64
+        assert r2.size == .Some(4000u64)
 
         // Invalid entry in the middle stops the walk before 250.
         let bad_mid: Vec<u8> = extvx_build(5u64, false, 250u64, 0x500u64)

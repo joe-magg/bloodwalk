@@ -38,7 +38,7 @@ test "ext_mbr carves partition with exact name and bytes" {
         let r: ExtrResult = extract_bytes("mbr", buf.view_of(), 0u64, "/out_mbrw")
         assert r.success
         assert !r.do_not_recurse
-        assert r.size == 2048u64
+        assert r.size == .Some(2048u64)
         let data: Vec<u8> = std.sys.Fs.read("/out_mbrw/Linux_partition.0")?
         assert data.len() == 1536u64
         let i: u64 = 0u64
@@ -60,7 +60,7 @@ test "ext_mbr carves multiple partitions with zero-based indices" {
         b[511u64] = 0xaau8
         let r: ExtrResult = extract_bytes("mbr", b.view_of(), 0u64, "/out_mbrm")
         assert r.success
-        assert r.size == 4608u64
+        assert r.size == .Some(4608u64)
         let p0: Vec<u8> = std.sys.Fs.read("/out_mbrm/NTFS_IFS_HPFS_exFAT_partition.0")?
         assert p0.len() == 1536u64
         let p1: Vec<u8> = std.sys.Fs.read("/out_mbrm/FAT32_partition.1")?

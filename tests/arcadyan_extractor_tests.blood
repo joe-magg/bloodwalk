@@ -87,7 +87,7 @@ test "ext_arcadyan writes decompressed.bin" {
         let buf: Vec<u8> = arx_prepend(rel.view_of(), base, 0x33u8)
         let r: ExtrResult = extract_bytes("arcadyan", buf.view_of(), base, "/out")
         assert r.success
-        assert r.size == 34u64
+        assert r.size == .Some(34u64)
         let data: Vec<u8> = std.sys.Fs.read("/out/decompressed.bin")?
         let text: str = try { std.bytes.to_str(data.view_of())? } catch { std.Malformed { .. } => "" }
         assert text == "hello lzma\n"

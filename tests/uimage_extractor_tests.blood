@@ -68,7 +68,7 @@ test "ext_uimage writes header-named file with spaces replaced" {
         let r: ExtrResult = extract_bytes("uimage", buf.view_of(), off, "/out")
         assert r.success
         assert !r.do_not_recurse
-        assert r.size == 68u64
+        assert r.size == .Some(68u64)
         let data: Vec<u8> = std.sys.Fs.read("/out/test_img.bin")?
         assert data.len() == 4u64
         assert data[0u64] == 0xDEu8
@@ -84,7 +84,7 @@ test "ext_uimage bad data CRC reports success with header-only size and writes n
         let buf: Vec<u8> = uex_fixture(off, "testimg", true)
         let r: ExtrResult = extract_bytes("uimage", buf.view_of(), off, "/out")
         assert r.success
-        assert r.size == 64u64
+        assert r.size == .Some(64u64)
         let exists: bool = std.sys.Fs.exists("/out/testimg.bin")?
         assert !exists
     }
@@ -97,7 +97,7 @@ test "ext_uimage ignores bad header CRC when called directly" {
         buf[off + 4u64] = buf[off + 4u64] ^ 1u8
         let r: ExtrResult = extract_bytes("uimage", buf.view_of(), off, "/out")
         assert r.success
-        assert r.size == 68u64
+        assert r.size == .Some(68u64)
         assert std.sys.Fs.exists("/out/testimg.bin")?
     }
 }
@@ -109,7 +109,7 @@ test "ext_uimage slash and traversal names are confined under outdir" {
         let buf: Vec<u8> = uex_fixture(off, "a/b", false)
         let r: ExtrResult = extract_bytes("uimage", buf.view_of(), off, "/out")
         assert !r.success
-        assert r.size == 68u64
+        assert r.size == .Some(68u64)
         assert !(std.sys.Fs.exists("/out/a")?)
 
         // Traversal components are normalized away and cannot escape.
@@ -144,7 +144,7 @@ test "ext_uimage rejects truncated headers and out-of-bounds data sizes" {
         }
         let r: ExtrResult = extract_bytes("uimage", short.view_of(), off, "/out")
         assert !r.success
-        assert r.size == 0u64
+        assert r.size is .None
 
         let junk: Vec<u8> = [0x00u8, 0x11u8, 0x22u8, 0x33u8]
         let jr: ExtrResult = extract_bytes("uimage", junk.view_of(), 0u64, "/out")

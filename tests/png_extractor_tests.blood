@@ -52,7 +52,7 @@ test "ext_png writes image.png with exact source slice" {
         let r: ExtrResult = extract_bytes("png", buf.view_of(), 7u64, "/out_pngw")
         assert r.success
         assert !r.do_not_recurse
-        assert r.size == 61u64
+        assert r.size == .Some(61u64)
         let data: Vec<u8> = std.sys.Fs.read("/out_pngw/image.png")?
         assert data.len() == 61u64
         let i: u64 = 0u64
@@ -74,7 +74,7 @@ test "ext_png rejects truncated chunk walk and garbage without writing" {
         while i < n { cut.push(buf[i]); i = i + 1u64 }
         let r1: ExtrResult = extract_bytes("png", cut.view_of(), 3u64, "/out_pngf")
         assert !r1.success
-        assert r1.size == 0u64
+        assert r1.size is .None
 
         let junk: Vec<u8> = Vec.new<u8>()
         let k: u64 = 0u64

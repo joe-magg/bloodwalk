@@ -26,6 +26,6 @@ pub fn ext_pem(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { 
     if !starts_with(data, off, std.bytes.of_str("-----BEGIN ")) { return r }
     let .Some(size) = ext_pem_size(data, off) else { return r }
     r.success = carve_input(outdir, if certificate { "pem.crt" } else { "pem.key" }, input, off, size)
-    r.size = size
+    r.size = .Some(size)
     r
 }

@@ -33,13 +33,14 @@ pub struct Magic {
     magic_offset: u64
 }
 
-/// Result of an extraction attempt (port of `ExtractionResult` fields
-/// that the CLI displays). `size` = total consumed size when known.
+/// Result of an extraction attempt.
 @derive(Copy)
 pub struct ExtrResult {
     success: bool
-    size: u64
-    do_not_recurse: bool
+    /// How much of the input it covers, for the log. Known even if the data was fine
+    /// but could not be written; never known for encrypted data.
+    size: Option<u64> = .None
+    do_not_recurse: bool = false
     /// Writing the output failed, which says nothing about the stream.
     write_failed: bool = false
 }

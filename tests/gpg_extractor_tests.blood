@@ -20,7 +20,7 @@ test "ext_gpg writes decompressed.bin with the inflated bytes" {
         let r: ExtrResult = extract_bytes("gpg_signed", buf.view_of(), 2u64, "/out")
         assert r.success
         assert !r.do_not_recurse
-        assert r.size == 9u64
+        assert r.size == .Some(9u64)
         let data: Vec<u8> = std.sys.Fs.read("/out/decompressed.bin")?
         assert data.len() == 2u64
         assert data[0u64] == 0x68u8
@@ -45,7 +45,7 @@ test "ext_gpg extracts truncated output and rejects empty, garbage and bad offse
         let cut: Vec<u8> = full.slice(0u64, full.len() - 1u64)
         let tr: ExtrResult = extract_bytes("gpg_signed", cut.view_of(), 2u64, "/out")
         assert tr.success
-        assert tr.size == 8u64
+        assert tr.size == .Some(8u64)
         assert std.sys.Fs.read_text("/out/decompressed.bin")? == "h"
 
         // Valid empty raw deflate stored block after the 2-byte header.

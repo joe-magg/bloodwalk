@@ -21,7 +21,7 @@ test "ext_svg writes image.svg with exact source slice" {
         let r: ExtrResult = extract_bytes("svg", buf.view_of(), 4u64, "/out_svgw")
         assert r.success
         assert r.do_not_recurse
-        assert r.size == body.len()
+        assert r.size == .Some(body.len())
         let data: Vec<u8> = std.sys.Fs.read("/out_svgw/image.svg")?
         assert data.len() == body.len()
         let i: u64 = 0u64

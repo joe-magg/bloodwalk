@@ -51,7 +51,7 @@ test "ext_pcap writes capture.pcapng with exact source slice" {
         let r: ExtrResult = extract_bytes("pcapng", buf.view_of(), 6u64, "/out_pcapw")
         assert r.success
         assert r.do_not_recurse
-        assert r.size == 48u64
+        assert r.size == .Some(48u64)
         let data: Vec<u8> = std.sys.Fs.read("/out_pcapw/capture.pcapng")?
         assert data.len() == 48u64
         let i: u64 = 0u64
@@ -67,7 +67,7 @@ test "ext_pcap supports big-endian sections and rejects incomplete/garbage input
         let big: Vec<u8> = xtpcap_valid(0u64, true)
         let rb: ExtrResult = extract_bytes("pcapng", big.view_of(), 0u64, "/out_pcapb")
         assert rb.success
-        assert rb.size == 48u64
+        assert rb.size == .Some(48u64)
 
         // Only the section block (block_count = 1) must fail.
         let only_section: Vec<u8> = Vec.new<u8>()

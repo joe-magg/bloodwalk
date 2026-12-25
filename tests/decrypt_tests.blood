@@ -1,0 +1,50 @@
+/// Tests for decrypt.blood: AES vectors, hex/salt parsing, degraded input.
+namespace bloodwalk
+
+priv fn dec_t_hex(s: str) -> Vec<u8> {
+    std.text.from_hex(s) ?? Vec.new<u8>()
+}
+
+test "aes decrypt block vectors" {
+    let key: Vec<u8> = dec_t_hex("000102030405060708090a0b0c0d0e0f")
+    let .Some(k) = decrypt_aes_key_init(key.view_of()) else { assert false; return }
+    let ct: Vec<u8> = dec_t_hex("69c4e0d86a7b0430d8cdb78070b4c55a")
+    let out: [u8; 16] = decrypt_aes_block(k, ct.view_of(), 0u64)
+    let pt: Vec<u8> = dec_t_hex("00112233445566778899aabbccddeeff")
+    for i in 0..16u64 { assert out[i] == pt[i] }
+    let key2: Vec<u8> = dec_t_hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+    let .Some(k2) = decrypt_aes_key_init(key2.view_of()) else { assert false; return }
+    let ct2: Vec<u8> = dec_t_hex("8ea2b7ca516745bfeafc49904b496089")
+    let out2: [u8; 16] = decrypt_aes_block(k2, ct2.view_of(), 0u64)
+    for i in 0..16u64 { assert out2[i] == pt[i] }
+    assert decrypt_aes_key_init(key.view_of()[0..15u64]).is_none()
+    assert decrypt_aes_key_init(key2.view_of()[0..24u64]).is_none()
+}
+
+test "unhex and nested openssl salt checks" {
+    let bad1: Vec<u8> = dec_t_hex("00112233445566778899aabbccddeeff")
+    assert decrypt_unhex16(bad1.view_of()[0..15u64]).is_none()
+    bad1[0] = 0x67u8
+    assert decrypt_unhex16(bad1.view_of()).is_none()
+    let ok: Vec<u8> = std.bytes.of_str("00112233445566778899AABBCCDDEEFF")
+    assert decrypt_unhex16(ok.view_of()).is_some()
+
+    let buf: Vec<u8> = Vec.new<u8>()
+    for b in std.bytes.of_str("Salted__") { buf.push(b) }
+    for _ in 0..8u64 { buf.push(0u8) }
+    assert decrypt_openssl_nested(buf.view_of(), 0u64).is_none()
+    for i in 8..16u64 { buf[i] = 0x41u8 }
+    assert decrypt_openssl_nested(buf.view_of(), 0u64).is_none()
+    buf[15] = 0xFFu8
+    assert decrypt_openssl_nested(buf.view_of(), 0u64).is_some()
+    assert decrypt_openssl_nested(buf.view_of()[0..15u64], 0u64).is_none()
+}
+
+test "decrypt_plan on short and huge offsets never traps" {
+    let junk: Vec<u8> = dec_t_hex("53416c7465645f5f0102030405060708")
+    assert decrypt_plan(junk.view_of(), 0u64).is_none()
+    assert decrypt_plan(junk.view_of(), 0xFFFFFFFFFFFFFFFFu64).is_none()
+    assert decrypt_plan(junk.view_of(), 0x100000000u64).is_none()
+    let empty: [u8] = []
+    assert decrypt_plan(empty, 0u64).is_none()
+}

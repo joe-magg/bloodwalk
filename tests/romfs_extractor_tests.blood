@@ -103,7 +103,7 @@ test "ext_romfs extracts dir, executable file and symlink, skips device" {
         let r: ExtrResult = extract_bytes("romfs", buf.view_of(), base, out)
         assert r.success
         assert !r.do_not_recurse
-        assert r.size == 192u64
+        assert r.size == .Some(192u64)
         assert std.sys.Fs.exists("${out}/vol/d")?
         let f: Vec<u8> = std.sys.Fs.read("${out}/vol/d/f.txt")?
         assert extr_eq(f.view_of(), std.bytes.of_str("HELLO").view_of())
@@ -127,7 +127,7 @@ test "ext_romfs rejects bad checksum, truncated and garbage input" {
     provide { std.sys.MemFs } {
         let r1: ExtrResult = extract_bytes("romfs", bad.view_of(), base, "/out")
         assert !r1.success
-        assert r1.size == 0u64
+        assert r1.size is .None
         let r2: ExtrResult = extract_bytes("romfs", cut.view_of(), base, "/out")
         assert !r2.success
         let r3: ExtrResult = extract_bytes("romfs", junk.view_of(), 0u64, "/out")

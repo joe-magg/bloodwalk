@@ -4,10 +4,11 @@ namespace bloodwalk
 
 pub fn has_internal_extractor(name: str) -> bool {
     match name {
-        "android_sparse" | "arcadyan" | "autel" | "bmp" | "bzip2" | "dahua_zip" | "dtb" | "gif" |
-        "gpg_signed" | "gzip" | "jboot_sch2" | "jpeg" | "lzma" | "mbr" | "pcapng" |
+        "android_sparse" | "arcadyan" | "autel" | "bmp" | "bzip2" | "dahua_zip" | "dkbs" |
+        "dlink_tlv" | "dlke" | "dms" | "dtb" | "encfw" | "encrpted_img" | "gif" | "gpg_signed" |
+        "gzip" | "jboot_sch2" | "jpeg" | "lzma" | "mbr" | "mh01" | "openssl" | "pcapng" |
         "pem_certificate" | "pem_private_key" | "pem_public_key" | "png" | "riff" | "romfs" |
-        "svg" | "trx" | "uimage" | "vxworks_symtab" | "wince" | "xz" | "zlib" => true,
+        "shrs" | "svg" | "trx" | "uimage" | "vxworks_symtab" | "wince" | "xz" | "zlib" => true,
         _ => false,
     }
 }
@@ -16,8 +17,9 @@ pub fn has_extractor(name: str) -> bool {
     has_internal_extractor(name) || external_tool(name) is .Some(_)
 }
 
+/// `size` is 0 if nothing was recognised.
 pub fn extr_result(success: bool, size: u64) -> ExtrResult {
-    ExtrResult { success: success, size: size, do_not_recurse: false }
+    ExtrResult { success: success, size: if success || size > 0 { .Some(size) } else { .None } }
 }
 
 /// For the extractors that write out just what their signature parser found.
@@ -26,7 +28,7 @@ pub fn carve_hit(hit: Option<Hit>, filename: str, input: std.ReadMap, outdir: st
     r.do_not_recurse = do_not_recurse
     let .Some(h) = hit else { return r }
     r.success = carve_input(outdir, filename, input, h.offset, h.size)
-    r.size = h.size
+    r.size = .Some(h.size)
     r
 }
 
@@ -59,6 +61,9 @@ pub fn extract_sig(name: str, input: std.ReadMap, off: u64, outdir: str) -> Extr
         "autel" => ext_autel(input, off, outdir),
         "riff" => ext_riff(input, off, outdir),
         "vxworks_symtab" => ext_vxworks_symtab(input, off, outdir),
+        "openssl" | "dlink_tlv" | "dlke" | "shrs" | "encrpted_img" | "dkbs" | "encfw" => ext_encfw(input, off, outdir),
+        "mh01" => ext_mh01(input, off, outdir),
+        "dms" => ext_dms(input, off, outdir),
         _ => extr_result(false, 0u64),
     }
 }
@@ -85,13 +90,14 @@ pub fn parse_extracting(name: str, input: std.ReadMap, off: u64, outdir: str) ->
         if r.success || r.write_failed { return (parse_sig(name, input, off), .None) }
         return (if name == "xz" { sig_xz_hit(input, off, .Damaged) } else { .None }, .None)
     }
+    let size = r.size ?? 0
     let hit: Option<Hit> = match name {
-        "gzip" => sig_gzip_hit(data, off, r.size),
-        "zlib" => .Some(sig_zlib_hit(off, r.size)),
-        "gpg_signed" => .Some(sig_gpg_hit(off, r.size)),
-        "bzip2" => .Some(sig_bzip2_hit(off, r.size)),
-        "lzma" => .Some(sig_lzma_hit(data, off, r.size)),
-        _ => sig_xz_hit(input, off, .Size(r.size)),
+        "gzip" => sig_gzip_hit(data, off, size),
+        "zlib" => .Some(sig_zlib_hit(off, size)),
+        "gpg_signed" => .Some(sig_gpg_hit(off, size)),
+        "bzip2" => .Some(sig_bzip2_hit(off, size)),
+        "lzma" => .Some(sig_lzma_hit(data, off, size)),
+        _ => sig_xz_hit(input, off, .Size(size)),
     }
     // A later stream can be damaged, which is a case for another extractor.
     if hit is .Some(h) { if h.prefer.len() > 0 {

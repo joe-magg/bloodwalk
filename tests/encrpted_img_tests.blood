@@ -1,0 +1,30 @@
+/// Tests for the encrpted_img parser and extractor edges.
+namespace bloodwalk
+
+test "encrpted_img parser accepts any suffix and never traps" {
+    let empty: [u8] = []
+    let n: u64 = 0u64
+    while n <= 8u64 {
+        let buf: Vec<u8> = Vec.new<u8>()
+        for _ in 0..n { buf.push(0u8) }
+        let .Some(h) = sig_encrpted_img_parse(empty, 0u64) else { assert false; return }
+        assert h.size == 0u64
+        assert h.confidence == CONF_MED
+        let .Some(low) = sig_encrpted_img_parse(buf.view_of(), 3u64) else { assert false; return }
+        assert low.confidence == CONF_LOW
+        n = n + 1u64
+    }
+    let .Some(far) = sig_encrpted_img_parse(empty, 0xFFFFFFFFFFFFFFFFu64) else { assert false; return }
+    assert far.offset == 0xFFFFFFFFFFFFFFFFu64
+}
+
+test "encrpted_img extractor rejects short data" {
+    provide { std.sys.MemFs } {
+        let short: Vec<u8> = std.bytes.of_str("encrpted_img")
+        let r: ExtrResult = extract_bytes("encrpted_img", short.view_of(), 0u64, "/out")
+        assert !r.success
+        let head: Vec<u8> = std.bytes.of_str("encrpted_img")
+        let r2: ExtrResult = extract_bytes("encrpted_img", head.view_of(), 0u64, "/out2")
+        assert !r2.success
+    }
+}

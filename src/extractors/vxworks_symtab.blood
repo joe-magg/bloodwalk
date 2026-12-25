@@ -11,7 +11,7 @@ pub fn ext_vxworks_symtab(input: std.ReadMap, off: u64, outdir: str) -> ExtrResu
     // The parser wants the position of the type field of the first entry.
     if off > data.len() { return r }
     let .Some(hit) = sig_vxworks_symtab_parse(data, off + 8u64) else { return r }
-    r.size = hit.size
+    r.size = .Some(hit.size)
     if !write_file_under(outdir, "symtab.json", std.bytes.of_str("[")) { return r }
 
     let big: bool = data[off + 9u64] == 0u8

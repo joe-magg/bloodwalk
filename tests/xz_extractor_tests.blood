@@ -12,7 +12,7 @@ test "ext_xz rejects truncated header, bad CRC and garbage" {
         let cut: Vec<u8> = stream.slice(0u64, 11u64)
         let tr: ExtrResult = extract_bytes("xz", cut.view_of(), 0u64, "/out")
         assert !tr.success
-        assert tr.size == 0u64
+        assert tr.size is .None
 
         let bad_crc: Vec<u8> = stream.clone()
         bad_crc[8u64] = bad_crc[8u64] ^ 1u8
@@ -41,7 +41,7 @@ test "ext_xz writes decompressed.bin" {
         for b in stream.view_of() { buf.push(b) }
         let r: ExtrResult = extract_bytes("xz", buf.view_of(), 2u64, "/out")
         assert r.success
-        assert r.size == 72u64
+        assert r.size == .Some(72u64)
         let data: Vec<u8> = std.sys.Fs.read("/out/decompressed.bin")?
         let text: str = try { std.bytes.to_str(data.view_of())? } catch { std.Malformed { .. } => "" }
         assert text == "hello\n"
@@ -53,7 +53,7 @@ test "ext_xz rejects empty output and leaves no file" {
         let empty: Vec<u8> = std.text.from_hex("fd377a585a000004e6d6b446000000001cdf44211fb6f37d010000000004595a") ?? Vec.new<u8>()
         let r: ExtrResult = extract_bytes("xz", empty.view_of(), 0u64, "/out")
         assert !r.success
-        assert r.size == 0u64
+        assert r.size is .None
         assert !(std.sys.Fs.exists("/out/decompressed.bin")?)
     }
 }

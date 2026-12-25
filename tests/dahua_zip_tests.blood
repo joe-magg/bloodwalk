@@ -104,7 +104,7 @@ test "dahua zip truncations never trap and the extractor rewrites the magic" {
         for b in v.view_of() { buf.push(b) }
         let r: ExtrResult = extract_bytes("dahua_zip", buf.view_of(), 4u64, "/out")
         assert r.success
-        assert r.size == v.len()
+        assert r.size == .Some(v.len())
         let data: Vec<u8> = std.sys.Fs.read("/out/dahua.zip")?
         assert data.len() == v.len()
         assert data[0u64] == 0x50u8 && data[1u64] == 0x4bu8

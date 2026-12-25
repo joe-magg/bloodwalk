@@ -269,7 +269,7 @@ test "ext_dtb writes nested nodes, empty properties, NOPs and repeated names" {
         let buf: Vec<u8> = dtbt_build(base, st, ss)
         let r: ExtrResult = extract_bytes("dtb", buf.view_of(), base, out)
         assert r.success
-        assert r.size == buf.len() - base
+        assert r.size == .Some(buf.len() - base)
         assert std.sys.Fs.exists("${out}/empty")?
         assert std.sys.Fs.exists("${out}/sub/inner")?
         assert std.sys.Fs.exists("${out}/sub/second")?

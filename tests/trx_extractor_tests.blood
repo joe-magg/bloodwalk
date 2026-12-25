@@ -50,7 +50,7 @@ test "ext_trx carves partition_0.bin and partition_1.bin" {
         let r: ExtrResult = extract_bytes("trx", buf.view_of(), off, "/out")
         assert r.success
         assert !r.do_not_recurse
-        assert r.size == 48u64
+        assert r.size == .Some(48u64)
         let p0: Vec<u8> = std.sys.Fs.read("/out/partition_0.bin")?
         assert p0.len() == 8u64
         assert p0[0u64] == 0x10u8
@@ -69,7 +69,7 @@ test "ext_trx rejects bad checksum and truncated input" {
         bad[off + 8u64] = bad[off + 8u64] ^ 1u8
         let r: ExtrResult = extract_bytes("trx", bad.view_of(), off, "/out")
         assert !r.success
-        assert r.size == 0u64
+        assert r.size is .None
 
         let full: Vec<u8> = tex_fixture(off)
         let cut: Vec<u8> = Vec.new<u8>()

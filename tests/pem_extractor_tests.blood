@@ -34,7 +34,7 @@ test "ext_pem writes pem.crt for certificates and pem.key for keys" {
         let r: ExtrResult = extract_bytes("pem_certificate", cert.view_of(), 3u64, "/out_pemw")
         assert r.success
         assert r.do_not_recurse
-        assert r.size == 64u64
+        assert r.size == .Some(64u64)
         let data: Vec<u8> = std.sys.Fs.read("/out_pemw/pem.crt")?
         assert data.len() == 64u64
         let i: u64 = 0u64
@@ -46,7 +46,7 @@ test "ext_pem writes pem.crt for certificates and pem.key for keys" {
         let key: Vec<u8> = xtpem_pub()
         let r2: ExtrResult = extract_bytes("pem_certificate", key.view_of(), 2u64, "/out_pemw2")
         assert r2.success
-        assert r2.size == 57u64
+        assert r2.size == .Some(57u64)
         let kd: Vec<u8> = std.sys.Fs.read("/out_pemw2/pem.key")?
         assert kd.len() == 57u64
         let j: u64 = 0u64

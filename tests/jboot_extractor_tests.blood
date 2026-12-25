@@ -40,7 +40,7 @@ test "ext_jboot_sch2 writes kernel.bin after 40-byte header" {
         let buf: Vec<u8> = jbx_sch2_valid(base, 4u64)
         let r: ExtrResult = extract_bytes("jboot_sch2", buf.view_of(), base, "/out")
         assert r.success
-        assert r.size == 56u64
+        assert r.size == .Some(56u64)
         let data: Vec<u8> = std.sys.Fs.read("/out/kernel.bin")?
         assert data.len() == 16u64
         assert data[0u64] == 0x10u8

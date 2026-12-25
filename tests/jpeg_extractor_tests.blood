@@ -46,7 +46,7 @@ test "ext_jpeg writes image.jpg for the marker-walk size" {
         let r: ExtrResult = extract_bytes("jpeg", buf.view_of(), 3u64, "/out_jpeg")
         assert r.success
         assert r.do_not_recurse
-        assert r.size == body.len()
+        assert r.size == .Some(body.len())
         let data: Vec<u8> = std.sys.Fs.read("/out_jpeg/image.jpg")?
         assert data.len() == body.len()
         let i: u64 = 0u64
@@ -67,14 +67,14 @@ test "ext_jpeg stops at EOI inside SOS and rejects bad input" {
         xtjpeg_pair(mut early, 0x33u8, 0x44u8)
         let r: ExtrResult = extract_bytes("jpeg", early.view_of(), 0u64, "/out_earlyj")
         assert r.success
-        assert r.size == size
+        assert r.size == .Some(size)
         let data: Vec<u8> = std.sys.Fs.read("/out_earlyj/image.jpg")?
         assert data.len() == size
 
         let no_eoi: Vec<u8> = xtjpeg_jfif()
         let bad: ExtrResult = extract_bytes("jpeg", no_eoi.view_of(), 0u64, "/out_badj")
         assert !bad.success
-        assert bad.size == 0u64
+        assert bad.size is .None
         let junk: Vec<u8> = Vec.new<u8>()
         let k: u64 = 0u64
         while k < 32u64 { junk.push(0x41u8); k = k + 1u64 }
@@ -101,7 +101,7 @@ test "ext_jpeg prefix truncations never trap" {
                 assert !r.success
             } else {
                 assert r.success
-                assert r.size == body.len()
+                assert r.size == .Some(body.len())
             }
             n = n + 1u64
         }

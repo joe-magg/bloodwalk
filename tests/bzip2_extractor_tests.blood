@@ -44,7 +44,7 @@ test "ext_bzip2 writes decompressed.bin through MemFs" {
         let buf: Vec<u8> = bzext_wrapped(2u64, s.view_of(), 5u64)
         let r: ExtrResult = extract_bytes("bzip2", buf.view_of(), 2u64, "/out")
         assert r.success
-        assert r.size == 42u64
+        assert r.size == .Some(42u64)
         assert !r.do_not_recurse
         let out_path: str = "/out/decompressed.bin"
         assert std.sys.Fs.exists(out_path)?
@@ -60,7 +60,7 @@ test "ext_bzip2 round-trips larger RLE stream" {
         let s: Vec<u8> = bzext_repetitive()
         let r: ExtrResult = extract_bytes("bzip2", s.view_of(), 0u64, "/out2")
         assert r.success
-        assert r.size == 110u64
+        assert r.size == .Some(110u64)
         let data: Vec<u8> = std.sys.Fs.read("/out2/decompressed.bin")?
         assert data.len() == 102074u64
         assert data[0u64] == 65u8
@@ -79,7 +79,7 @@ test "ext_bzip2 rejects truncated, corrupt, garbage and bad offsets without writ
             let cut: Vec<u8> = s.slice(0u64, n)
             let r: ExtrResult = extract_bytes("bzip2", cut.view_of(), 0u64, "/out")
             assert !r.success
-            assert r.size == 0u64
+            assert r.size is .None
             n = n + 1u64
         }
 
@@ -87,7 +87,7 @@ test "ext_bzip2 rejects truncated, corrupt, garbage and bad offsets without writ
         bad_crc[10u64] = bad_crc[10u64] ^ 0x01u8
         let cr: ExtrResult = extract_bytes("bzip2", bad_crc.view_of(), 0u64, "/out")
         assert !cr.success
-        assert cr.size == 0u64
+        assert cr.size is .None
 
         let bad_body: Vec<u8> = s.clone()
         bad_body[22u64] = bad_body[22u64] ^ 0x40u8
@@ -98,7 +98,7 @@ test "ext_bzip2 rejects truncated, corrupt, garbage and bad offsets without writ
         let junk: Vec<u8> = [0x00u8, 0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8]
         let jr: ExtrResult = extract_bytes("bzip2", junk.view_of(), 0u64, "/out")
         assert !jr.success
-        assert jr.size == 0u64
+        assert jr.size is .None
 
         let oor: ExtrResult = extract_bytes("bzip2", s.view_of(), 100u64, "/out")
         assert !oor.success

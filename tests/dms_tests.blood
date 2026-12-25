@@ -1,0 +1,78 @@
+/// Tests for the DMS parser and swapped extractor edges.
+namespace bloodwalk
+
+priv fn dms_t_put_u16be(mut v: Vec<u8>, off: u64, x: u64) {
+    v[off] = ((x >> 8u64) & 255u64).to_u8()
+    v[off + 1u64] = (x & 255u64).to_u8()
+}
+
+priv fn dms_t_put_u32be(mut v: Vec<u8>, off: u64, x: u64) {
+    for i in 0..4u64 { v[off + i] = ((x >> (24u64 - 8u64 * i)) & 255u64).to_u8() }
+}
+
+/// Original 16-byte big-endian DMS header + 240 zero bytes, then u16-swapped.
+priv fn dms_t_make(p1: u64, p2: u64, image_size: u64) -> Vec<u8> {
+    let raw: Vec<u8> = Vec.new<u8>()
+    for _ in 0..256u64 { raw.push(0u8) }
+    dms_t_put_u16be(mut raw, 0u64, 0u64)
+    dms_t_put_u16be(mut raw, 2u64, p1)
+    dms_t_put_u32be(mut raw, 4u64, p2)
+    dms_t_put_u32be(mut raw, 8u64, 0x11223344u64)
+    dms_t_put_u32be(mut raw, 12u64, image_size)
+    let out: Vec<u8> = Vec.new<u8>()
+    for c in 0..64u64 {
+        let o: u64 = 4u64 * c
+        out.push(raw[o + 2u64])
+        out.push(raw[o + 3u64])
+        out.push(raw[o])
+        out.push(raw[o + 1u64])
+    }
+    out
+}
+
+test "dms header validation, truncation and size edges" {
+    let full: Vec<u8> = dms_t_make(0x4D47u64, 0x3C31303Eu64, 0xFFFFFFFFu64)
+    let n: u64 = 0u64
+    while n <= full.len() {
+        let r: Option<Hit> = sig_dms_parse(full.view_of()[0..n], 4u64)
+        if n < 256u64 { assert r.is_none() } else { assert r.is_some() }
+        n = n + 1u64
+    }
+    let .Some(h) = sig_dms_parse(full.view_of(), 4u64) else { assert false; return }
+    assert h.offset == 0u64
+    assert h.size == 0xFFFFFFFFu64
+    assert h.confidence == CONF_MED
+    assert sig_dms_parse(full.view_of(), 3u64).is_none()
+    assert sig_dms_parse(full.view_of(), 0xFFFFFFFFFFFFFFFFu64).is_none()
+    assert sig_dms_parse(dms_t_make(0x4D46u64, 0x3C31303Eu64, 1u64).view_of(), 4u64).is_none()
+    assert sig_dms_parse(dms_t_make(0x4D47u64, 0x3C31303Fu64, 1u64).view_of(), 4u64).is_none()
+    let pre: Vec<u8> = Vec.new<u8>()
+    for _ in 0..13u64 { pre.push(0x77u8) }
+    for b in full.view_of() { pre.push(b) }
+    let .Some(e) = sig_dms_parse(pre.view_of(), 17u64) else { assert false; return }
+    assert e.offset == 13u64
+}
+
+test "dms extractor swaps in pieces and drops a partial tail" {
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8]
+        let r: ExtrResult = extract_bytes("dms", buf.view_of(), 0u64, "/out")
+        assert r.success
+        assert r.size == .Some(4u64)
+        let data: Vec<u8> = std.sys.Fs.read("/out/swapped.bin")?
+        assert data.len() == 4u64
+        assert data[0u64] == 3u8 && data[1u64] == 4u8
+        assert data[2u64] == 1u8 && data[3u64] == 2u8
+
+        let r2: ExtrResult = extract_bytes("dms", buf.view_of(), 2u64, "/out2")
+        assert r2.success && r2.size == .Some(4u64)
+        let d2: Vec<u8> = std.sys.Fs.read("/out2/swapped.bin")?
+        assert d2[0u64] == 5u8 && d2[1u64] == 6u8 && d2[2u64] == 3u8 && d2[3u64] == 4u8
+
+        let short: Vec<u8> = [1u8, 2u8, 3u8]
+        let r3: ExtrResult = extract_bytes("dms", short.view_of(), 0u64, "/out3")
+        assert !r3.success && r3.size is .None
+        let r4: ExtrResult = extract_bytes("dms", buf.view_of(), 100u64, "/out4")
+        assert !r4.success
+    }
+}

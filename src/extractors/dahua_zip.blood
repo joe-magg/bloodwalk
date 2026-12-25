@@ -5,7 +5,7 @@ namespace bloodwalk
 pub fn ext_dahua_zip(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
     let r: ExtrResult = extr_result(false, 0u64)
     let .Some((eof, _)) = zip_eocd_info(input, off) else { return r }
-    r.size = eof - off
+    r.size = .Some(eof - off)
     r.success = true
     if eof > input.len() || eof < off + 2u64 {
         r.success = false

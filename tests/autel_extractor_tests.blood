@@ -39,7 +39,7 @@ test "ext_autel decodes blocks and writes autel.decoded" {
         let r: ExtrResult = extract_bytes("autel", buf.view_of(), 3u64, "/out")
         assert r.success
         assert !r.do_not_recurse
-        assert r.size == 57u64
+        assert r.size == .Some(57u64)
         let data: Vec<u8> = std.sys.Fs.read("/out/autel.decoded")?
         assert data.len() == 57u64
         let text: str = try { std.bytes.to_str(data.view_of()[0u64..21u64])? } catch { std.Malformed { .. } => "" }
@@ -58,7 +58,7 @@ test "ext_autel resets the lookup index at each 256-byte block" {
         let buf: Vec<u8> = extaut_fixture(0u64, payload_hex, 259u64)
         let r: ExtrResult = extract_bytes("autel", buf.view_of(), 0u64, "/out")
         assert r.success
-        assert r.size == 259u64
+        assert r.size == .Some(259u64)
         let data: Vec<u8> = std.sys.Fs.read("/out/autel.decoded")?
         assert data.len() == 259u64
         let head: str = try { std.bytes.to_str(data.view_of()[0u64..4u64])? } catch { std.Malformed { .. } => "" }

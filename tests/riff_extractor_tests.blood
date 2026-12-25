@@ -39,7 +39,7 @@ test "ext_riff names WAVE video.wav and other kinds image.riff" {
         let rw: ExtrResult = extract_bytes("riff", wave.view_of(), 4u64, "/wout")
         assert rw.success
         assert rw.do_not_recurse
-        assert rw.size == 20u64
+        assert rw.size == .Some(20u64)
         let wd: Vec<u8> = std.sys.Fs.read("/wout/video.wav")?
         assert wd.len() == 20u64
         assert !(std.sys.Fs.exists("/wout/image.riff")?)
@@ -47,7 +47,7 @@ test "ext_riff names WAVE video.wav and other kinds image.riff" {
         let webp: Vec<u8> = xtriff_build(0u64, "WEBP", 8u64, 4u64)
         let ri: ExtrResult = extract_bytes("riff", webp.view_of(), 0u64, "/iout")
         assert ri.success
-        assert ri.size == 16u64
+        assert ri.size == .Some(16u64)
         let id: Vec<u8> = std.sys.Fs.read("/iout/image.riff")?
         assert id.len() == 16u64
         assert !(std.sys.Fs.exists("/iout/video.wav")?)
@@ -56,7 +56,7 @@ test "ext_riff names WAVE video.wav and other kinds image.riff" {
         let wav3: Vec<u8> = xtriff_build(0u64, "WAV ", 5u64, 1u64)
         let r3: ExtrResult = extract_bytes("riff", wav3.view_of(), 0u64, "/sout")
         assert r3.success
-        assert r3.size == 13u64
+        assert r3.size == .Some(13u64)
         assert (std.sys.Fs.exists("/sout/image.riff")?)
         assert !(std.sys.Fs.exists("/sout/video.wav")?)
     }
@@ -67,7 +67,7 @@ test "ext_riff fails when declared size exceeds input" {
         let raw: Vec<u8> = xtriff_build(2u64, "WEBP", 100u64, 0u64)
         let rn: ExtrResult = extract_bytes("riff", raw.view_of(), 2u64, "/wout2")
         assert !rn.success
-        assert rn.size == 108u64
+        assert rn.size == .Some(108u64)
         assert rn.do_not_recurse
         assert !(std.sys.Fs.exists("/wout2/image.riff")?)
         assert !(std.sys.Fs.exists("/wout2/video.wav")?)

@@ -34,7 +34,7 @@ test "ext_bmp writes image.bmp with the exact slice" {
         let r: ExtrResult = extract_bytes("bmp", buf.view_of(), 6u64, "/out_bmp")
         assert r.success
         assert r.do_not_recurse
-        assert r.size == body.len()
+        assert r.size == .Some(body.len())
         let data: Vec<u8> = std.sys.Fs.read("/out_bmp/image.bmp")?
         assert data.len() == body.len()
         let i: u64 = 0u64

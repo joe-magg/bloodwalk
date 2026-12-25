@@ -67,7 +67,7 @@ test "ext_wince carves each block as ADDRESS_HEX.bin" {
         let r: ExtrResult = extract_bytes("wince", buf.view_of(), off, "/out_wince_wet")
         assert r.success
         assert !r.do_not_recurse
-        assert r.size == 123u64
+        assert r.size == .Some(123u64)
         let k: u64 = 0u64
         while k < 6u64 {
             let addr: u64 = 0x10000u64 + k

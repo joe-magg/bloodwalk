@@ -35,7 +35,7 @@ test "ext_gif writes image.gif with exact source slice" {
         let r: ExtrResult = extract_bytes("gif", buf.view_of(), 4u64, "/out_gifw")
         assert r.success
         assert r.do_not_recurse
-        assert r.size == 29u64
+        assert r.size == .Some(29u64)
         let data: Vec<u8> = std.sys.Fs.read("/out_gifw/image.gif")?
         assert data.len() == 29u64
         let i: u64 = 0u64
@@ -65,7 +65,7 @@ test "ext_gif handles global/local color tables and rejects bad input" {
         d.push(0x3bu8)
         let r: ExtrResult = extract_bytes("gif", d.view_of(), 0u64, "/out_gifg")
         assert r.success
-        assert r.size == 46u64
+        assert r.size == .Some(46u64)
 
         // Cut before trailer.
         let cut: Vec<u8> = Vec.new<u8>()

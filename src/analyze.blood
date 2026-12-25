@@ -27,8 +27,7 @@ priv fn attempt_extraction(input: std.ReadMap, file_path: str, hit: Hit, size: u
             result.success = r.success
             result.extractor = "${hit.name}_built_in"
             result.do_not_recurse = r.do_not_recurse
-            // Known even if the data was fine but could not be written. It can be 0.
-            if r.success || r.size > 0u64 { result.size = .Some(r.size) }
+            result.size = r.size
         },
     }
     if result.success && !dir_has_any_entry(outdir) { result.success = false }
@@ -128,7 +127,7 @@ pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, j
             let outdir: str = extraction_output_dir(file_path, off)
             let (hit, done) = parse_extracting(name, data, off, outdir)
             if done is .Some(r) {
-                kept.insert(off, HitExtraction { attempted: true, success: true, output_dir: outdir, do_not_recurse: false, extractor: "${name}_built_in", size: .Some(r.size) })
+                kept.insert(off, HitExtraction { attempted: true, success: true, output_dir: outdir, do_not_recurse: false, extractor: "${name}_built_in", size: r.size })
             }
             hit
         }

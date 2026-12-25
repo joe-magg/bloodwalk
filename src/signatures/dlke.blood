@@ -1,6 +1,57 @@
-/// dlke: not written yet.
+/// DLK encrypted firmware: port of binwalk signatures/dlke.rs, sharing the
+/// JBOOT ARM header parser of structures/jboot.rs.
+///
+/// Two 80-byte JBOOT ARM headers follow each other, with the signature data
+/// between them: header1 (ROM ID is the magic), signature data, header2
+/// (ROM ID also starts with "DLK"), encrypted data. A JBOOT ARM header has a
+/// 12-byte ROM ID and a 68-byte little-endian structure; reserved2..8 must be
+/// zero, lpvs is 1, mbz is 0, header_id is 0x4842 and header_version is at most 4.
 namespace bloodwalk
 
-pub fn sig_dlke_magics() -> Vec<Magic> { [] }
+pub fn sig_dlke_magics() -> Vec<Magic> {
+    [
+        mk_magic("dlke", b"DLK6E8202001"),
+        mk_magic("dlke", b"DLK6E6110002"),
+    ]
+}
 
-pub fn sig_dlke_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+priv fn sig_dlke_jboot_arm(data: [u8], off: u64) -> Option<u64> {
+    if off > data.len() || !has_bytes(data, off, 80u64) { return .None }
+    let b: u64 = off + 12u64
+    let reserved2 = get_u32le(data, b + 8u64)?
+    let reserved3 = get_u16le(data, b + 12u64)?
+    let lpvs = get_u8(data, b + 14u64)?
+    let mbz = get_u8(data, b + 15u64)?
+    let reserved4 = get_u32le(data, b + 36u64)?
+    let reserved5 = get_u32le(data, b + 40u64)?
+    let reserved6 = get_u32le(data, b + 44u64)?
+    let reserved7 = get_u32le(data, b + 48u64)?
+    let header_id = get_u16le(data, b + 52u64)?
+    let header_version = get_u16le(data, b + 54u64)?
+    let reserved8 = get_u16le(data, b + 56u64)?
+    let data_size = get_u32le(data, b + 32u64)?
+    if reserved2 != 0u64 || reserved3 != 0u64 || reserved4 != 0u64
+        || reserved5 != 0u64 || reserved6 != 0u64 || reserved7 != 0u64
+        || reserved8 != 0u64 {
+        return .None
+    }
+    if lpvs != 1u64 || mbz != 0u64 { return .None }
+    if header_id != 0x4842u64 { return .None }
+    if header_version > 4u64 { return .None }
+    .Some(data_size)
+}
+
+pub fn sig_dlke_parse(data: [u8], off: u64) -> Option<Hit> {
+    let signature_size = sig_dlke_jboot_arm(data, off)?
+    let second: u64 = off + 80u64 + signature_size
+    let encrypted_size = sig_dlke_jboot_arm(data, second)?
+    let size: u64 = 80u64 + signature_size + 80u64 + encrypted_size
+    let description: str = "DLK encrypted firmware, signature size: ${signature_size} bytes, encrypted data size: ${encrypted_size} bytes"
+    .Some(Hit {
+        name: "dlke",
+        offset: off,
+        size: size,
+        description: description,
+        confidence: CONF_HIGH,
+    })
+}
