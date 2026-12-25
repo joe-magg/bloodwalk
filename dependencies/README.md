@@ -22,19 +22,17 @@ Podman with `ENGINE=podman`:
 
 ## On your system
 
-bloodwalk runs the same external tools as Binwalk 3.1.0 to extract many formats.
+bloodwalk runs the same external tools as Binwalk to extract many formats.
 These scripts install them. They follow Binwalk's own, with exact versions
-pinned, a dead download link replaced, and a newer `sasquatch` that unpacks more
-vendor images. Downloads are checked against known checksums.
+pinned, and a newer `sasquatch` that unpacks more vendor images. Downloads are
+checked against known checksums.
 
     sudo dependencies/ubuntu.sh
 
 - `ubuntu.sh` installs everything, including what `pip.sh` and `src.sh` do. It is
-  tested on Ubuntu 24.04, and also works on Debian 12 if `contrib` and `non-free`
-  are enabled in its package sources, for `unrar`. On Ubuntu 22.04 it does not
-  install `vmlinux-to-elf`.
+  tested on Ubuntu 24.04.
 - `pip.sh` installs the tools written in Python, system-wide.
-- `src.sh` builds or downloads tools that Ubuntu does not package. It needs a
-  compiler and the libraries that `ubuntu.sh` installs.
+- `src.sh` builds the tools that Ubuntu does not package. It needs a compiler
+  and the libraries that `ubuntu.sh` installs.
 
 They do not install Blood, which is only needed to build bloodwalk.

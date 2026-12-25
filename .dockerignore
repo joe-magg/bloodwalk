@@ -1,6 +1,7 @@
 *
 !LICENSE
 !LICENSE-binwalk
+!LICENSE-delink
 !dependencies
 !package.blood
 !package.lock

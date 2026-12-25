@@ -6,27 +6,24 @@ here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 export DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC
 apt-get update
 apt-get -y install \
+    7zip-standalone \
     build-essential \
     cabextract \
     curl \
-    device-tree-compiler \
     git \
     libbz2-dev \
     liblz4-dev \
     liblzo2-dev \
-    libssl-dev \
     libucl-dev \
     lz4 \
     lzop \
-    p7zip-full \
     python3-dev \
     python3-pip \
+    srecord \
     sleuthkit \
     tar \
     unrar \
     unyaffs \
-    unzip \
-    xz-utils \
     zlib1g-dev \
     zstd
 
