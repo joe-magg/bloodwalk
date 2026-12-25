@@ -1,0 +1,62 @@
+/// Tests for extractors/bmp.blood: carving the declared size and rejecting
+/// invalid input without leaving files.
+namespace bloodwalk
+
+priv fn xtbmp_u32le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+}
+
+priv fn xtbmp_body(payload_len: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    v.push(0x42u8)
+    v.push(0x4Du8)
+    xtbmp_u32le(mut v, 54u64 + payload_len)
+    xtbmp_u32le(mut v, 0u64)
+    xtbmp_u32le(mut v, 54u64)
+    xtbmp_u32le(mut v, 40u64)
+    let i: u64 = 4u64
+    while i < 40u64 { v.push(0u8); i = i + 1u64 }
+    let j: u64 = 0u64
+    while j < payload_len { v.push(0x41u8); j = j + 1u64 }
+    v
+}
+
+test "ext_bmp writes image.bmp with the exact slice" {
+    provide { std.sys.MemFs } {
+        let body: Vec<u8> = xtbmp_body(4u64)
+        let buf: Vec<u8> = Vec.new<u8>()
+        let k: u64 = 0u64
+        while k < 6u64 { buf.push(0xAAu8); k = k + 1u64 }
+        for b in body.view_of() { buf.push(b) }
+        let r: ExtrResult = extract_bytes("bmp", buf.view_of(), 6u64, "/out_bmp")
+        assert r.success
+        assert r.do_not_recurse
+        assert r.size == body.len()
+        let data: Vec<u8> = std.sys.Fs.read("/out_bmp/image.bmp")?
+        assert data.len() == body.len()
+        let i: u64 = 0u64
+        while i < body.len() {
+            assert data[i] == buf[6u64 + i]
+            i = i + 1u64
+        }
+    }
+}
+
+test "ext_bmp rejects bad headers, truncation and huge offsets" {
+    provide { std.sys.MemFs } {
+        let body: Vec<u8> = xtbmp_body(4u64)
+        let cut: Vec<u8> = body.view_of()[0u64..body.len() - 1u64].to_vec()
+        assert !extract_bytes("bmp", cut.view_of(), 0u64, "/out_bad").success
+        let shortdib: Vec<u8> = body.view_of()[0u64..17u64].to_vec()
+        assert !extract_bytes("bmp", shortdib.view_of(), 0u64, "/out_bad").success
+        assert !extract_bytes("bmp", body.view_of(), 18446744073709551615u64, "/out_bad").success
+        let junk: Vec<u8> = Vec.new<u8>()
+        let k: u64 = 0u64
+        while k < 32u64 { junk.push(0x41u8); k = k + 1u64 }
+        assert !extract_bytes("bmp", junk.view_of(), 0u64, "/out_bad").success
+        assert !(std.sys.Fs.exists("/out_bad/image.bmp")?)
+    }
+}

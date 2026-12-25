@@ -28,9 +28,25 @@ def png_body(extra_chunks=b"", trailing=b""):
     return sig + ihdr + extra_chunks + iend + trailing
 
 
-def jpeg_body(tail=b"\xff\xd9"):
-    return (b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"A" * 8
-            + b"\xff\xda\x00\x04\x01\x02\x55" + tail)
+def jpeg_marker(marker_id, payload=b""):
+    return b"\xff" + bytes([marker_id]) + struct.pack(">H", len(payload) + 2) + payload
+
+
+def jpeg_jfif(rest=b"", tail=b"\xff\xd9"):
+    # APP0 length 16: two length bytes plus 14 payload bytes (5 JFIF + 9 pad).
+    return (b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"A" * 9 + rest + tail)
+
+
+def jpeg_exif(rest=b"", tail=b"\xff\xd9"):
+    return b"\xff\xd8\xff\xe1\x00\x10Exif\x00\x00" + b"B" * 8 + rest + tail
+
+
+def jpeg_dqt(rest=b"", tail=b"\xff\xd9"):
+    return b"\xff\xd8" + jpeg_marker(0xDB, b"\x01" * 65) + rest + tail
+
+
+def jpeg_sos(scan, header_extra=b"\x01\x02\x03\x04\x05\x06"):
+    return b"\xff\xda" + struct.pack(">H", len(header_extra) + 2) + header_extra + scan
 
 
 def gif89a(flags=0, gct=b"", blocks=None):
@@ -49,11 +65,10 @@ def gif87a(flags=0, gct=b"", blocks=None):
             + gct + blocks + b"\x3b")
 
 
-def riff_body(chunk4=b"VP8 ", magic2=b"WEBP", payload=b"", declared=None,
-              magic1=b"RIFF"):
+def riff_body(chunk_type=b"WEBP", payload=b"", declared=None, magic1=b"RIFF"):
     if declared is None:
-        declared = 8 + len(payload)
-    return magic1 + u32le(declared) + magic2 + chunk4 + payload
+        declared = 4 + len(payload)
+    return magic1 + u32le(declared) + chunk_type + payload
 
 
 def pcapng_block(block_type, block_size, big=False, body=b"", footer=None):
@@ -119,9 +134,8 @@ def main():
     # Oversized chunk length skips past EOF -> clean rejection.
     emit(out, "png_oversized_chunk.bin",
          png[:8 + 25] + u32be(0xFFFFFFF0) + b"IDAT" + b"\x00\x00\x00\x00")
-    # Chunk header missing inside data -> the oracle spins (HANG); bloodwalk
-    # must still terminate with no hit.
-    emit(out, "png_missing_chunk_hang.bin", png[:8 + 25] + b"\x00\x00")
+    # Chunk header missing inside data: the oracle's old loop hung here.
+    emit(out, "png_missing_chunk.bin", png[:8 + 25] + b"\x00\x00")
     # Chunk length pointing just past EOF, no IEND.
     emit(out, "png_chunk_past_eof.bin",
          png[:8 + 25] + u32be(100) + b"IDAT" + b"\x00" * 8)
@@ -131,18 +145,66 @@ def main():
     emit(out, "png_recursive_embedded.bin", b"\x11" * 5 + png_with_gif)
 
     # ---- JPEG ----------------------------------------------------------
-    jpg = jpeg_body()
+    jpg = jpeg_jfif()
     emit(out, "jpeg_valid_offset0.bin", jpg)
     emit(out, "jpeg_valid_embedded.bin", b"\x11" * 5 + jpg + b"\x22" * 9)
-    emit(out, "jpeg_no_eoi.bin", jpg[:-2])
-    emit(out, "jpeg_eoi_followed_ff.bin", jpg[:-2] + b"\xff\xd9\xff")
-    emit(out, "jpeg_eoi_ff_then_eoi.bin", jpg[:-2] + b"\xff\xd9\xff\xd9")
-    emit(out, "jpeg_inner_eoi.bin", jpeg_body(b"\xff\xd9\x00\xff\xd9"))
-    emit(out, "jpeg_ff_run_eoi.bin", b"\xff" * 8 + b"\xd9")
-    # do_not_recurse: a PNG inside the APP0 payload must not be extracted from
+    emit(out, "jpeg_trailing_offset0.bin", jpg + b"\x33" * 4)
+    emit(out, "jpeg_exif_offset0.bin", jpeg_exif())
+    emit(out, "jpeg_exif_embedded.bin", b"\x44" * 7 + jpeg_exif() + b"junk")
+    emit(out, "jpeg_dqt_offset0.bin", jpeg_dqt())
+    emit(out, "jpeg_dqt_embedded.bin", b"\x55" * 3 + jpeg_dqt() + b"\x99" * 5)
+    # Markers without a length field (TEM, RST0..RST7, repeated SOI).
+    no_length = b"\xff\x01" + b"".join(b"\xff" + bytes([m]) for m in range(0xD0, 0xD9))
+    emit(out, "jpeg_no_length_markers.bin", jpeg_jfif(rest=no_length))
+    emit(out, "jpeg_no_length_embedded.bin",
+         b"\x66" * 4 + jpeg_jfif(rest=no_length) + b"z")
+    # SOS scan data: 0xFF 0x00 and restart markers are skipped, not markers.
+    scan = (b"\x11\x22\xff\x00\x33"
+            + b"".join(b"\xff" + bytes([m]) for m in range(0xD0, 0xD8))
+            + b"\x44\x55")
+    emit(out, "jpeg_sos_skip_markers.bin", jpeg_jfif(rest=jpeg_sos(scan)))
+    emit(out, "jpeg_sos_embedded.bin",
+         b"\x77" * 6 + jpeg_jfif(rest=jpeg_sos(scan)) + b"end")
+    # SOS stops at the first marker outside the skip set; a comment follows.
+    emit(out, "jpeg_sos_then_comment.bin",
+         jpeg_jfif(rest=jpeg_sos(b"\x11\x22\x33")
+                   + jpeg_marker(0xFE, b"comment")))
+    emit(out, "jpeg_sos_ff_marker_then_eoi.bin",
+         jpeg_jfif(rest=jpeg_sos(b"\x11\xff\xe1\x00\x02")))
+    # An EOI found while scanning SOS ends the image even with bytes after it.
+    emit(out, "jpeg_eoi_inside_sos.bin",
+         jpeg_jfif(rest=jpeg_sos(b"\x11\x22\xff\xd9\x33"), tail=b"\x44\x55"))
+    # A chain of ordinary length-bearing markers.
+    emit(out, "jpeg_marker_chain.bin",
+         jpeg_jfif(rest=jpeg_marker(0xE1, b"Exif\x00\x00abc")
+                   + jpeg_marker(0xDB, b"\x00" * 10)
+                   + jpeg_marker(0xC4, b"\x01" * 5)
+                   + jpeg_marker(0xDD, b"\x00\x04")
+                   + jpeg_marker(0xFE, b"hi")))
+    # Concatenated JPEGs: the first EOI ends the first hit; the next starts at 22.
+    emit(out, "jpeg_concat.bin", jpg + jpg)
+    # Reject: no EOI, bad marker, truncated length/id, length past EOF, SOS
+    # with no terminating marker, each magic with nothing after it.
+    emit(out, "jpeg_no_eoi.bin", jpeg_jfif(tail=b""))
+    emit(out, "jpeg_bad_magic.bin",
+         b"\xff\xd8\xff\xe0\x00\x10JFIX\x00" + b"A" * 9 + b"\xff\xd9")
+    emit(out, "jpeg_bad_marker_byte.bin", jpeg_jfif(rest=b"\x00"))
+    emit(out, "jpeg_trunc_marker_id.bin", jpeg_jfif(rest=b"\xff", tail=b""))
+    emit(out, "jpeg_trunc_length.bin",
+         jpeg_jfif(rest=b"\xff\xe1\x00", tail=b""))
+    emit(out, "jpeg_length_past_eof.bin",
+         jpeg_jfif(rest=b"\xff\xe1\xff\xff", tail=b""))
+    emit(out, "jpeg_sos_unterminated.bin",
+         jpeg_jfif(rest=jpeg_sos(b"\x11\x22\x33"), tail=b""))
+    emit(out, "jpeg_sos_ff_at_end.bin",
+         jpeg_jfif(rest=jpeg_sos(b"\x11\x22\xff"), tail=b""))
+    emit(out, "jpeg_magic_only_app1.bin", b"\xff\xd8\xff\xe1")
+    emit(out, "jpeg_magic_only_dqt.bin", b"\xff\xd8\xff\xdb")
+    # do_not_recurse: a PNG inside the APP1 payload must not be extracted from
     # the carved image.jpg (it is still found in the outer file).
-    jpeg_with_png = (b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + png_body()
-                     + b"\xff\xd9")
+    payload = png_body()
+    jpeg_with_png = (b"\xff\xd8\xff\xe1" + struct.pack(">H", len(payload) + 2)
+                     + payload + b"\xff\xd9")
     emit(out, "jpeg_norecurse_embedded.bin", b"\x22" * 5 + jpeg_with_png)
 
     # ---- GIF -----------------------------------------------------------
@@ -216,30 +278,41 @@ def main():
     emit(out, "svg_norecurse_embedded.bin", b"\x55" * 4 + svg_with_png)
 
     # ---- RIFF ----------------------------------------------------------
-    riff = riff_body(payload=b"data")
+    riff = riff_body(chunk_type=b"WEBP", payload=b"data")
     emit(out, "riff_valid_offset0.bin", riff)
     emit(out, "riff_valid_embedded.bin", b"\x88" * 16 + riff + b"tail")
+    emit(out, "riff_wave_valid.bin", riff_body(chunk_type=b"WAVE", payload=b"data"))
+    emit(out, "riff_wave_embedded.bin",
+         b"\x77" * 5 + riff_body(chunk_type=b"WAVE", payload=b"fmt ") + b"z")
+    emit(out, "riff_avi_valid.bin", riff_body(chunk_type=b"AVI ", payload=b"LIST"))
+    emit(out, "riff_aiff_valid.bin", riff_body(chunk_type=b"AIFF", payload=b"\x00\x01"))
     emit(out, "riff_declared_short.bin",
-         riff_body(payload=b"data", declared=8))
+         riff_body(chunk_type=b"WEBP", payload=b"data", declared=4))
     emit(out, "riff_declared_long.bin",
-         riff_body(payload=b"data", declared=100))
-    emit(out, "riff_fmt_type.bin", riff_body(chunk4=b"fmt ", payload=b"x"))
-    emit(out, "riff_space_type.bin", riff_body(chunk4=b" A X", payload=b"x"))
-    # 3-byte chunk id covers bytes 12..14; byte 15 ignored.
-    emit(out, "riff_wav3.bin", riff_body(chunk4=b"WAV ", payload=b"x"))
-    # Non-ASCII Unicode whitespace around chunk type (NBSP U+00A0) followed
-    # by the ignored fourth header byte.
-    emit(out, "riff_nbsp_type.bin", riff_body(chunk4=b"A\xc2\xa0X", payload=b"x"))
-    emit(out, "riff_reject_wave.bin", riff_body(magic2=b"WAVE", chunk4=b"fmt "))
-    emit(out, "riff_reject_avi.bin", riff_body(magic2=b"AVI ", chunk4=b"LIST"))
-    emit(out, "riff_reject_bad_utf8.bin", riff_body(chunk4=b"V\xff8", payload=b"x"))
+         riff_body(chunk_type=b"WEBP", payload=b"data", declared=100))
+    emit(out, "riff_declared_zero.bin",
+         riff_body(chunk_type=b"WAVE", payload=b"", declared=0))
+    emit(out, "riff_declared_max.bin",
+         riff_body(chunk_type=b"WEBP", payload=b"", declared=0xFFFFFFFF))
+    emit(out, "riff_type_space.bin",
+         riff_body(chunk_type=b" A  ", payload=b"x"))
+    emit(out, "riff_type_nbsp.bin",
+         riff_body(chunk_type=b"\xc2\xa0AB", payload=b"x"))
+    emit(out, "riff_type_ideographic.bin",
+         riff_body(chunk_type=b"\xe3\x80\x80X", payload=b"x"))
+    emit(out, "riff_type_four_bytes.bin",
+         riff_body(chunk_type=b"VP8X", payload=b"x"))
+    emit(out, "riff_wav3.bin", riff_body(chunk_type=b"WAV ", payload=b"x"))
+    emit(out, "riff_reject_bad_utf8.bin",
+         riff_body(chunk_type=b"V\xff8X", payload=b"x"))
     emit(out, "riff_reject_bad_magic.bin",
-         riff_body(magic1=b"RIFX", chunk4=b"VP8 "))
-    emit(out, "riff_reject_short.bin", riff[:15])
+         riff_body(chunk_type=b"WEBP", payload=b"x", magic1=b"RIFX"))
+    emit(out, "riff_reject_short.bin", riff[:11])
+    emit(out, "riff_reject_magic_only.bin", b"RIFF")
     # do_not_recurse: a PNG in the payload must not be extracted from the
     # carved image.riff.
     emit(out, "riff_norecurse_embedded.bin",
-         b"\x88" * 12 + riff_body(payload=png_body()))
+         b"\x88" * 12 + riff_body(chunk_type=b"WEBP", payload=png_body()))
 
     # ---- PDF -----------------------------------------------------------
     pdf = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n\r" + b"body"

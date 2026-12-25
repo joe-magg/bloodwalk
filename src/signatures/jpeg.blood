@@ -1,37 +1,67 @@
-/// JPEG image: port of binwalk 3.1.0 signatures/jpeg.rs (+ extractors/jpeg.rs).
-/// There is no structures/jpeg.rs; validation and total-size calculation come
-/// entirely from get_jpeg_data_size() in the internal JPEG extractor, which
-/// searches (Aho-Corasick overlapping) for the first FFD9 not immediately
-/// followed by 0xFF. The parser does not re-check the magic bytes; the
-/// signature matcher does. Confidence MEDIUM; extraction is declined at
-/// offset 0.
+/// JPEG image: port of binwalk signatures/jpeg.rs (+ extractors/jpeg.rs).
+///
+/// Markers are walked from start to end: each is 0xFF, an id, and unless the id
+/// has no length field, a big-endian length covering itself and the payload.
+/// A start-of-scan payload runs to 0xFF followed by anything but 0x00 or a
+/// restart marker; the first end marker gives the size. The parser does not
+/// re-check the magic bytes; the signature matcher does.
 namespace bloodwalk
 
-pub fn sig_jpeg_magics() -> Vec<Magic> { [mk_magic("jpeg", b"\xFF\xD8\xFF\xE0\x00\x10JFIF\x00")] }
+pub fn sig_jpeg_magics() -> Vec<Magic> {
+    [
+        mk_magic("jpeg", b"\xFF\xD8\xFF\xE0\x00\x10JFIF\x00"),
+        mk_magic("jpeg", b"\xFF\xD8\xFF\xE1"),
+        mk_magic("jpeg", b"\xFF\xD8\xFF\xDB"),
+    ]
+}
 
-/// Port of 3.1.0 extractors/jpeg.rs get_jpeg_data_size():
-/// first FFD9 whose following byte is not 0xFF (or EOF), overlapping scan.
-priv fn jpeg_data_size(input: std.ReadMap, base: u64) -> Option<u64> {
+priv fn jpeg_no_length(marker: u8) -> bool {
+    marker == 0x00u8 || marker == 0x01u8 || (marker >= 0xD0u8 && marker <= 0xD9u8)
+}
+
+priv fn jpeg_sos_skip(marker: u8) -> bool {
+    marker == 0x00u8 || (marker >= 0xD0u8 && marker <= 0xD7u8)
+}
+
+priv fn jpeg_data_size(input: std.ReadMap, off: u64) -> Option<u64> {
     let data: [u8] = input.view_of()
-    let from: u64 = base
-    while find_input(input, from, b"\xFF\xD9") is .Some(at) {
-        let end: u64 = at + 2u64
-        if end >= data.len() || data[end] != 0xFFu8 { return .Some(end - base) }
-        from = at + 1u64
+    if off > data.len() { return .None }
+    let at: u64 = off
+    let mark: u64 = off
+    loop {
+        let .Some(magic) = get_u8(data, at) else { break }
+        if magic != 0xFFu8 { break }
+        at = at + 1u64
+        let .Some(marker) = get_u8(data, at) else { break }
+        at = at + 1u64
+        if !jpeg_no_length(marker) {
+            let .Some(length) = get_u16be(data, at) else { break }
+            at = at + length
+        }
+        if marker == 0xDAu8 {
+            loop {
+                if !has_bytes(data, at, 2u64) { break }
+                if data[at] == 0xFFu8 && !jpeg_sos_skip(data[at + 1u64]) { break }
+                at = at + 1u64
+                release_behind(input, mut mark, at)
+            }
+        }
+        if marker == 0xD9u8 {
+            return .Some(at - off)
+        }
+        release_behind(input, mut mark, at)
     }
     .None
 }
 
 pub fn sig_jpeg_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
-    match jpeg_data_size(input, off) {
-        .None => .None,
-        .Some(size) => .Some(Hit {
-            name: "jpeg",
-            offset: off,
-            size: size,
-            description: "JPEG image, total size: ${size} bytes",
-            confidence: CONF_MED,
-            declined: off == 0u64,
-        }),
-    }
+    let size = jpeg_data_size(input, off)?
+    .Some(Hit {
+        name: "jpeg",
+        offset: off,
+        size: size,
+        description: "JPEG image, total size: ${size} bytes",
+        confidence: CONF_MED,
+        declined: off == 0u64 && size == input.len(),
+    })
 }
