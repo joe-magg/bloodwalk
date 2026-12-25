@@ -105,6 +105,53 @@ def dtb(base=0, total_size=56, struct_offset=40, strings_offset=48,
     return bytes(buf)
 
 
+FDT_BEGIN = 1
+FDT_END = 2
+FDT_PROP = 3
+FDT_NOP = 4
+FDT_EOF = 9
+
+
+def fdt_tree(entries, base=0, total_size=None, fill=0x55):
+    """Build a device tree blob from explicit FDT tokens.
+
+    entries: ("begin", name), ("end",), ("prop", name, data), ("nop",),
+    ("eof",). Names are raw bytes/str and may contain '/', '..' or be empty.
+    """
+    st = bytearray()
+    ss = bytearray()
+    for e in entries:
+        if e[0] == "begin":
+            nb = e[1].encode() if isinstance(e[1], str) else e[1]
+            st += struct.pack(">I", FDT_BEGIN) + nb + b"\0"
+            st += b"\0" * ((-(len(nb) + 1)) % 4)
+        elif e[0] == "end":
+            st += struct.pack(">I", FDT_END)
+        elif e[0] == "nop":
+            st += struct.pack(">I", FDT_NOP)
+        elif e[0] == "eof":
+            st += struct.pack(">I", FDT_EOF)
+        elif e[0] == "prop":
+            nb = e[1].encode() if isinstance(e[1], str) else e[1]
+            data = e[2] if len(e) > 2 else b""
+            noff = len(ss)
+            ss += nb + b"\0"
+            st += struct.pack(">III", FDT_PROP, len(data), noff)
+            st += data + b"\0" * ((-len(data)) % 4)
+    struct_offset = 48
+    strings_offset = struct_offset + len(st)
+    real_total = strings_offset + len(ss)
+    total = real_total if total_size is None else total_size
+    b = bytearray(prefix(base, fill))
+    b += struct.pack(">IIIIIIIIII", 0xD00DFEED, total, struct_offset,
+                     strings_offset, 40, 17, 16, 0x12345678,
+                     len(ss), len(st))
+    b += bytes(8)
+    b += st
+    b += ss
+    return bytes(b)
+
+
 # -------------------------------------------------------------------- WinCE
 def wince(base=0, blocks=None, base_addr=0x10000, image_size=0x2000,
           eof_size=0, eof_checksum=0, tail=0):
@@ -282,6 +329,107 @@ def main():
           dtb(base=0, strings_size=16, struct_size=8))
     write(out, "dtb/reject_truncated_header.bin", dtb(base=4)[:4 + 39])
 
+    # Valid trees with nested nodes, empty properties, NOPs and repeated names.
+    basic = [
+        ("begin", ""),
+        ("prop", "model", b"test\0"),
+        ("prop", "empty", b""),
+        ("prop", "four", b"ABCD"),
+        ("nop",),
+        ("begin", "cpus"),
+        ("begin", "cpu@0"),
+        ("prop", "reg", b"\x00\x00\x00\x01"),
+        ("end",),
+        ("end",),
+        ("end",),
+        ("eof",),
+    ]
+    write(out, "dtb/tree_basic.bin", fdt_tree(basic))
+    write(out, "dtb/tree_basic_embedded.bin", fdt_tree(basic, base=37))
+    write(out, "dtb/tree_basic_embshort.bin", fdt_tree(basic, base=3))
+
+    deep_entries = [("begin", "")]
+    for i in range(40):
+        deep_entries.append(("begin", f"n{i}"))
+        deep_entries.append(("nop",))
+    deep_entries.append(("prop", "leaf", b"deep data\n"))
+    for i in range(41):
+        deep_entries.append(("end",))
+    deep_entries.append(("eof",))
+    write(out, "dtb/tree_deep.bin", fdt_tree(deep_entries))
+
+    repeats = [
+        ("begin", ""),
+        ("begin", "dup"),
+        ("prop", "one", b"1"),
+        ("end",),
+        ("begin", "dup"),
+        ("prop", "two", b"22"),
+        ("prop", "zero", b""),
+        ("end",),
+        ("begin", "empty_name"),
+        ("begin", ""),
+        ("prop", "under_empty", b"ok"),
+        ("end",),
+        ("end",),
+        ("nop",),
+        ("nop",),
+        ("end",),
+        ("eof",),
+    ]
+    write(out, "dtb/tree_repeated_names.bin", fdt_tree(repeats))
+
+    weird = [
+        ("begin", ""),
+        ("begin", "a/b"),
+        ("prop", "../esc", b"escaped"),
+        ("end",),
+        ("begin", ".."),
+        ("prop", "up", b"parent"),
+        ("end",),
+        ("begin", "a"),
+        ("prop", "b/c", b"slash"),
+        ("end",),
+        ("begin", "/abs"),
+        ("prop", "p", b"abs"),
+        ("end",),
+        ("begin", "x/../../out"),
+        ("prop", "q", b"out"),
+        ("end",),
+        ("prop", "emptyname", b"e"),
+        ("end",),
+        ("eof",),
+    ]
+    write(out, "dtb/tree_weird_names.bin", fdt_tree(weird))
+
+    # Trees that scan as DTB but fail extraction: duplicate property, empty
+    # property name, missing EOF, unknown token, and total_size too short.
+    dup = [
+        ("begin", ""),
+        ("prop", "dup", b"a"),
+        ("prop", "dup", b"b"),
+        ("end",),
+        ("eof",),
+    ]
+    write(out, "dtb/tree_duplicate_prop.bin", fdt_tree(dup))
+    emptyname = [("begin", ""), ("prop", "", b"x"), ("end",), ("eof",)]
+    write(out, "dtb/tree_empty_prop_name.bin", fdt_tree(emptyname))
+    noeof = [("begin", ""), ("prop", "x", b"y"), ("end",)]
+    write(out, "dtb/tree_no_eof.bin", fdt_tree(noeof))
+    unknown = [("begin", ""), ("prop", "before", b"1"), ("end",), ("eof",)]
+    ub = bytearray(fdt_tree(unknown))
+    # Struct starts at 48; begin 8 bytes, prop 12+4=16; replace the END token
+    # at offset 72 by the unknown id 7.
+    ub[48 + 8 + 16 + 3] = 7
+    write(out, "dtb/tree_unknown_token.bin", bytes(ub))
+    short_total = fdt_tree(basic, total_size=52)
+    write(out, "dtb/tree_total_short.bin", short_total)
+    deep_bad = [("begin", "")]
+    for i in range(1200):
+        deep_bad.append(("begin", "n"))
+    # No closing tokens or EOF: both parsers stop at damaged nesting.
+    write(out, "dtb/tree_deep_no_eof.bin", fdt_tree(deep_bad))
+
     # ---- WinCE
     write(out, "wince/valid_base0.bin", wince(base=0))
     write(out, "wince/valid_embedded.bin",
@@ -324,40 +472,33 @@ def main():
     write(out, "android_sparse/valid_raw_embedded.bin",
           sparse(base=7, block_size=4, block_count=2, total_chunks=1,
                  chunks=((SPARSE_RAW, 0, 2, 20, bytes(range(8))),)))
-    write(out, "android_sparse/valid_fill_uneven.bin",
-          sparse(base=0, block_size=8, block_count=2, total_chunks=1,
-                 chunks=((SPARSE_FILL, 0, 2, 15, bytes([1, 2, 3])),)))
-    write(out, "android_sparse/valid_dontcare_extra_payload.bin",
-          sparse(base=0, block_size=4, block_count=2, total_chunks=1,
-                 chunks=((SPARSE_DONT, 0, 2, 16, b"WXYZ"),)))
+    write(out, "android_sparse/valid_fill_repeat.bin",
+          sparse(base=0, block_size=16, block_count=2, total_chunks=1,
+                 chunks=((SPARSE_FILL, 0, 2, 16, bytes([1, 2, 3, 4])),)))
     write(out, "android_sparse/valid_crc_only.bin",
           sparse(base=0, block_size=4, block_count=0, total_chunks=1,
                  chunks=((SPARSE_CRC, 0, 0, 16, b"\xDE\xAD\xBE\xEF"),)))
-    write(out, "android_sparse/valid_crc_totalsize12.bin",
-          sparse(base=0, block_size=4, block_count=0, total_chunks=1,
-                 chunks=((SPARSE_CRC, 0, 0, 12, b""),)))
-    write(out, "android_sparse/valid_raw_bad_payload_size.bin",
-          sparse(base=0, block_size=4, block_count=2, total_chunks=1,
-                 chunks=((SPARSE_RAW, 0, 2, 16, b"1234"),)))
-    write(out, "android_sparse/valid_raw_oversized_payload.bin",
-          sparse(base=0, block_size=4, block_count=0, total_chunks=1,
-                 chunks=((SPARSE_RAW, 0, 0, 100, bytes(88)),)))
     write(out, "android_sparse/valid_zero_chunks_header_only.bin",
           sparse(base=0, block_size=4, block_count=0, total_chunks=0))
     write(out, "android_sparse/valid_zero_chunks_trailing_junk.bin",
           sparse(base=0, block_size=4, block_count=0, total_chunks=0,
                  tail=b"\x01\x02\x03\x04\x05"))
-    write(out, "android_sparse/valid_chunk_totalsize_zero.bin",
-          sparse(base=0, block_size=4, block_count=0, total_chunks=1,
-                 chunks=((SPARSE_DONT, 0, 1, 0, b""),)))
-    write(out, "android_sparse/valid_chunk_totalsize_11.bin",
-          sparse(base=0, block_size=4, block_count=0, total_chunks=1,
-                 chunks=((SPARSE_DONT, 0, 1, 11, b""),)))
-    write(out, "android_sparse/valid_huge_unsparsed_header.bin",
-          sparse(base=0, block_size=0xFFFFFFFC, block_count=0xFFFFFFFF,
-                 total_chunks=0))
     write(out, "android_sparse/valid_block_size_zero.bin",
           sparse(base=0, block_size=0, block_count=0, total_chunks=0))
+    write(out, "android_sparse/valid_dontcare_zero_blocks.bin",
+          sparse(base=0, block_size=4, block_count=0, total_chunks=1,
+                 chunks=((SPARSE_DONT, 0, 0, 12, b""),)))
+    write(out, "android_sparse/valid_raw_zero_blocks.bin",
+          sparse(base=0, block_size=4, block_count=0, total_chunks=1,
+                 chunks=((SPARSE_RAW, 0, 0, 12, b""),)))
+    write(out, "android_sparse/valid_unsparsed_at_16gib.bin",
+          sparse(base=0, block_size=4096, block_count=4194304,
+                 total_chunks=0))
+    write(out, "android_sparse/hit_extra_chunk_budget_break.bin",
+          sparse(base=0, block_size=4, block_count=1, total_chunks=1,
+                 chunks=((SPARSE_DONT, 0, 1, 12, b""),
+                         (SPARSE_DONT, 0, 1, 12, b""))))
+
     write(out, "android_sparse/reject_truncated_header.bin",
           sparse(base=0, block_size=4, block_count=0, total_chunks=0,
                  truncate_header=27))
@@ -371,6 +512,12 @@ def main():
           sparse(base=0, block_size=4, chunk_header_size=11))
     write(out, "android_sparse/reject_block_size_align.bin",
           sparse(base=0, block_size=6))
+    write(out, "android_sparse/reject_unsparsed_gt_16gib.bin",
+          sparse(base=0, block_size=0xFFFFFFFC, block_count=0xFFFFFFFF,
+                 total_chunks=0))
+    write(out, "android_sparse/reject_unsparsed_over_by_one.bin",
+          sparse(base=0, block_size=4096, block_count=4194305,
+                 total_chunks=0))
     write(out, "android_sparse/reject_reserved_nonzero.bin",
           sparse(base=0, block_size=4, block_count=1, total_chunks=1,
                  chunks=((SPARSE_DONT, 1, 1, 12, b""),)))
@@ -386,9 +533,49 @@ def main():
     write(out, "android_sparse/reject_size_beyond_eof.bin",
           sparse(base=0, block_size=4, block_count=0, total_chunks=1,
                  chunks=((SPARSE_DONT, 0, 1, 100, b""),)))
-    write(out, "android_sparse/valid_size_padded_payload.bin",
+    write(out, "android_sparse/reject_chunk_totalsize_zero.bin",
+          sparse(base=0, block_size=4, block_count=1, total_chunks=1,
+                 chunks=((SPARSE_DONT, 0, 1, 0, b""),)))
+    write(out, "android_sparse/reject_chunk_totalsize_11.bin",
+          sparse(base=0, block_size=4, block_count=1, total_chunks=1,
+                 chunks=((SPARSE_DONT, 0, 1, 11, b""),)))
+    write(out, "android_sparse/reject_fill_no_payload.bin",
+          sparse(base=0, block_size=4, block_count=1, total_chunks=1,
+                 chunks=((SPARSE_FILL, 0, 1, 12, b""),)))
+    write(out, "android_sparse/reject_fill_payload_3.bin",
+          sparse(base=0, block_size=8, block_count=1, total_chunks=1,
+                 chunks=((SPARSE_FILL, 0, 1, 15, bytes([1, 2, 3])),)))
+    write(out, "android_sparse/reject_fill_payload_8.bin",
+          sparse(base=0, block_size=4, block_count=1, total_chunks=1,
+                 chunks=((SPARSE_FILL, 0, 1, 20, b"12345678"),)))
+    write(out, "android_sparse/reject_dontcare_payload.bin",
+          sparse(base=0, block_size=4, block_count=2, total_chunks=1,
+                 chunks=((SPARSE_DONT, 0, 2, 16, b"WXYZ"),)))
+    write(out, "android_sparse/reject_dontcare_payload_blocks0.bin",
           sparse(base=0, block_size=4, block_count=0, total_chunks=1,
                  chunks=((SPARSE_DONT, 0, 0, 100, bytes(88)),)))
+    write(out, "android_sparse/reject_crc_no_payload.bin",
+          sparse(base=0, block_size=4, block_count=0, total_chunks=1,
+                 chunks=((SPARSE_CRC, 0, 0, 12, b""),)))
+    write(out, "android_sparse/reject_crc_payload_8.bin",
+          sparse(base=0, block_size=4, block_count=0, total_chunks=1,
+                 chunks=((SPARSE_CRC, 0, 0, 20, bytes(8)),)))
+    write(out, "android_sparse/reject_chunk_blocks_exceed_header.bin",
+          sparse(base=0, block_size=4, block_count=1, total_chunks=1,
+                 chunks=((SPARSE_DONT, 0, 2, 12, b""),)))
+    write(out, "android_sparse/reject_chunk_blocks_cumulative.bin",
+          sparse(base=0, block_size=4, block_count=2, total_chunks=2,
+                 chunks=((SPARSE_DONT, 0, 1, 12, b""),
+                         (SPARSE_DONT, 0, 2, 12, b""))))
+    write(out, "android_sparse/reject_raw_payload_short.bin",
+          sparse(base=0, block_size=4, block_count=2, total_chunks=1,
+                 chunks=((SPARSE_RAW, 0, 2, 16, b"1234"),)))
+    write(out, "android_sparse/reject_raw_payload_oversized.bin",
+          sparse(base=0, block_size=4, block_count=0, total_chunks=1,
+                 chunks=((SPARSE_RAW, 0, 0, 100, bytes(88)),)))
+    write(out, "android_sparse/reject_crc_blocks_exceed_header.bin",
+          sparse(base=0, block_size=4, block_count=0, total_chunks=1,
+                 chunks=((SPARSE_CRC, 0, 1, 16, b"\xDE\xAD\xBE\xEF"),)))
 
     # ---- Srecord (long and short generic)
     write(out, "srec/valid_off0_short_wins.bin", srec_records(eol=b"\n"))

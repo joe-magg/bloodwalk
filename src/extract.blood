@@ -4,7 +4,7 @@ namespace bloodwalk
 
 pub fn has_internal_extractor(name: str) -> bool {
     match name {
-        "android_sparse" | "arcadyan" | "autel" | "bzip2" | "gif" | "gpg_signed" |
+        "android_sparse" | "arcadyan" | "autel" | "bzip2" | "dtb" | "gif" | "gpg_signed" |
         "gzip" | "jboot_sch2" | "jpeg" | "mbr" | "pcapng" |
         "pem_certificate" | "pem_private_key" | "pem_public_key" | "png" | "riff" | "romfs" |
         "svg" | "trx" | "uimage" | "vxworks_symtab" | "wince" | "xz" |
@@ -43,6 +43,7 @@ pub fn extract_sig(name: str, input: std.ReadMap, off: u64, outdir: str) -> Extr
         "arcadyan" => ext_arcadyan(input, off, outdir),
         "jboot_sch2" => ext_jboot_sch2(input, off, outdir),
         "android_sparse" => ext_android_sparse(input, off, outdir),
+        "dtb" => ext_dtb(input, off, outdir),
         "png" => ext_png(input, off, outdir),
         "jpeg" => ext_jpeg(input, off, outdir),
         "gif" => ext_gif(input, off, outdir),

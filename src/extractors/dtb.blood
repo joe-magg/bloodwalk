@@ -1,0 +1,53 @@
+/// Device tree blob extractor: walks the structure block as the signature
+/// parser's header describes it and writes each property under the node path.
+/// Property and node names are untrusted, so every path goes through chroot's
+/// path functions, and nesting is capped to bound damaged trees.
+namespace bloodwalk
+
+priv const EXTDTB_MAX_DEPTH: u64 = 1024u64
+
+pub fn ext_dtb(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
+    let fail: ExtrResult = extr_result(false, 0u64)
+    let .Some(header) = dtb_parse_header(data, off) else { return fail }
+    if off > data.len() || header.total_size > data.len() - off { return fail }
+    let avail: u64 = header.total_size
+
+    let names: Vec<str> = Vec.new<str>()
+    let old_lens: Vec<u64> = Vec.new<u64>()
+    let dir_path: str = ""
+    let rel: u64 = header.struct_offset
+    let have_prev: bool = false
+    let prev: u64 = 0u64
+
+    while (!have_prev || prev < rel) && rel < avail {
+        let node = dtb_parse_node(data, off, avail, header, rel)
+        if node.begin {
+            if node.name.len() > 0u64 {
+                if names.len() >= EXTDTB_MAX_DEPTH { break }
+                names.push(node.name.clone())
+                old_lens.push(dir_path.len())
+                dir_path = if dir_path.len() == 0u64 { node.name.clone() } else { "${dir_path}/${node.name}" }
+            }
+        } else if node.end {
+            if names.len() > 0u64 {
+                names.truncate(names.len() - 1u64)
+                let old: u64 = old_lens.pop() ?? 0u64
+                dir_path = dir_path[0u64..old].clone()
+            }
+        } else if node.eof {
+            return extr_result(true, avail)
+        } else if node.property {
+            if !make_dir_under(outdir, dir_path) { break }
+            let path: str = "${dir_path}/${node.name}"
+            if !carve_input(outdir, path, input, off + node.data_rel, node.data_len) { break }
+        } else if !node.nop {
+            break
+        }
+        if node.total_size == 0u64 { break }
+        have_prev = true
+        prev = rel
+        rel = rel + node.total_size
+    }
+    fail
+}
