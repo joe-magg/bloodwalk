@@ -78,26 +78,27 @@ test "ext_uimage writes header-named file with spaces replaced" {
     }
 }
 
-test "ext_uimage bad data CRC is rejected and writes nothing" {
+test "ext_uimage bad data CRC reports success with header-only size and writes nothing" {
     provide { std.sys.MemFs } {
         let off: u64 = 8u64
         let buf: Vec<u8> = uex_fixture(off, "testimg", true)
         let r: ExtrResult = extract_bytes("uimage", buf.view_of(), off, "/out")
-        assert !r.success
-        assert r.size == 0u64
+        assert r.success
+        assert r.size == 64u64
         let exists: bool = std.sys.Fs.exists("/out/testimg.bin")?
         assert !exists
     }
 }
 
-test "ext_uimage rejects bad header CRC" {
+test "ext_uimage ignores bad header CRC when called directly" {
     provide { std.sys.MemFs } {
         let off: u64 = 8u64
         let buf: Vec<u8> = uex_fixture(off, "testimg", false)
         buf[off + 4u64] = buf[off + 4u64] ^ 1u8
         let r: ExtrResult = extract_bytes("uimage", buf.view_of(), off, "/out")
-        assert !r.success
-        assert !(std.sys.Fs.exists("/out/testimg.bin")?)
+        assert r.success
+        assert r.size == 68u64
+        assert std.sys.Fs.exists("/out/testimg.bin")?
     }
 }
 

@@ -17,16 +17,23 @@ def put(name, data):
 
 
 # ------------------------------------------------------------------- ELF
-ELF_OSABI = list(range(0, 5)) + list(range(6, 19))
-ELF_TYPES = [1, 2, 3, 4]
-ELF_MACHINES = (
-    list(range(1, 11))
-    + [15]
-    + list(range(19, 24))
-    + list(range(36, 80))
-    + [94, 137, 140, 175, 183, 220, 243, 247, 257, 258]
-)
-assert len(ELF_OSABI) == 18 and len(ELF_MACHINES) == 70
+ELF_OSABI = list(range(0, 19)) + [97, 102, 202, 255]
+ELF_TYPES = [0, 1, 2, 3, 4]
+ELF_MACHINES = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+    24, 25, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51,
+    52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69,
+    70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87,
+    88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104,
+    105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118,
+    119, 120, 131, 132, 134, 135, 136, 137, 138, 139, 140, 141, 142, 144,
+    160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173,
+    174, 175, 176, 177, 178, 179, 180, 181, 183, 185, 186, 187, 188, 189,
+    190, 191, 195, 197, 199, 200, 201, 202, 203, 204, 210, 211, 212, 213,
+    214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 224, 243, 244, 245,
+    246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259,
+]
+assert len(ELF_OSABI) == 23 and len(ELF_MACHINES) == 190
 
 
 def elf_header(cls=2, endian=1, osabi=3, ty=2, machine=62,
@@ -44,7 +51,7 @@ put("elf32_le.bin", elf_header(1, 1, 0, 1, 3))
 put("elf64_be.bin", elf_header(2, 2, 9, 3, 183))
 put("elf32_be_embedded.bin", b"\xaa" * 13 + elf_header(1, 2, 4, 4, 40))
 
-# Every 3.1.0 OS ABI, type, and machine value.
+# Every OS ABI, type, and machine value.
 for n in ELF_OSABI:
     put(f"elf_osabi_{n}.bin", elf_header(2, 1, n, 2, 62))
 for n in ELF_TYPES:
@@ -66,12 +73,15 @@ put("elf_pad1_nonzero.bin", elf_header(2, 1, 3, 2, 62, pad1=1))
 put("elf_pad2_nonzero.bin", elf_header(2, 1, 3, 2, 62, pad2=1))
 put("elf_abiversion_nonzero.bin", elf_header(2, 1, 3, 2, 62, abiversion=0x99))
 put("elf_bad_magic.bin", elf_header(2, 1, 3, 2, 62, magic=b"\x7fELG"))
-for n in [5, 19, 20, 97, 102, 202, 255]:
+for n in [19, 20, 96, 254]:
     put(f"elf_bad_osabi_{n}.bin", elf_header(2, 1, n, 2, 62))
-for n in [0, 5, 0xFFFF]:
+for n in [5, 6, 0xFFFF]:
     put(f"elf_bad_type_{n}.bin", elf_header(2, 1, 3, n, 62))
-for m in [0, 11, 16, 24, 80, 127, 259, 0xFFFF]:
-    put(f"elf_bad_machine_{m}.bin", elf_header(2, 1, 3, 2, m))
+# Unknown machines are accepted and named "Unknown".
+for m in [126, 127, 260, 0xFFFF, 0x1234]:
+    put(f"elf_unknown_machine_{m}.bin", elf_header(2, 1, 3, 2, m))
+put("elf_unknown_machine_embedded.bin",
+    b"\xaa" * 17 + elf_header(1, 2, 3, 2, 0x4321))
 put("elf_trunc_23.bin", elf_header(2, 1, 3, 2, 62)[:23])
 
 
@@ -180,8 +190,10 @@ put("lk_min_len75.bin", lk_file(lk_version(75), 0))
 put("lk_size_102400.bin", lk_file(V, 0, 102400))
 put("lk_size_102401_emb.bin", lk_file(V, 500, 102401))
 put("lk_bad_period15.bin", lk_file(lk_version(130, p15="X"), 0))
-put("lk_bad_period17_p18dot.bin", lk_file(lk_version(130, p17="X", p18="."), 0))
+put("lk_period18_only.bin", lk_file(lk_version(130, p17="X", p18="."), 0))
+put("lk_periods_both.bin", lk_file(lk_version(130, p17=".", p18="."), 0))
 put("lk_ok_period17_p18X.bin", lk_file(lk_version(130, p18="X"), 0))
+put("lk_bad_periods_17_18.bin", lk_file(lk_version(130, p17="X", p18="X"), 0))
 put("lk_missing_gcc.bin", lk_file(lk_version(130, gcc=False), 0))
 put("lk_missing_at.bin", lk_file(lk_version(130, at=False), 0))
 put("lk_no_newline.bin", lk_file(lk_version(130, newline=False), 0))

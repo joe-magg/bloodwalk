@@ -165,11 +165,14 @@ test "linux_kernel rejects size <= 100 KiB and bad version strings" {
     e[off + 15u64] = 0x58u8
     match parse_slice("linux_kernel", e.view_of(), off) { .Some(h) => { assert false }, .None => {} }
 
-    // Period at byte 18 but not 17 is rejected.
+    // Period at byte 18 but not 17 is accepted (kernel version 4.x.y).
     let f: Vec<u8> = tlk_prefix(base.view_of(), base.len())
     f[off + 17u64] = 0x58u8
     f[off + 18u64] = 0x2eu8
-    match parse_slice("linux_kernel", f.view_of(), off) { .Some(h) => { assert false }, .None => {} }
+    match parse_slice("linux_kernel", f.view_of(), off) {
+        .Some(h) => { assert h.offset == off }
+        .None => { assert false }
+    }
 
     // Period at byte 17 with a non-period at 18 is accepted.
     let f2: Vec<u8> = tlk_prefix(base.view_of(), base.len())

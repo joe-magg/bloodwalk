@@ -120,7 +120,7 @@ test "only the first 24 bytes are validated" {
     }
 }
 
-test "big endian ELF32 description and unknown machine rejected" {
+test "big endian ELF32 description and unknown machine fallback" {
     let be: Vec<u8> = minimal_elf32_be(3u8, 40u8, 1u8)
     let r = sig_elf_parse(be.view_of(), 0u64)
     match r {
@@ -131,11 +131,11 @@ test "big endian ELF32 description and unknown machine rejected" {
         }
         .None => assert false
     }
-    // Machine 0x7f is not in Binwalk 3.1.0's machine table => rejected.
+    // Machine 0x7f is not in the table => named "Unknown".
     let unk: Vec<u8> = minimal_elf32_be(4u8, 0x7fu8, 1u8)
     match sig_elf_parse(unk.view_of(), 0u64) {
-        .Some(_h) => assert false,
-        .None => assert true
+        .Some(h) => assert h.description == "ELF binary, 32-bit core file, Unknown for Linux, big endian",
+        .None => assert false
     }
     // Known machine 258 (LoongArch) is accepted.
     let loong: Vec<u8> = elf_t_build(1u8, true, 3u8, 4u64, 258u64)
@@ -145,15 +145,12 @@ test "big endian ELF32 description and unknown machine rejected" {
     }
 }
 
-test "elf rejects OSABI and type values unknown to 3.1.0" {
+test "elf rejects OSABI and type values unknown to the tables" {
     let osabi_bad: Vec<u64> = Vec.new<u64>()
-    osabi_bad.push(5u64)
     osabi_bad.push(19u64)
     osabi_bad.push(20u64)
-    osabi_bad.push(97u64)
-    osabi_bad.push(102u64)
-    osabi_bad.push(202u64)
-    osabi_bad.push(255u64)
+    osabi_bad.push(96u64)
+    osabi_bad.push(254u64)
     let i: u64 = 0
     while i < osabi_bad.len() {
         let b: Vec<u8> = elf_t_build(2u8, false, osabi_bad[i].to_u8(), 2u64, 62u64)
@@ -163,9 +160,9 @@ test "elf rejects OSABI and type values unknown to 3.1.0" {
         }
         i = i + 1u64
     }
+    assert i == osabi_bad.len()
 
     let type_bad: Vec<u64> = Vec.new<u64>()
-    type_bad.push(0u64)
     type_bad.push(5u64)
     type_bad.push(0xffffu64)
     let j: u64 = 0
@@ -177,15 +174,14 @@ test "elf rejects OSABI and type values unknown to 3.1.0" {
         }
         j = j + 1u64
     }
+    assert j == type_bad.len()
 }
 
-test "elf accepts every 3.1.0 OSABI, type and machine table entry" {
+test "elf accepts every OSABI, type and machine table entry" {
     let osabis: Vec<u64> = Vec.new<u64>()
-    let oi: u64 = 0
-    while oi <= 18u64 {
-        if oi != 5u64 { osabis.push(oi) }
-        oi = oi + 1u64
-    }
+    for n in [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64,
+              10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64,
+              97u64, 102u64, 202u64, 255u64] { osabis.push(n) }
     let i: u64 = 0
     while i < osabis.len() {
         let b: Vec<u8> = elf_t_build(2u8, false, osabis[i].to_u8(), 1u64, 3u64)
@@ -195,8 +191,9 @@ test "elf accepts every 3.1.0 OSABI, type and machine table entry" {
         }
         i = i + 1u64
     }
+    assert i == osabis.len()
 
-    let ty: u64 = 1u64
+    let ty: u64 = 0u64
     while ty <= 4u64 {
         let b: Vec<u8> = elf_t_build(1u8, true, 0u8, ty, 1u64)
         match sig_elf_parse(b.view_of(), 0u64) {
@@ -205,57 +202,38 @@ test "elf accepts every 3.1.0 OSABI, type and machine table entry" {
         }
         ty = ty + 1u64
     }
+    assert ty == 5u64
 
-    // Every machine key in Binwalk 3.1.0's table.
+    // New and old machine table entries, including 0, new ranges and sparse keys.
     let machines: Vec<u64> = Vec.new<u64>()
-    let m: u64 = 1u64
-    while m <= 10u64 { machines.push(m); m = m + 1u64 }
-    machines.push(15u64)
-    let m2: u64 = 19u64
-    while m2 <= 23u64 { machines.push(m2); m2 = m2 + 1u64 }
-    let m3: u64 = 36u64
-    while m3 <= 79u64 { machines.push(m3); m3 = m3 + 1u64 }
-    machines.push(94u64)
-    machines.push(137u64)
-    machines.push(140u64)
-    machines.push(175u64)
-    machines.push(183u64)
-    machines.push(220u64)
-    machines.push(243u64)
-    machines.push(247u64)
-    machines.push(257u64)
-    machines.push(258u64)
-    assert machines.len() == 70u64
+    for n in [0u64, 11u64, 16u64, 17u64, 18u64, 24u64, 25u64, 80u64, 93u64,
+              100u64, 199u64, 220u64, 253u64, 256u64, 259u64] { machines.push(n) }
     let k: u64 = 0
     while k < machines.len() {
         let b: Vec<u8> = elf_t_build(2u8, false, 3u8, 2u64, machines[k])
         match sig_elf_parse(b.view_of(), 0u64) {
-            .Some(_h) => {},
+            .Some(h) => assert h.description.contains(", Unknown for ") == false,
             .None => assert false
         }
         k = k + 1u64
     }
+    assert k == machines.len()
 
-    // Removed/unknown machine values are rejected.
+    // Unknown machine numbers are accepted and called "Unknown".
     let mbad: Vec<u64> = Vec.new<u64>()
-    mbad.push(0u64)
-    mbad.push(11u64)
-    mbad.push(16u64)
-    mbad.push(24u64)
-    mbad.push(80u64)
     mbad.push(126u64)
     mbad.push(127u64)
-    mbad.push(259u64)
     mbad.push(0xffffu64)
     let q: u64 = 0
     while q < mbad.len() {
         let b: Vec<u8> = elf_t_build(2u8, false, 3u8, 2u64, mbad[q])
         match sig_elf_parse(b.view_of(), 0u64) {
-            .Some(_h) => assert false,
-            .None => assert true
+            .Some(h) => assert h.description.contains(", Unknown for Linux, "),
+            .None => assert false
         }
         q = q + 1u64
     }
+    assert q == mbad.len()
 }
 
 test "bad class rejected" {
@@ -285,8 +263,10 @@ test "e_ident sanity checks reject" {
     elf[6u64] = 1u8
     elf[7u64] = 19u8 // unknown osabi
     match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
-    elf[7u64] = 5u8 // OSABI 5 is not in 3.1.0's table
-    match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
+    elf[7u64] = 5u8 // OSABI 5 is 86Open
+    match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert true, .None => assert false }
+    elf[7u64] = 255u8 // embedded
+    match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert true, .None => assert false }
     elf[7u64] = 3u8
     elf[8u64] = 0x99u8 // abiversion is ignored by Rust
     match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert true, .None => assert false }
@@ -302,8 +282,11 @@ test "header type and version checks reject" {
     elf[20u64] = 2u8 // e_version = 2 (LE)
     match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
     elf[20u64] = 1u8
-    elf[16u64] = 0u8 // e_type = 0 (no file type) is not in 3.1.0's table
-    match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
+    elf[16u64] = 0u8 // e_type = 0 is "no file type"
+    match sig_elf_parse(elf.view_of(), 0u64) {
+        .Some(h) => assert h.description == "ELF binary, 64-bit no file type, AMD X86-64 for Linux, little endian",
+        .None => assert false
+    }
     elf[16u64] = 5u8 // e_type = 5 unknown
     match sig_elf_parse(elf.view_of(), 0u64) { .Some(_h) => assert false, .None => assert true }
 }

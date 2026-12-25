@@ -150,13 +150,13 @@ test "jboot_arm rejects bad magic, fields, version, truncation, and underflow of
     bad_m[off + 17u64] = 0x49u8
     assert sig_jboot_arm_parse(bad_m.view_of(), off) is .None
 
-    // header_version must be exactly 2.
-    let bad_ver: Vec<u8> = buf.clone()
-    jboot_t_put_u16le(mut bad_ver, hs + 12u64 + 54u64, 1u64)
-    assert sig_jboot_arm_parse(bad_ver.view_of(), off) is .None
-    let bad_ver3: Vec<u8> = buf.clone()
-    jboot_t_put_u16le(mut bad_ver3, hs + 12u64 + 54u64, 3u64)
-    assert sig_jboot_arm_parse(bad_ver3.view_of(), off) is .None
+    // header_version may be 1..4; version 0 and 5 are rejected, 1 and 4 accepted.
+    let ver1: Vec<u8> = buf.clone()
+    jboot_t_put_u16le(mut ver1, hs + 12u64 + 54u64, 1u64)
+    assert sig_jboot_arm_parse(ver1.view_of(), off) is .Some(_)
+    let ver4: Vec<u8> = buf.clone()
+    jboot_t_put_u16le(mut ver4, hs + 12u64 + 54u64, 4u64)
+    assert sig_jboot_arm_parse(ver4.view_of(), off) is .Some(_)
     let bad_ver5: Vec<u8> = buf.clone()
     jboot_t_put_u16le(mut bad_ver5, hs + 12u64 + 54u64, 5u64)
     assert sig_jboot_arm_parse(bad_ver5.view_of(), off) is .None
@@ -169,10 +169,10 @@ test "jboot_arm rejects bad magic, fields, version, truncation, and underflow of
     bad_mbz[hs + 12u64 + 15u64] = 1u8
     assert sig_jboot_arm_parse(bad_mbz.view_of(), off) is .None
 
-    // reserved1..3 and reserved8 must be zero.
-    let bad_r1: Vec<u8> = buf.clone()
-    jboot_t_put_u32le(mut bad_r1, hs + 12u64 + 4u64, 1u64)
-    assert sig_jboot_arm_parse(bad_r1.view_of(), off) is .None
+    // block_size is not reserved; reserved2..8 must be zero.
+    let ok_block: Vec<u8> = buf.clone()
+    jboot_t_put_u32le(mut ok_block, hs + 12u64 + 4u64, 0x11223344u64)
+    assert sig_jboot_arm_parse(ok_block.view_of(), off) is .Some(_)
     let bad_r2: Vec<u8> = buf.clone()
     jboot_t_put_u32le(mut bad_r2, hs + 12u64 + 8u64, 1u64)
     assert sig_jboot_arm_parse(bad_r2.view_of(), off) is .None

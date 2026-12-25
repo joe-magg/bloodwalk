@@ -5,7 +5,7 @@
 /// Fidelity notes:
 /// - Requires file size > 100 KiB (strictly greater than 102400), a NUL-
 ///   terminated UTF-8 version string > 75 bytes containing "gcc " and "@",
-///   ending in '\n', with '.' at byte offset 15 and at byte 17
+///   ending in '\n', with '.' at byte offset 15 and at byte 17 or 18
 ///   (relative to the magic match).
 /// - Symbol table detection replicates the Rust Aho-Corasick search for the
 ///   single 21-byte pattern NUL '0' NUL '1' ... NUL '9' NUL using a direct
@@ -45,7 +45,7 @@ pub fn sig_linux_kernel_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     if !version.contains("@") { return .None }
     if !version.ends_with("\n") { return .None }
     if version.byte(15u64) != 0x2eu8 { return .None }
-    if version.byte(17u64) != 0x2eu8 { return .None }
+    if version.byte(17u64) != 0x2eu8 && version.byte(18u64) != 0x2eu8 { return .None }
 
     let symtab_present: bool = linux_kernel_has_symtab(input)
     let sym: str = if symtab_present { "true" } else { "false" }

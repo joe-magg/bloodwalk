@@ -1,0 +1,114 @@
+/// Tests for the linux_arm_zimage signature parser (signatures/linux_arm_zimage).
+namespace bloodwalk
+
+priv fn tlz_put_u32le(mut buf: Vec<u8>, at: u64, v: u64) {
+    buf[at] = (v % 256u64).to_u8()
+    buf[at + 1u64] = ((v / 256u64) % 256u64).to_u8()
+    buf[at + 2u64] = ((v / 65536u64) % 256u64).to_u8()
+    buf[at + 3u64] = ((v / 16777216u64) % 256u64).to_u8()
+}
+
+/// Header at `start`: eight equal little-endian NOPs, 4 filler bytes, magic.
+priv fn tlz_build(start: u64, nop: u64, magic_big: bool) -> Vec<u8> {
+    let buf: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < start {
+        buf.push(0xAAu8)
+        i = i + 1u64
+    }
+    let k: u64 = 0
+    while k < 8u64 {
+        buf.push((nop % 256u64).to_u8())
+        buf.push(((nop / 256u64) % 256u64).to_u8())
+        buf.push(((nop / 65536u64) % 256u64).to_u8())
+        buf.push(((nop / 16777216u64) % 256u64).to_u8())
+        k = k + 1u64
+    }
+    // Four filler bytes between the NOPs and the magic at header + 36.
+    for _b in 0u64..4u64 { buf.push(0u8) }
+    if magic_big {
+        for b in [0x01u8, 0x6fu8, 0x28u8, 0x18u8] { buf.push(b) }
+    } else {
+        for b in [0x18u8, 0x28u8, 0x6fu8, 0x01u8] { buf.push(b) }
+    }
+    buf
+}
+
+test "valid zImage at offset 0, both endian NOP values and magic orders" {
+    for magic_big in [false, true] {
+        let buf: Vec<u8> = tlz_build(0u64, 0xE1A00000u64, magic_big)
+        match sig_linux_arm_zimage_parse(buf.view_of(), 36u64) {
+            .Some(h) => {
+                assert h.name == "linux_arm_zimage"
+                assert h.offset == 0u64
+                assert h.size == 0u64
+                assert h.confidence == CONF_MED
+                assert h.description == "Linux ARM boot executable zImage, little endian"
+            }
+            .None => assert false
+        }
+    }
+    let big: Vec<u8> = tlz_build(0u64, 0x0000A0E1u64, true)
+    match sig_linux_arm_zimage_parse(big.view_of(), 36u64) {
+        .Some(h) => assert h.description == "Linux ARM boot executable zImage, big endian",
+        .None => assert false
+    }
+}
+
+test "zImage embedded after junk reports header start" {
+    let start: u64 = 13u64
+    let buf: Vec<u8> = tlz_build(start, 0x0000A0E1u64, false)
+    match sig_linux_arm_zimage_parse(buf.view_of(), start + 36u64) {
+        .Some(h) => {
+            assert h.offset == start
+            assert h.size == 0u64
+            assert h.confidence == CONF_MED
+            assert h.description == "Linux ARM boot executable zImage, big endian"
+        }
+        .None => assert false
+    }
+}
+
+test "zImage rejects bad NOPs, wrong magic, low and huge offsets" {
+    let ok: Vec<u8> = tlz_build(0u64, 0xE1A00000u64, false)
+    // One NOP differs.
+    let diff: Vec<u8> = ok.clone()
+    tlz_put_u32le(mut diff, 12u64, 0xE1A00001u64)
+    assert sig_linux_arm_zimage_parse(diff.view_of(), 36u64) is .None
+    // All equal but not a known NOP value.
+    let bad: Vec<u8> = tlz_build(0u64, 0xE1A00001u64, false)
+    assert sig_linux_arm_zimage_parse(bad.view_of(), 36u64) is .None
+    let zero: Vec<u8> = tlz_build(0u64, 0u64, false)
+    assert sig_linux_arm_zimage_parse(zero.view_of(), 36u64) is .None
+    // Magic at offset below 36 is rejected without underflow.
+    assert sig_linux_arm_zimage_parse(ok.view_of(), 35u64) is .None
+    assert sig_linux_arm_zimage_parse(ok.view_of(), 0u64) is .None
+    // Wrong magic, offsets beyond EOF and near u64 max.
+    let wrong: Vec<u8> = tlz_build(0u64, 0xE1A00000u64, false)
+    wrong[36u64] = 0x19u8
+    assert sig_linux_arm_zimage_parse(wrong.view_of(), 36u64) is .None
+    assert sig_linux_arm_zimage_parse(ok.view_of(), 1000u64) is .None
+    assert sig_linux_arm_zimage_parse(ok.view_of(), 0xFFFFFFFFFFFFFFFFu64) is .None
+    assert sig_linux_arm_zimage_parse(ok.view_of(), 0xFFFFFFFFFFFFFFFEu64) is .None
+}
+
+test "zImage prefix loop never traps" {
+    let start: u64 = 4u64
+    let full: Vec<u8> = tlz_build(start, 0xE1A00000u64, false)
+    let off: u64 = start + 36u64
+    let n: u64 = 0u64
+    while n <= full.len() {
+        let sub: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < n { sub.push(full[i]); i = i + 1u64 }
+        match sig_linux_arm_zimage_parse(sub.view_of(), off) {
+            .Some(h) => {
+                assert n == full.len()
+                assert h.offset == start
+            }
+            .None => assert n < full.len(),
+        }
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}

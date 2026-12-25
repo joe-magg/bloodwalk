@@ -1,6 +1,32 @@
-/// android_bootimg: not written yet.
+/// Android boot image: port of binwalk signatures/android_bootimg.rs and
+/// structures/android_bootimg.rs.
+///
+/// The 24-byte little-endian header starts with "ANDROID!", then kernel size
+/// and load address, ramdisk size and load address. Confidence is medium at
+/// offset 0 and low elsewhere; size is left to the scan.
 namespace bloodwalk
 
-pub fn sig_android_bootimg_magics() -> Vec<Magic> { [] }
+pub fn sig_android_bootimg_magics() -> Vec<Magic> {
+    [mk_magic("android_bootimg", b"ANDROID!")]
+}
 
-pub fn sig_android_bootimg_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+pub fn sig_android_bootimg_parse(data: [u8], off: u64) -> Option<Hit> {
+    if !has_bytes(data, off, 24u64) { return .None }
+    if !starts_with(data, off, b"ANDROID!") { return .None }
+
+    let kernel_size = get_u32le(data, off + 8u64)?
+    let kernel_load_address = get_u32le(data, off + 12u64)?
+    let ramdisk_size = get_u32le(data, off + 16u64)?
+    let ramdisk_load_address = get_u32le(data, off + 20u64)?
+
+    let confidence: u64 = if off == 0u64 { CONF_MED } else { CONF_LOW }
+    let description: str = "Android boot image, kernel size: ${kernel_size} bytes, kernel load address: 0x${hex_upper(kernel_load_address)}, ramdisk size: ${ramdisk_size} bytes, ramdisk load address: 0x${hex_upper(ramdisk_load_address)}"
+
+    .Some(Hit {
+        name: "android_bootimg",
+        offset: off,
+        size: 0u64,
+        description: description,
+        confidence: confidence,
+    })
+}

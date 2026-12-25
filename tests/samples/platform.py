@@ -178,7 +178,11 @@ def main():
                       magic_field=0xDEADBEEF))
     write(out, "uefi_pi/valid_header_size_zero.bin",
           uefi_volume(base=0, volume_size=160, header_size=0, revision=2))
-    write(out, "uefi_pi/reject_rev1.bin", uefi_volume(base=0, revision=1))
+    write(out, "uefi_pi/valid_revision1.bin",
+          uefi_volume(base=0, volume_size=160, header_crc=0xCAFE, revision=1))
+    write(out, "uefi_pi/valid_revision1_embedded.bin",
+          uefi_volume(base=11, volume_size=160, revision=1))
+    write(out, "uefi_pi/reject_rev0.bin", uefi_volume(base=0, revision=0))
     write(out, "uefi_pi/reject_rev3.bin", uefi_volume(base=0, revision=3))
     write(out, "uefi_pi/reject_reserved.bin", uefi_volume(base=0, reserved=1))
     write(out, "uefi_pi/reject_header_eq_volume.bin",
