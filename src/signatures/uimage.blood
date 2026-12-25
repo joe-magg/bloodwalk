@@ -1,13 +1,20 @@
 /// uImage: port of binwalk signatures/uimage.rs (+ structures/uimage.rs,
 /// extractors/uimage.rs dry-run header+data CRC validation).
 ///
-/// The signature parser only succeeds when the extractor dry-run succeeds:
-/// the header CRC, OS/CPU/image/compression lookups and data CRC must all
-/// validate. Size is 64 + data_size; extraction is declined when data_size is
-/// 0. Confidence is always high.
+/// Both standard and OKLI magic are registered. The parser checks the OS, CPU,
+/// image and compression tables, the 64-byte header, and that the data range
+/// fits; the data CRC decides the size (header+data when valid, header alone
+/// when invalid). An invalid header CRC is still a hit, with medium confidence
+/// at offset 0 and low elsewhere, the description suffix ", invalid checksum",
+/// and extraction declined. Extraction is also declined when data_size is 0.
 namespace bloodwalk
 
-pub fn sig_uimage_magics() -> Vec<Magic> { [mk_magic("uimage", b"\x27\x05\x19\x56")] }
+pub fn sig_uimage_magics() -> Vec<Magic> {
+    [
+        mk_magic("uimage", b"\x27\x05\x19\x56"),
+        mk_magic("uimage", b"OKLI"),
+    ]
+}
 
 priv fn uimage_os_name(v: u64) -> Option<str> {
     if v == 1u64 { return .Some("OpenBSD") }
@@ -136,8 +143,10 @@ pub fn sig_uimage_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     // 64-byte header must be present.
     if !has_bytes(data, off, 64u64) { return .None }
 
-    let magic = get_u32be(data, off)?
-    if magic != 0x27051956u64 { return .None }
+    // The dispatcher only calls this for a registered magic.
+    if !starts_with(data, off, b"\x27\x05\x19\x56")
+        && !starts_with(data, off, b"OKLI") { return .None }
+
     let header_crc = get_u32be(data, off + 4u64)?
     let timestamp = get_u32be(data, off + 8u64)?
     let data_size = get_u32be(data, off + 12u64)?
@@ -157,13 +166,15 @@ pub fn sig_uimage_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     // Header CRC: crc32 of the 64-byte header with the crc field zeroed.
     let hdr: Vec<u8> = data[off..off + 64u64].to_vec()
     for i in 4u64..8u64 { hdr[i] = 0u8 }
-    if crc32(hdr.view_of(), 0u64, 64u64) != header_crc { return .None }
+    let header_crc_valid: bool = crc32(hdr.view_of(), 0u64, 64u64) == header_crc
 
-    // Extract dry-run: the data_size bytes after the 64-byte header must fit
-    // and match the data CRC.
+    // Extractor dry-run: the data_size bytes after the header must fit.
     let data_start: u64 = off + 64u64
     if data_size > data.len() - data_start { return .None }
-    if crc32_input(input, data_start, data_size) != data_crc { return .None }
+
+    // The data CRC decides whether the data counts toward the reported size.
+    let data_crc_valid: bool = crc32_input(input, data_start, data_size) == data_crc
+    let size: u64 = if data_crc_valid { 64u64 + data_size } else { 64u64 }
 
     let name_off: u64 = off + 32u64
     let name: str = cstring(data, name_off, data.len() - name_off)
@@ -172,13 +183,18 @@ pub fn sig_uimage_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
 
     let desc: str = "uImage firmware image"
     desc.push(", header size: 64 bytes, data size: ${data_size} bytes, compression: ${comp_name}, CPU: ${cpu_name}, OS: ${os_name}, image type: ${image_name}, load address: 0x${hex_upper(load_address)}, entry point: 0x${hex_upper(entry_point)}, creation time: ${created}, image name: \"${name}\"")
+    let confidence: u64 = CONF_HIGH
+    if !header_crc_valid {
+        desc.push(", invalid checksum")
+        confidence = if off == 0u64 { CONF_MED } else { CONF_LOW }
+    }
 
     .Some(Hit {
         name: "uimage",
         offset: off,
-        size: 64u64 + data_size,
+        size: size,
         description: desc,
-        confidence: CONF_HIGH,
-        declined: data_size == 0u64,
+        confidence: confidence,
+        declined: !header_crc_valid || data_size == 0u64,
     })
 }

@@ -1,6 +1,42 @@
-/// uboot: not written yet.
+/// U-Boot version string: port of binwalk signatures/uboot.rs.
+///
+/// After "U-Boot " the version must start with an ASCII digit and be non-empty
+/// valid UTF-8 up to the next NUL or end of input. Size is the full version
+/// string length; the description shows at most 100 characters.
 namespace bloodwalk
 
-pub fn sig_uboot_magics() -> Vec<Magic> { [] }
+pub fn sig_uboot_magics() -> Vec<Magic> {
+    [mk_magic("uboot", b"U-Boot\x20")]
+}
 
-pub fn sig_uboot_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+pub fn sig_uboot_parse(data: [u8], off: u64) -> Option<Hit> {
+    let NUMBER_OFFSET: u64 = 7u64
+
+    if !starts_with(data, off, b"U-Boot ") { return .None }
+    let at: u64 = off + NUMBER_OFFSET
+    let first = get_u8(data, at)?
+    if first < 0x30u8 || first > 0x39u8 { return .None }
+
+    let version: str = cstring(data, at, data.len() - at)
+    if version.len() == 0u64 { return .None }
+
+    // Rust's `{:.100}` counts characters, not bytes.
+    let shown: u64 = 0u64
+    let chars: u64 = 0u64
+    while shown < version.len() {
+        if (version.byte(shown) & 0xC0u8) != 0x80u8 {
+            if chars == 100u64 { break }
+            chars = chars + 1u64
+        }
+        shown = shown + 1u64
+    }
+    let truncated: str = version[0u64..shown].clone()
+
+    .Some(Hit {
+        name: "uboot",
+        offset: off,
+        size: version.len(),
+        description: "U-Boot version string: ${truncated}",
+        confidence: CONF_MED,
+    })
+}

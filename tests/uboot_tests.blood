@@ -1,0 +1,111 @@
+/// Tests for the uboot signature parser (signatures/uboot).
+namespace bloodwalk
+
+/// "U-Boot " at `start`, then version bytes, optionally followed by NUL.
+priv fn tub_build(start: u64, version: [u8], nul: bool) -> Vec<u8> {
+    let buf: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < start { buf.push(0xAAu8); i = i + 1u64 }
+    for b in b"U-Boot " { buf.push(b) }
+    for b in version { buf.push(b) }
+    if nul { buf.push(0u8) }
+    buf
+}
+
+test "valid U-Boot version at offset 0, embedded, at EOF without NUL" {
+    let buf: Vec<u8> = tub_build(0u64, b"2020.04", true)
+    match sig_uboot_parse(buf.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.name == "uboot"
+            assert h.offset == 0u64
+            assert h.size == 7u64
+            assert h.confidence == CONF_MED
+            assert h.description == "U-Boot version string: 2020.04"
+        }
+        .None => assert false
+    }
+    let emb: Vec<u8> = tub_build(11u64, b"1.2", false)
+    match sig_uboot_parse(emb.view_of(), 11u64) {
+        .Some(h) => {
+            assert h.offset == 11u64
+            assert h.size == 3u64
+            assert h.description == "U-Boot version string: 1.2"
+        }
+        .None => assert false
+    }
+}
+
+test "U-Boot rejects non-digit start, empty/invalid version, bad magic" {
+    let non_digit: Vec<u8> = tub_build(0u64, b"A2020", true)
+    assert sig_uboot_parse(non_digit.view_of(), 0u64) is .None
+    let empty: Vec<u8> = tub_build(0u64, b"", true)
+    assert sig_uboot_parse(empty.view_of(), 0u64) is .None
+    let bad: Vec<u8> = tub_build(0u64, b"2\xff\xfe", true)
+    assert sig_uboot_parse(bad.view_of(), 0u64) is .None
+    let wrong: Vec<u8> = tub_build(0u64, b"2020", true)
+    wrong[6u64] = 0x78u8
+    assert sig_uboot_parse(wrong.view_of(), 0u64) is .None
+    assert sig_uboot_parse(tub_build(0u64, b"2020", true).view_of(), 0u64) is .Some(_)
+    // Missing the first version byte.
+    let only_magic: Vec<u8> = tub_build(0u64, b"", false)
+    assert sig_uboot_parse(only_magic.view_of(), 0u64) is .None
+    // Huge and out-of-bounds offsets.
+    let ok: Vec<u8> = tub_build(0u64, b"2020", true)
+    assert sig_uboot_parse(ok.view_of(), 1000u64) is .None
+    assert sig_uboot_parse(ok.view_of(), 0xFFFFFFFFFFFFFFFFu64) is .None
+}
+
+test "U-Boot description truncates to 100 characters, not bytes" {
+    // 1 digit + 120 ASCII letters => shown 1 + 99 = 100 characters.
+    let ascii: Vec<u8> = tub_build(0u64, b"2", false)
+    let i: u64 = 0u64
+    while i < 120u64 { ascii.push(0x41u8); i = i + 1u64 }
+    match sig_uboot_parse(ascii.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.size == 121u64
+            assert h.description.len() == 23u64 + 100u64
+            assert h.description.ends_with("A")
+        }
+        .None => assert false
+    }
+    // 'é' is two bytes; 100 characters of "2" + 99 * 'é' => 199 bytes shown.
+    let unicode: Vec<u8> = tub_build(0u64, [0x32u8], false)
+    let k: u64 = 0u64
+    while k < 110u64 {
+        unicode.push(0xC3u8)
+        unicode.push(0xA9u8)
+        k = k + 1u64
+    }
+    match sig_uboot_parse(unicode.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.size == 221u64
+            assert h.description.len() == 23u64 + 199u64
+        }
+        .None => assert false
+    }
+}
+
+test "U-Boot prefix loop never traps" {
+    let start: u64 = 7u64
+    let full: Vec<u8> = tub_build(start, b"2020.04", true)
+    let n: u64 = 0u64
+    while n <= full.len() {
+        let sub: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < n { sub.push(full[i]); i = i + 1u64 }
+        let r: Option<Hit> = sig_uboot_parse(sub.view_of(), start)
+        if n < start + 8u64 {
+            assert r is .None
+        } else {
+            match r {
+                .Some(h) => {
+                    assert h.offset == start
+                    assert h.size >= 1u64
+                }
+                .None => assert false
+            }
+        }
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}

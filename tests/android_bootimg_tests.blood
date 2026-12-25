@@ -1,0 +1,87 @@
+/// Tests for the android_bootimg signature parser (signatures/android_bootimg).
+namespace bloodwalk
+
+priv fn tab_put_u32le(mut buf: Vec<u8>, at: u64, v: u64) {
+    buf[at] = (v % 256u64).to_u8()
+    buf[at + 1u64] = ((v / 256u64) % 256u64).to_u8()
+    buf[at + 2u64] = ((v / 65536u64) % 256u64).to_u8()
+    buf[at + 3u64] = ((v / 16777216u64) % 256u64).to_u8()
+}
+
+/// 24-byte Android boot image header at `start`.
+priv fn tab_build(start: u64, kernel_size: u64, kernel_load: u64,
+        ramdisk_size: u64, ramdisk_load: u64) -> Vec<u8> {
+    let buf: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0
+    while i < start { buf.push(0xAAu8); i = i + 1u64 }
+    for b in b"ANDROID!" { buf.push(b) }
+    let z: u64 = 0
+    while z < 16u64 { buf.push(0u8); z = z + 1u64 }
+    tab_put_u32le(mut buf, start + 8u64, kernel_size)
+    tab_put_u32le(mut buf, start + 12u64, kernel_load)
+    tab_put_u32le(mut buf, start + 16u64, ramdisk_size)
+    tab_put_u32le(mut buf, start + 20u64, ramdisk_load)
+    buf
+}
+
+test "valid Android boot image at offset 0 and embedded fields" {
+    let buf: Vec<u8> = tab_build(0u64, 16u64, 0x8000u64, 32u64, 0xDEADBEEFu64)
+    match sig_android_bootimg_parse(buf.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.name == "android_bootimg"
+            assert h.offset == 0u64
+            assert h.size == 0u64
+            assert h.confidence == CONF_MED
+            assert h.description == "Android boot image, kernel size: 16 bytes, kernel load address: 0x8000, ramdisk size: 32 bytes, ramdisk load address: 0xDEADBEEF"
+        }
+        .None => assert false
+    }
+    let all_max: Vec<u8> = tab_build(9u64, 0xFFFFFFFFu64, 0xFFFFFFFFu64,
+                                     0xFFFFFFFFu64, 0u64)
+    match sig_android_bootimg_parse(all_max.view_of(), 9u64) {
+        .Some(h) => {
+            assert h.offset == 9u64
+            assert h.confidence == CONF_LOW
+            assert h.description == "Android boot image, kernel size: 4294967295 bytes, kernel load address: 0xFFFFFFFF, ramdisk size: 4294967295 bytes, ramdisk load address: 0x0"
+        }
+        .None => assert false
+    }
+}
+
+test "Android boot image rejects bad magic, truncation and huge offsets" {
+    let ok: Vec<u8> = tab_build(4u64, 16u64, 32u64, 48u64, 64u64)
+    let wrong: Vec<u8> = ok.clone()
+    wrong[4u64 + 7u64] = 0x3Fu8
+    assert sig_android_bootimg_parse(wrong.view_of(), 4u64) is .None
+    // One byte short of the 24-byte header.
+    let short: Vec<u8> = Vec.new<u8>()
+    let j: u64 = 0u64
+    while j < 4u64 + 23u64 { short.push(ok[j]); j = j + 1u64 }
+    assert sig_android_bootimg_parse(short.view_of(), 4u64) is .None
+    assert sig_android_bootimg_parse(ok.view_of(), 1000u64) is .None
+    assert sig_android_bootimg_parse(ok.view_of(), 0xFFFFFFFFFFFFFFFFu64) is .None
+    assert sig_android_bootimg_parse(ok.view_of(), 0xFFFFFFFFFFFFFFFEu64) is .None
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_android_bootimg_parse(empty.view_of(), 0u64) is .None
+}
+
+test "Android boot image prefix loop never traps" {
+    let start: u64 = 6u64
+    let full: Vec<u8> = tab_build(start, 16u64, 0x8000u64, 32u64, 0x10000u64)
+    let n: u64 = 0u64
+    while n <= full.len() {
+        let sub: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < n { sub.push(full[i]); i = i + 1u64 }
+        match sig_android_bootimg_parse(sub.view_of(), start) {
+            .Some(h) => {
+                assert n == full.len()
+                assert h.offset == start
+                assert h.confidence == CONF_LOW
+            }
+            .None => assert n < full.len(),
+        }
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}

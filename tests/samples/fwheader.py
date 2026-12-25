@@ -52,10 +52,21 @@ def uimage(payload=b"uimage payload", name=b"test", os=5, cpu=5, image=2,
 
 def gen_uimage(outdir):
     ok = uimage()
+    okli = uimage(magic=b"OKLI")
     write(outdir, "uimage_ok.bin", ok)
     write(outdir, "uimage_embedded.bin", prefix(13) + ok)
+    write(outdir, "uimage_okli.bin", okli)
+    write(outdir, "uimage_okli_embedded.bin", prefix(9) + okli)
+    write(outdir, "uimage_okli_bad_header_crc.bin",
+          uimage(magic=b"OKLI", bad_header_crc=True))
     write(outdir, "uimage_bad_header_crc.bin", uimage(bad_header_crc=True))
+    write(outdir, "uimage_bad_header_crc_embedded.bin",
+          prefix(13) + uimage(bad_header_crc=True))
+    write(outdir, "uimage_bad_header_and_data_crc.bin",
+          uimage(bad_header_crc=True, bad_data_crc=True))
     write(outdir, "uimage_bad_data_crc.bin", uimage(bad_data_crc=True))
+    write(outdir, "uimage_bad_data_crc_embedded.bin",
+          prefix(13) + uimage(bad_data_crc=True))
     write(outdir, "uimage_zero_data.bin", uimage(payload=b"", data_size=0,
                                                   data_crc=0))
     write(outdir, "uimage_zero_data_bad_crc.bin",
@@ -66,7 +77,7 @@ def gen_uimage(outdir):
     write(outdir, "uimage_unknown_comp.bin", uimage(comp=7))
     write(outdir, "uimage_short_header.bin", ok[:63])
     write(outdir, "uimage_truncated_data.bin", ok[:-1])
-    write(outdir, "uimage_bad_magic.bin", b"OKLI" + ok[4:])
+    write(outdir, "uimage_bad_magic.bin", b"OKLJ" + ok[4:])
 
     write(outdir, "uimage_name_spaces.bin", uimage(name=b"my image name"))
     write(outdir, "uimage_name_empty.bin", uimage(name=b""))

@@ -6,7 +6,7 @@
 /// reported start (volume_size u64 at +0, magic u32 at +8, attributes u32 at
 /// +12, header_size u16 at +16, header_crc u16 at +18, extended_header_offset
 /// u16 at +20, reserved u8 at +22, revision u8 at +23), requires
-/// header_size < volume_size, reserved == 0, revision == 2, and requires
+/// header_size < volume_size, reserved == 0, revision 1 or 2, and requires
 /// the volume to end within the input. Like Rust, it does NOT verify the header
 /// CRC (Rust has a TODO there), nor the u32 magic field at +8.
 ///
@@ -45,7 +45,7 @@ pub fn sig_uefi_pi_volume_parse(data: [u8], off: u64) -> Option<Hit> {
 
     if header_size >= volume_size { return .None }
     if reserved != 0u64 { return .None }
-    if revision != 2u64 { return .None }
+    if revision != 1u64 && revision != 2u64 { return .None }
     if volume_size > data.len() - base { return .None }
 
     let description: str = "UEFI PI firmware volume, header CRC: 0x${hex_upper(header_crc)}, header size: ${header_size} bytes, total size: ${volume_size} bytes"

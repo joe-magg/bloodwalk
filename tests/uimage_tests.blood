@@ -82,7 +82,7 @@ test "valid uImage at nonzero offset validates CRCs and builds description" {
     }
 }
 
-test "alternative OKLI magic is rejected (3.1.0 semantics)" {
+test "alternative OKLI magic is accepted when otherwise valid" {
     let off: u64 = 8u64
     let buf: Vec<u8> = tu_uimage_valid(off)
     tu_put_bytes(mut buf, off, "OKLI")
@@ -90,32 +90,85 @@ test "alternative OKLI magic is rejected (3.1.0 semantics)" {
     let hc: u64 = crc32(buf.view_of(), off, 64u64)
     tu_put_u32be(mut buf, off + 4u64, hc)
     match parse_vec("uimage", buf, off) {
-        .Some(h) => { assert false }
-        .None => {}
+        .Some(h) => {
+            assert h.offset == off
+            assert h.size == 68u64
+            assert h.confidence == CONF_HIGH
+            assert !h.declined
+        }
+        .None => { assert false }
     }
 }
 
-test "invalid header CRC is rejected (3.1.0)" {
+test "invalid header CRC is accepted with lower confidence and declined extraction" {
     let off: u64 = 16u64
     let buf: Vec<u8> = tu_uimage_valid(off)
     let ci: u64 = off + 4u64
     buf[ci] = buf[ci] ^ 1u8
-    assert parse_vec("uimage", buf, off) is .None
+    match parse_vec("uimage", buf, off) {
+        .Some(h) => {
+            assert h.size == 68u64
+            assert h.confidence == CONF_LOW
+            assert h.declined
+            assert h.description.ends_with(", invalid checksum")
+        }
+        .None => { assert false }
+    }
 
     let z: Vec<u8> = tu_uimage_valid(0u64)
     z[4u64] = z[4u64] ^ 1u8
-    assert parse_vec("uimage", z, 0u64) is .None
+    match parse_vec("uimage", z, 0u64) {
+        .Some(h) => {
+            assert h.size == 68u64
+            assert h.confidence == CONF_MED
+            assert h.declined
+            assert h.description.ends_with(", invalid checksum")
+        }
+        .None => { assert false }
+    }
 }
 
-test "invalid data CRC is rejected (3.1.0)" {
+test "invalid data CRC is accepted with header-only size" {
     let off: u64 = 16u64
     let buf: Vec<u8> = tu_uimage_valid(off)
     let li: u64 = buf.len() - 1u64
     buf[li] = buf[li] ^ 1u8
-    assert parse_vec("uimage", buf, off) is .None
+    match parse_vec("uimage", buf, off) {
+        .Some(h) => {
+            assert h.size == 64u64
+            assert h.confidence == CONF_HIGH
+            assert !h.declined
+            assert !h.description.contains("invalid checksum")
+        }
+        .None => { assert false }
+    }
+
+    // Header and data CRCs both bad: size 64, medium at 0, low embedded.
+    buf[off + 4u64] = buf[off + 4u64] ^ 1u8
+    match parse_vec("uimage", buf, off) {
+        .Some(h) => {
+            assert h.size == 64u64
+            assert h.confidence == CONF_LOW
+            assert h.declined
+            assert h.description.ends_with(", invalid checksum")
+        }
+        .None => { assert false }
+    }
+    buf[off + 4u64] = buf[off + 4u64] ^ 1u8
+    let at0: Vec<u8> = tu_uimage_valid(0u64)
+    at0[at0.len() - 1u64] = at0[at0.len() - 1u64] ^ 1u8
+    at0[4u64] = at0[4u64] ^ 1u8
+    match parse_vec("uimage", at0, 0u64) {
+        .Some(h) => {
+            assert h.size == 64u64
+            assert h.confidence == CONF_MED
+            assert h.declined
+        }
+        .None => { assert false }
+    }
 }
 
-test "zero data size is accepted only with a valid empty-data CRC and is declined" {
+test "zero data size is accepted and declined regardless of data CRC" {
     let off: u64 = 16u64
     let buf: Vec<u8> = tu_uimage_valid(off)
     // Keep the 64-byte header and drop the payload; point data_size at 0 and
@@ -137,13 +190,20 @@ test "zero data size is accepted only with a valid empty-data CRC and is decline
         .None => { assert false }
     }
 
-    // Non-zero data CRC with zero data_size is rejected.
+    // Non-zero data CRC with zero data_size is still a hit (header-only size).
     let bad: Vec<u8> = cut.clone()
     tu_put_u32be(mut bad, off + 24u64, 1u64)
     tu_put_u32be(mut bad, off + 4u64, 0u64)
     let hc2: u64 = crc32(bad.view_of(), off, 64u64)
     tu_put_u32be(mut bad, off + 4u64, hc2)
-    assert parse_vec("uimage", bad, off) is .None
+    match parse_vec("uimage", bad, off) {
+        .Some(h) => {
+            assert h.size == 64u64
+            assert h.confidence == CONF_HIGH
+            assert h.declined
+        }
+        .None => { assert false }
+    }
 }
 
 test "maximum u32 timestamp formats at the 2106 boundary" {

@@ -1,11 +1,21 @@
-/// Port of binwalk extractors/uimage.rs. The output is named after the image.
+/// Port of binwalk extractors/uimage.rs. The output is named after the image;
+/// data is carved only when its CRC was valid (the parser's size then includes
+/// it). With a bad data CRC nothing is written, matching the dry-run result.
 namespace bloodwalk
 
 pub fn ext_uimage(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    let data: [u8] = input.view_of()
     let .Some(hit) = sig_uimage_parse(input, off) else { return extr_result(false, 0u64) }
-    let name: str = cstring(input.view_of(), off + 32u64, input.len())
-    let base: str = if name.len() == 0u64 { "uimage_data" } else { name.replace(" ", "_") }
     let header: u64 = 64u64
-    let ok: bool = carve_input(outdir, "${base}.bin", input, off + header, hit.size - header)
+    let .Some(data_size) = get_u32be(data, off + 12u64) else { return extr_result(false, hit.size) }
+    if hit.size != header + data_size {
+        // Invalid data CRC: the extractor reports success with only the
+        // header size and writes no file.
+        return extr_result(true, hit.size)
+    }
+    let name_off: u64 = off + 32u64
+    let name: str = cstring(data, name_off, data.len() - name_off)
+    let base: str = if name.len() == 0u64 { "uimage_data" } else { name.replace(" ", "_") }
+    let ok: bool = carve_input(outdir, "${base}.bin", input, off + header, data_size)
     extr_result(ok, hit.size)
 }
