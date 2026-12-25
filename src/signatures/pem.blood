@@ -6,7 +6,14 @@ namespace bloodwalk
 
 pub fn sig_pem_certificate_magics() -> Vec<Magic> { [mk_magic("pem_certificate", b"-----BEGIN CERTIFICATE-----")] }
 
-pub fn sig_pem_public_key_magics() -> Vec<Magic> { [mk_magic("pem_public_key", b"-----BEGIN PUBLIC KEY-----")] }
+pub fn sig_pem_public_key_magics() -> Vec<Magic> {
+    [
+        mk_magic("pem_public_key", b"-----BEGIN PUBLIC KEY-----"),
+        mk_magic("pem_public_key", b"-----BEGIN RSA PUBLIC KEY-----"),
+        mk_magic("pem_public_key", b"-----BEGIN DSA PUBLIC KEY-----"),
+        mk_magic("pem_public_key", b"-----BEGIN ECDSA PUBLIC KEY-----"),
+    ]
+}
 
 pub fn sig_pem_private_key_magics() -> Vec<Magic> {
     [
@@ -15,6 +22,9 @@ pub fn sig_pem_private_key_magics() -> Vec<Magic> {
         mk_magic("pem_private_key", b"-----BEGIN RSA PRIVATE KEY-----"),
         mk_magic("pem_private_key", b"-----BEGIN DSA PRIVATE KEY-----"),
         mk_magic("pem_private_key", b"-----BEGIN OPENSSH PRIVATE KEY-----"),
+        mk_magic("pem_private_key", b"-----BEGIN ANY PRIVATE KEY-----"),
+        mk_magic("pem_private_key", b"-----BEGIN ENCRYPTED PRIVATE KEY-----"),
+        mk_magic("pem_private_key", b"-----BEGIN TSS2 PRIVATE KEY-----"),
     ]
 }
 
