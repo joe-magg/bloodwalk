@@ -1,0 +1,138 @@
+/// Tests for signatures/logfs.blood: magic at 0x18 inside a big-endian
+/// superblock, zero padding fields and the declared filesystem size.
+namespace bloodwalk
+
+priv fn lfs_buf(n: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0u64
+    while i < n {
+        v.push(0u8)
+        i = i + 1u64
+    }
+    v
+}
+
+priv fn lfs_put_u32be(mut v: Vec<u8>, off: u64, x: u64) {
+    v[off] = ((x >> 24u64) & 255u64).to_u8()
+    v[off + 1u64] = ((x >> 16u64) & 255u64).to_u8()
+    v[off + 2u64] = ((x >> 8u64) & 255u64).to_u8()
+    v[off + 3u64] = (x & 255u64).to_u8()
+}
+
+priv fn lfs_put_u64be(mut v: Vec<u8>, off: u64, x: u64) {
+    lfs_put_u32be(mut v, off, x >> 32u64)
+    lfs_put_u32be(mut v, off + 4u64, x & 4294967295u64)
+}
+
+/// 112-byte LogFS image at `base`: magic at +0x18, size 4096.
+priv fn lfs_valid(base: u64, size: u64) -> Vec<u8> {
+    let v: Vec<u8> = lfs_buf(base + 112u64)
+    let i: u64 = 0u64
+    while i < base {
+        v[i] = 0x5au8
+        i = i + 1u64
+    }
+    let m: u64 = base + 0x18u64
+    v[m] = 0x7au8
+    v[m + 1u64] = 0x3au8
+    v[m + 2u64] = 0x8eu8
+    v[m + 3u64] = 0x5cu8
+    v[m + 4u64] = 0xb9u8
+    v[m + 5u64] = 0xd5u8
+    v[m + 6u64] = 0xbfu8
+    v[m + 7u64] = 0x67u8
+    lfs_put_u64be(mut v, base + 48u64, size)
+    v
+}
+
+test "valid logfs superblock at offset and embedded" {
+    let b: u64 = 11u64
+    let v: Vec<u8> = lfs_valid(b, 4096u64)
+    match sig_logfs_parse(v.view_of(), b + 0x18u64) {
+        .Some(h) => {
+            assert h.name == "logfs"
+            assert h.offset == b
+            assert h.size == 4096u64
+            assert h.confidence == CONF_MED
+            assert h.description == "LogFS file system, total size: 4096 bytes"
+        }
+        .None => assert false,
+    }
+    // Zero and near-u64 sizes are taken from the big-endian field unchanged.
+    let z: Vec<u8> = lfs_valid(0u64, 0u64)
+    match sig_logfs_parse(z.view_of(), 0x18u64) {
+        .Some(h) => assert h.size == 0u64,
+        .None => assert false,
+    }
+    let big: Vec<u8> = lfs_valid(3u64, 18446744073709551615u64)
+    match sig_logfs_parse(big.view_of(), 3u64 + 0x18u64) {
+        .Some(h) => assert h.size == 18446744073709551615u64,
+        .None => assert false,
+    }
+    let mid: Vec<u8> = lfs_valid(3u64, 4294967296u64)
+    match sig_logfs_parse(mid.view_of(), 3u64 + 0x18u64) {
+        .Some(h) => assert h.size == 4294967296u64,
+        .None => assert false,
+    }
+}
+
+test "logfs rejects padding, magic, offset and truncation" {
+    // Nonzero pad0 (u32 at base+42) or pad1 (u16 at base+46).
+    let p0: Vec<u8> = lfs_valid(4u64, 100u64)
+    p0[4u64 + 42u64] = 1u8
+    assert sig_logfs_parse(p0.view_of(), 4u64 + 0x18u64) is .None
+    let p1: Vec<u8> = lfs_valid(4u64, 100u64)
+    p1[4u64 + 46u64] = 1u8
+    assert sig_logfs_parse(p1.view_of(), 4u64 + 0x18u64) is .None
+
+    // Wrong magic byte at the match offset.
+    let m: Vec<u8> = lfs_valid(4u64, 100u64)
+    m[4u64 + 0x18u64] = 0x00u8
+    assert sig_logfs_parse(m.view_of(), 4u64 + 0x18u64) is .None
+
+    // Magic match below 0x18 cannot be rewound to an image start.
+    let early: Vec<u8> = lfs_buf(200u64)
+    early[0u64] = 0x7au8
+    early[1u64] = 0x3au8
+    early[2u64] = 0x8eu8
+    early[3u64] = 0x5cu8
+    early[4u64] = 0xb9u8
+    early[5u64] = 0xd5u8
+    early[6u64] = 0xbfu8
+    early[7u64] = 0x67u8
+    assert sig_logfs_parse(early.view_of(), 0u64) is .None
+    assert sig_logfs_parse(early.view_of(), 0x17u64) is .None
+
+    // Every truncation prefix below the full 112-byte image returns None.
+    let base: u64 = 9u64
+    let v: Vec<u8> = lfs_valid(base, 300u64)
+    let all: [u8] = v.view_of()
+    let full: u64 = base + 112u64
+    let k: u64 = 0u64
+    while k <= all.len() {
+        let r: Option<Hit> = sig_logfs_parse(all[0u64..k], base + 0x18u64)
+        if k < full {
+            assert r is .None
+        } else {
+            match r {
+                .Some(h) => assert h.size == 300u64,
+                .None => assert false,
+            }
+        }
+        k = k + 1u64
+    }
+    assert k == all.len() + 1u64
+    assert sig_logfs_parse(all, all.len()) is .None
+    assert sig_logfs_parse(all, all.len() + 5u64) is .None
+}
+
+test "logfs garbage returns none" {
+    let g: Vec<u8> = lfs_buf(256u64)
+    let i: u64 = 0u64
+    while i < 256u64 {
+        g[i] = ((i * 31u64 + 7u64) % 256u64).to_u8()
+        i = i + 1u64
+    }
+    assert sig_logfs_parse(g.view_of(), 0x18u64) is .None
+    assert sig_logfs_parse(g.view_of(), 0u64) is .None
+}
