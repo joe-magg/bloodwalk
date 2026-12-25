@@ -1,8 +1,7 @@
-/// PNG: port of binwalk 3.1.0 signatures/png.rs (+ structures/png.rs, and the dry
+/// PNG: port of binwalk signatures/png.rs (+ structures/png.rs, and the dry
 /// run of extractors/png.rs). Walks the chunks up to IEND; checksums are not
-/// verified, nor that the last chunk is complete.
-///
-/// Deviation: upstream spins forever when the file ends before IEND; we reject.
+/// verified, nor that the last chunk is complete. A chunk header that does not
+/// fit ends the walk.
 namespace bloodwalk
 
 pub fn sig_png_magics() -> Vec<Magic> { [mk_magic("png", b"\x89PNG\r\n\x1A\n\x00\x00\x00\x0DIHDR")] }

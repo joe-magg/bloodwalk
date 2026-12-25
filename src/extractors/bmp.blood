@@ -1,0 +1,6 @@
+/// Port of binwalk extractors/bmp.rs: carves what `sig_bmp_parse` measured.
+namespace bloodwalk
+
+pub fn ext_bmp(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    carve_hit(sig_bmp_parse(input.view_of(), off), "image.bmp", input, outdir, true)
+}

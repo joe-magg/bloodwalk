@@ -1,7 +1,13 @@
 /// Port of binwalk extractors/riff.rs: carves what `sig_riff_parse` measured.
-/// Upstream means to name WAVE files `video.wav`, but its parser only accepts WEBP.
+/// WAVE types are named `video.wav`; every other type is `image.riff`.
 namespace bloodwalk
 
 pub fn ext_riff(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    carve_hit(sig_riff_parse(input.view_of(), off), "image.riff", input, outdir, true)
+    let data: [u8] = input.view_of()
+    let hit: Option<Hit> = sig_riff_parse(data, off)
+    let is_wave: bool = match riff_chunk_type(data, off) {
+        .Some(chunk_type) => chunk_type == "WAVE",
+        .None => false,
+    }
+    carve_hit(hit, if is_wave { "video.wav" } else { "image.riff" }, input, outdir, true)
 }

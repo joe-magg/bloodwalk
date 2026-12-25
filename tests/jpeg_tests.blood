@@ -1,225 +1,206 @@
-/// Tests for the JPEG signature parser port (signatures/jpeg.blood),
-/// matching Binwalk v3.1.0 semantics: single JFIF magic pattern; size is the
-/// first FFD9 (overlapping search) not immediately followed by 0xFF.
+/// Tests for signatures/jpeg.blood: marker walk, no-length markers, SOS scan
+/// skipping, EOI ending and the whole-file decline rule.
 namespace bloodwalk
 
-priv fn t_push2(mut v: Vec<u8>, a: u8, b: u8) {
+priv fn tjpeg_pair(mut v: Vec<u8>, a: u8, b: u8) {
     v.push(a)
     v.push(b)
 }
 
-/// Minimal JFIF-magic JPEG-like buffer with SOI, APP0(16), SOS(4), scan, EOI.
-priv fn t_jpeg_body() -> Vec<u8> {
+priv fn tjpeg_bytes(mut v: Vec<u8>, xs: [u8]) {
+    for b in xs { v.push(b) }
+}
+
+/// SOI + APP0(16) with 14 payload bytes: 20 bytes, no EOI.
+priv fn tjpeg_jfif() -> Vec<u8> {
     let v: Vec<u8> = Vec.new<u8>()
-    t_push2(mut v, 0xFFu8, 0xD8u8)
-    t_push2(mut v, 0xFFu8, 0xE0u8)
-    t_push2(mut v, 0x00u8, 0x10u8)
-    let i: u64 = 0
-    while i < 14u64 {
-        v.push(0x41u8)
-        i = i + 1u64
-    }
-    t_push2(mut v, 0xFFu8, 0xDAu8)
-    t_push2(mut v, 0x00u8, 0x04u8)
-    t_push2(mut v, 0x01u8, 0x02u8)
-    v.push(0x55u8)
-    t_push2(mut v, 0xFFu8, 0xD9u8)
+    tjpeg_pair(mut v, 0xFFu8, 0xD8u8)
+    tjpeg_pair(mut v, 0xFFu8, 0xE0u8)
+    tjpeg_pair(mut v, 0x00u8, 0x10u8)
+    tjpeg_bytes(mut v, [0x4Au8, 0x46u8, 0x49u8, 0x46u8, 0x00u8])
+    let i: u64 = 0u64
+    while i < 9u64 { v.push(0x41u8); i = i + 1u64 }
     v
 }
 
-test "minimal JPEG-like stream parses at nonzero offset" {
-    let lead: Vec<u8> = Vec.new<u8>()
-    let k: u64 = 0
-    while k < 5u64 {
-        lead.push(0x99u8)
-        k = k + 1u64
-    }
-    let body: Vec<u8> = t_jpeg_body()
-    let buf: Vec<u8> = Vec.new<u8>()
-    for b in lead.view_of() { buf.push(b) }
-    for b in body.view_of() { buf.push(b) }
-    let hit = parse_slice("jpeg", buf.view_of(), 5u64)
-    match hit {
+/// SOS marker with length 8 (two length bytes + six bytes payload).
+priv fn tjpeg_sos_header(mut v: Vec<u8>) {
+    tjpeg_pair(mut v, 0xFFu8, 0xDAu8)
+    tjpeg_pair(mut v, 0x00u8, 0x08u8)
+    tjpeg_bytes(mut v, [1u8, 2u8, 3u8, 4u8, 5u8, 6u8])
+}
+
+priv fn tjpeg_prefixed(prefix: u64, body: [u8]) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    let i: u64 = 0u64
+    while i < prefix { v.push(0x99u8); i = i + 1u64 }
+    for b in body { v.push(b) }
+    v
+}
+
+test "jpeg marker walks three valid starts and decline rule" {
+    let jfif: Vec<u8> = tjpeg_jfif()
+    tjpeg_pair(mut jfif, 0xFFu8, 0xD9u8)
+    let buf: Vec<u8> = tjpeg_prefixed(5u64, jfif.view_of())
+    match parse_slice("jpeg", buf.view_of(), 5u64) {
         .Some(h) => {
             assert h.name == "jpeg"
             assert h.offset == 5u64
-            assert h.size == body.len()
-            assert h.description == "JPEG image, total size: ${body.len()} bytes"
+            assert h.size == 22u64
+            assert h.description == "JPEG image, total size: 22 bytes"
             assert h.confidence == CONF_MED
+            assert !h.declined
         }
-        .None => assert false
+        .None => assert false,
     }
-}
 
-test "3.1.0: FFD9 inside APP1 followed by non-FF truncates (EXIF thumbnail bug)" {
-    // APP1 containing an embedded thumbnail whose EOI is followed by more
-    // bytes of the outer JPEG: 3.1.0 takes the inner FFD9 as the end.
-    let v: Vec<u8> = Vec.new<u8>()
-    t_push2(mut v, 0xFFu8, 0xD8u8)
-    t_push2(mut v, 0xFFu8, 0xE1u8)
-    t_push2(mut v, 0x00u8, 0x10u8)
-    // inner "thumbnail" ends with FF D9 followed by 0x00 (non-FF)
-    t_push2(mut v, 0xFFu8, 0xD9u8)
-    v.push(0x00u8)
-    t_push2(mut v, 0xFFu8, 0xD9u8)
-    let hit = parse_slice("jpeg", v.view_of(), 0u64)
-    match hit {
+    let exif: Vec<u8> = Vec.new<u8>()
+    tjpeg_pair(mut exif, 0xFFu8, 0xD8u8)
+    tjpeg_pair(mut exif, 0xFFu8, 0xE1u8)
+    tjpeg_pair(mut exif, 0x00u8, 0x10u8)
+    tjpeg_bytes(mut exif, [0x45u8, 0x78u8, 0x69u8, 0x66u8, 0u8, 0u8])
+    let bi: u64 = 0u64
+    while bi < 8u64 { exif.push(0x42u8); bi = bi + 1u64 }
+    tjpeg_pair(mut exif, 0xFFu8, 0xD9u8)
+    match parse_slice("jpeg", exif.view_of(), 0u64) {
         .Some(h) => {
-            // Ends at the inner EOI (offset 6, +2 = 8), not the final one.
-            assert h.size == 8u64
-            assert h.description == "JPEG image, total size: 8 bytes"
+            assert h.size == 22u64
+            assert h.declined
         }
-        .None => assert false
+        .None => assert false,
     }
-}
 
-test "3.1.0: concatenated JPEGs are one hit through the second EOI" {
-    let a: Vec<u8> = t_jpeg_body()
-    let b: Vec<u8> = t_jpeg_body()
-    let buf: Vec<u8> = Vec.new<u8>()
-    for x in a.view_of() { buf.push(x) }
-    for x in b.view_of() { buf.push(x) }
-    // First EOI followed by 0xFF (second JPEG's SOI) is skipped.
-    let hit = parse_slice("jpeg", buf.view_of(), 0u64)
-    match hit {
+    let dqt: Vec<u8> = Vec.new<u8>()
+    tjpeg_pair(mut dqt, 0xFFu8, 0xD8u8)
+    tjpeg_pair(mut dqt, 0xFFu8, 0xDBu8)
+    tjpeg_pair(mut dqt, 0x00u8, 0x43u8)
+    let di: u64 = 0u64
+    while di < 65u64 { dqt.push(1u8); di = di + 1u64 }
+    tjpeg_pair(mut dqt, 0xFFu8, 0xD9u8)
+    match parse_slice("jpeg", dqt.view_of(), 0u64) {
         .Some(h) => {
-            assert h.size == a.len() + b.len()
-            assert h.size == buf.len()
+            assert h.size == 73u64
+            assert h.declined
         }
-        .None => assert false
+        .None => assert false,
+    }
+
+    // At offset 0 with trailing data the image is not declined.
+    let trail: Vec<u8> = tjpeg_prefixed(0u64, jfif.view_of())
+    trail.push(0x33u8)
+    match parse_slice("jpeg", trail.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.size == 22u64
+            assert !h.declined
+        }
+        .None => assert false,
     }
 }
 
-test "3.1.0: FFD9 followed by FF is skipped, later FFD9 accepted" {
-    let v: Vec<u8> = Vec.new<u8>()
-    t_push2(mut v, 0xFFu8, 0xD9u8)
-    v.push(0xFFu8) // continuation marker; skip first EOI
-    t_push2(mut v, 0xFFu8, 0xD9u8)
-    v.push(0x00u8)
-    let hit = parse_slice("jpeg", v.view_of(), 0u64)
-    match hit {
-        .Some(h) => assert h.size == 5u64
-        .None => assert false
+test "jpeg walks no-length markers and skips SOS stuffing and restarts" {
+    let body: Vec<u8> = tjpeg_jfif()
+    tjpeg_pair(mut body, 0xFFu8, 0x01u8)
+    tjpeg_pair(mut body, 0xFFu8, 0xD0u8)
+    tjpeg_pair(mut body, 0xFFu8, 0xD8u8)
+    tjpeg_sos_header(mut body)
+    tjpeg_bytes(mut body, [0x11u8, 0x22u8, 0xFFu8, 0x00u8, 0x33u8])
+    tjpeg_pair(mut body, 0xFFu8, 0xD0u8)
+    tjpeg_bytes(mut body, [0x44u8, 0xFFu8, 0xD7u8, 0x55u8])
+    tjpeg_pair(mut body, 0xFFu8, 0xD9u8)
+    match parse_slice("jpeg", body.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.size == body.len()
+            assert h.declined
+        }
+        .None => assert false,
+    }
+
+    // SOS ends at a marker outside the skip set, which is then walked.
+    let stop: Vec<u8> = tjpeg_jfif()
+    tjpeg_sos_header(mut stop)
+    tjpeg_bytes(mut stop, [0x11u8, 0xFFu8, 0xE1u8, 0x00u8, 0x02u8])
+    tjpeg_pair(mut stop, 0xFFu8, 0xD9u8)
+    match parse_slice("jpeg", stop.view_of(), 0u64) {
+        .Some(h) => assert h.size == stop.len(),
+        .None => assert false,
+    }
+
+    // An EOI found in SOS ends the image before trailing bytes.
+    let early: Vec<u8> = tjpeg_jfif()
+    tjpeg_sos_header(mut early)
+    tjpeg_bytes(mut early, [0x11u8, 0x22u8, 0xFFu8, 0xD9u8])
+    let ended: u64 = early.len()
+    tjpeg_bytes(mut early, [0x33u8, 0x44u8])
+    match parse_slice("jpeg", early.view_of(), 0u64) {
+        .Some(h) => {
+            assert h.size == ended
+            assert !h.declined
+        }
+        .None => assert false,
     }
 }
 
-test "3.1.0: overlapping search finds FFD9 preceded by extra FF" {
-    let v: Vec<u8> = Vec.new<u8>()
-    v.push(0x12u8)
-    v.push(0xFFu8)
-    t_push2(mut v, 0xFFu8, 0xD9u8)
-    let hit = parse_slice("jpeg", v.view_of(), 0u64)
-    match hit {
-        .Some(h) => assert h.size == 4u64
-        .None => assert false
-    }
+test "jpeg rejects missing markers and truncated fields" {
+    let no_eoi: Vec<u8> = tjpeg_jfif()
+    assert parse_slice("jpeg", no_eoi.view_of(), 0u64) is .None
+
+    let bad_byte: Vec<u8> = tjpeg_jfif()
+    bad_byte.push(0x00u8)
+    assert parse_slice("jpeg", bad_byte.view_of(), 0u64) is .None
+
+    let no_id: Vec<u8> = tjpeg_jfif()
+    no_id.push(0xFFu8)
+    assert parse_slice("jpeg", no_id.view_of(), 0u64) is .None
+
+    let short_len: Vec<u8> = tjpeg_jfif()
+    tjpeg_bytes(mut short_len, [0xFFu8, 0xE1u8, 0x00u8])
+    assert parse_slice("jpeg", short_len.view_of(), 0u64) is .None
+
+    let past_eof: Vec<u8> = tjpeg_jfif()
+    tjpeg_bytes(mut past_eof, [0xFFu8, 0xE1u8, 0xFFu8, 0xFFu8])
+    assert parse_slice("jpeg", past_eof.view_of(), 0u64) is .None
+
+    let sos_open: Vec<u8> = tjpeg_jfif()
+    tjpeg_sos_header(mut sos_open)
+    tjpeg_bytes(mut sos_open, [0x11u8, 0x22u8])
+    assert parse_slice("jpeg", sos_open.view_of(), 0u64) is .None
+
+    let sos_ff_end: Vec<u8> = tjpeg_jfif()
+    tjpeg_sos_header(mut sos_ff_end)
+    tjpeg_bytes(mut sos_ff_end, [0x11u8, 0x22u8, 0xFFu8])
+    assert parse_slice("jpeg", sos_ff_end.view_of(), 0u64) is .None
+
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert parse_slice("jpeg", empty.view_of(), 0u64) is .None
+    assert parse_slice("jpeg", no_eoi.view_of(), 18446744073709551615u64) is .None
 }
 
-test "3.1.0: FFD9 at EOF accepted" {
-    let v: Vec<u8> = Vec.new<u8>()
-    t_push2(mut v, 0xFFu8, 0xD9u8)
-    let hit = parse_slice("jpeg", v.view_of(), 0u64)
-    match hit {
-        .Some(h) => assert h.size == 2u64
-        .None => assert false
-    }
-}
-
-test "no EOI rejected" {
-    let body: Vec<u8> = t_jpeg_body()
-    let cut: Vec<u8> = Vec.new<u8>()
-    let n: u64 = body.len() - 2u64
-    let i: u64 = 0
-    while i < n {
-        cut.push(body[i])
-        i = i + 1u64
-    }
-    assert parse_slice("jpeg", cut.view_of(), 0u64) is .None
-    // Single trailing 0xFF is not an EOI.
-    let one: Vec<u8> = Vec.new<u8>()
-    one.push(0xFFu8)
-    assert parse_slice("jpeg", one.view_of(), 0u64) is .None
-    assert parse_slice("jpeg", body.view_of(), 1000u64) is .None
-}
-
-test "garbage bytes rejected" {
-    let g: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0
-    while i < 64u64 {
-        g.push(0x33u8)
-        i = i + 1u64
-    }
-    assert parse_slice("jpeg", g.view_of(), 0u64) is .None
-    assert parse_slice("jpeg", g.view_of(), 1000u64) is .None
-}
-
-test "prefix truncations at every length never trap" {
-    let lead: Vec<u8> = Vec.new<u8>()
-    t_push2(mut lead, 0xAAu8, 0xBBu8)
-    let body: Vec<u8> = t_jpeg_body()
-    let buf: Vec<u8> = Vec.new<u8>()
-    for b in lead.view_of() { buf.push(b) }
-    for b in body.view_of() { buf.push(b) }
+test "jpeg prefix truncations never trap" {
+    let full: Vec<u8> = tjpeg_jfif()
+    tjpeg_sos_header(mut full)
+    tjpeg_bytes(mut full, [0x11u8, 0x22u8, 0xFFu8, 0x00u8, 0x33u8])
+    tjpeg_pair(mut full, 0xFFu8, 0xD9u8)
+    let lead: u64 = 3u64
+    let buf: Vec<u8> = tjpeg_prefixed(lead, full.view_of())
     let total: u64 = buf.len()
-    let eoi_end: u64 = 2u64 + body.len()
-    let n: u64 = 0
+    let n: u64 = 0u64
     while n <= total {
-        let prefix: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0
-        while i < n {
-            prefix.push(buf[i])
-            i = i + 1u64
-        }
-        let r = parse_slice("jpeg", prefix.view_of(), 2u64)
-        if n < total {
-            assert r is .None
-        } else {
-            match r {
+        let p: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < n { p.push(buf[i]); i = i + 1u64 }
+        let hit = parse_slice("jpeg", p.view_of(), lead)
+        if n == total {
+            match hit {
                 .Some(h) => {
-                    assert h.size == body.len()
-                    assert h.offset == 2u64
+                    assert h.offset == lead
+                    assert h.size == full.len()
                 }
                 .None => assert false,
             }
+        } else {
+            assert hit is .None
         }
         n = n + 1u64
     }
     assert n == total + 1u64
-    assert eoi_end == total
-}
-
-test "hostile all-FF prefixes and trailing-FF runs never trap" {
-    let ff: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0
-    while i < 64u64 {
-        ff.push(0xFFu8)
-        i = i + 1u64
-    }
-    let n: u64 = 0
-    while n <= ff.len() {
-        let p: Vec<u8> = Vec.new<u8>()
-        let j: u64 = 0
-        while j < n {
-            p.push(ff[j])
-            j = j + 1u64
-        }
-        let r = parse_slice("jpeg", p.view_of(), 0u64)
-        assert r is .None
-        n = n + 1u64
-    }
-    assert n == ff.len() + 1u64
-    // Every FFD9 here is followed by FF except none; buffer ends with FFD9
-    // preceded by FF run; first FFD9 starts at len-2 and is at EOF.
-    let t: Vec<u8> = Vec.new<u8>()
-    let k: u64 = 0
-    while k < 10u64 {
-        t.push(0xFFu8)
-        k = k + 1u64
-    }
-    t.push(0xD9u8)
-    let r = parse_slice("jpeg", t.view_of(), 0u64)
-    match r {
-        .Some(h) => assert h.size == 11u64
-        .None => assert false
-    }
 }
