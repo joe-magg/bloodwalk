@@ -27,6 +27,16 @@ test "crc32 agrees with the definition at every length and alignment" {
 test "check values" {
     let digits: [u8] = std.bytes.of_str("123456789")
     assert crc32(digits, 0u64, 9u64) == 0xCBF43926u64
-    assert (crc64_update(0xFFFFFFFFFFFFFFFFu64, digits, 0u64, 9u64) ^ 0xFFFFFFFFFFFFFFFFu64) == 0x995DC9BBDF1939FAu64
+    assert (crc64_update(0xFFFFFFFFFFFFFFFFu64, digits) ^ 0xFFFFFFFFFFFFFFFFu64) == 0x995DC9BBDF1939FAu64
     assert crc32(digits, 4u64, 6u64) == 0u64
+}
+
+test "CRC-64 of any length is that of its bytes one by one" {
+    let data = [0u8; 200]
+    for i in 0u64..200 { data[i] = ((i * 167) & 0xFF).to_u8() }
+    let expected: u64 = 0x0123456789ABCDEF
+    for n in 0u64..200 {
+        assert crc64_update(0x0123456789ABCDEF, data[..n]) == expected
+        expected = crc64_update(expected, data[n..n + 1])
+    }
 }

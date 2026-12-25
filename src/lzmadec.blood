@@ -88,7 +88,7 @@ priv fn lzcheck_new(kind: u64) -> LzCheck {
 priv fn lzcheck_update(mut c: LzCheck, data: [u8]) {
     match c.kind {
         LZCHECK_CRC32 => { c.crc = crc32_update(c.crc.to_u32(), data, 0u64, data.len()).to_u64() }
-        LZCHECK_CRC64 => { c.crc = crc64_update(c.crc, data, 0u64, data.len()) }
+        LZCHECK_CRC64 => { c.crc = crc64_update(c.crc, data) }
         LZCHECK_SHA256 => { c.sha.update(data) }
         _ => {}
     }
@@ -690,6 +690,7 @@ pub fn lzma_auto_decompress_count(input: std.ReadMap, off: u64) -> (bool, u64, u
     if off >= data.len() { return (false, 0u64, 0u64) }
     if data[off] == 0xFDu8 {
         let stream: LzStream = lzma_stream_start(data, off)
+        stream.count_only = true
         while true {
             let step: LzStreamStep = lzma_stream_next(input, mut stream, 1048576u64)
             if !step.ok { break }
@@ -1440,6 +1441,8 @@ pub struct LzStreamStep {
 }
 
 pub struct LzStream {
+    /// The caller does not need the output, which can then be missing.
+    count_only: bool = false
     is_xz: bool
     off: u64
     done: bool
@@ -1683,10 +1686,15 @@ priv fn lzx_chunk(data: [u8], mut s: LzStream, mut out: Vec<u8>) -> bool {
 @overflow(wrap)
 priv fn lzx_drain(mut s: LzStream, mut out: Vec<u8>) {
     let raw: [u8] = s.dec.win.view_of()[s.dec.emitted..s.dec.fill]
-    let start: u64 = out.len()
     s.xz_block_uncomp = s.xz_block_uncomp + raw.len()
-    lzf_pipeline_feed(mut s.xz_filters, raw, mut out)
-    lzcheck_update(mut s.xz_check, out.view_of()[start..out.len()])
-    s.out_len = s.out_len + (out.len() - start)
+    if s.count_only && s.xz_filters.len() == 0 {
+        lzcheck_update(mut s.xz_check, raw)
+        s.out_len = s.out_len + raw.len()
+    } else {
+        let start: u64 = out.len()
+        lzf_pipeline_feed(mut s.xz_filters, raw, mut out)
+        lzcheck_update(mut s.xz_check, out.view_of()[start..out.len()])
+        s.out_len = s.out_len + (out.len() - start)
+    }
     lzdec_drained(mut s.dec)
 }
