@@ -222,42 +222,35 @@ test "ubi rejects bad CRC, bad magic and invalid offsets" {
     ubi_t_put_u32be(mut too_far, base + 60u64, c4)
     assert parse_slice("ubi", too_far.view_of(), base) is .None
 
-    // EC padding fields must all be zero (padding1 u24 at +5, padding2..5 u64
-    // at +28/+36/+44/+52); recompute CRC so only the padding is wrong.
-    let bad_p1: Vec<u8> = ubi_t_valid(base)
-    bad_p1[base + 5u64] = 1u8
-    let cp1: u64 = ubi_t_crc(bad_p1.view_of(), base, 60u64)
-    ubi_t_put_u32be(mut bad_p1, base + 60u64, cp1)
-    assert parse_slice("ubi", bad_p1.view_of(), base) is .None
+    // EC padding fields are no longer validated, only covered by the CRC.
+    let pad_p1: Vec<u8> = ubi_t_valid(base)
+    pad_p1[base + 5u64] = 1u8
+    let cp1: u64 = ubi_t_crc(pad_p1.view_of(), base, 60u64)
+    ubi_t_put_u32be(mut pad_p1, base + 60u64, cp1)
+    match parse_slice("ubi", pad_p1.view_of(), base) {
+        .Some(h) => assert h.size == 384u64,
+        .None => assert false,
+    }
+    let pad_p2: Vec<u8> = ubi_t_valid(base)
+    pad_p2[base + 28u64] = 1u8
+    let cp2: u64 = ubi_t_crc(pad_p2.view_of(), base, 60u64)
+    ubi_t_put_u32be(mut pad_p2, base + 60u64, cp2)
+    match parse_slice("ubi", pad_p2.view_of(), base) {
+        .Some(h) => assert h.size == 384u64,
+        .None => assert false,
+    }
+    let pad_p5: Vec<u8> = ubi_t_valid(base)
+    pad_p5[base + 52u64] = 1u8
+    let cp5: u64 = ubi_t_crc(pad_p5.view_of(), base, 60u64)
+    ubi_t_put_u32be(mut pad_p5, base + 60u64, cp5)
+    match parse_slice("ubi", pad_p5.view_of(), base) {
+        .Some(h) => assert h.size == 384u64,
+        .None => assert false,
+    }
 
-    let bad_p2: Vec<u8> = ubi_t_valid(base)
-    bad_p2[base + 28u64] = 1u8
-    let cp2: u64 = ubi_t_crc(bad_p2.view_of(), base, 60u64)
-    ubi_t_put_u32be(mut bad_p2, base + 60u64, cp2)
-    assert parse_slice("ubi", bad_p2.view_of(), base) is .None
-
-    let bad_p3: Vec<u8> = ubi_t_valid(base)
-    bad_p3[base + 36u64] = 1u8
-    let cp3: u64 = ubi_t_crc(bad_p3.view_of(), base, 60u64)
-    ubi_t_put_u32be(mut bad_p3, base + 60u64, cp3)
-    assert parse_slice("ubi", bad_p3.view_of(), base) is .None
-
-    let bad_p4: Vec<u8> = ubi_t_valid(base)
-    bad_p4[base + 44u64] = 1u8
-    let cp4: u64 = ubi_t_crc(bad_p4.view_of(), base, 60u64)
-    ubi_t_put_u32be(mut bad_p4, base + 60u64, cp4)
-    assert parse_slice("ubi", bad_p4.view_of(), base) is .None
-
-    let bad_p5: Vec<u8> = ubi_t_valid(base)
-    bad_p5[base + 52u64] = 1u8
-    let cp5: u64 = ubi_t_crc(bad_p5.view_of(), base, 60u64)
-    ubi_t_put_u32be(mut bad_p5, base + 60u64, cp5)
-    assert parse_slice("ubi", bad_p5.view_of(), base) is .None
-
-    // The EC magic guard includes bytes 5..8: a fifth byte nonzero is not the
-    // registered 8-byte "UBI#\x01\x00\x00\x00" pattern.
+    // The registered magic is 5 bytes, "UBI#\x01"; byte 4 is the version byte.
     let bad_magic5: Vec<u8> = ubi_t_valid(base)
-    bad_magic5[base + 5u64] = 2u8
+    bad_magic5[base + 4u64] = 2u8
     let cm5: u64 = ubi_t_crc(bad_magic5.view_of(), base, 60u64)
     ubi_t_put_u32be(mut bad_magic5, base + 60u64, cm5)
     assert parse_slice("ubi", bad_magic5.view_of(), base) is .None

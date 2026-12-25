@@ -1,28 +1,6 @@
-/// SquashFS: port of Binwalk 3.1.0 signatures/squashfs.rs (+ structures/squashfs.rs)
-///
-/// Fidelity notes (Binwalk 3.1.0 Rust semantics):
-///   - Header parsing requires strictly more than 120 bytes from the match
-///     offset (i.e. >= 121 available). The u16 at +28 is first read as
-///     little-endian; if it is 0 or > 4, the same bytes are read as
-///     big-endian and that endianness is used for the whole superblock.
-///   - Version 4 parses the 56-byte v4 layout (compression_id at +20).
-///     Versions 1..3 parse the 119-byte v3 layout unchanged: 3.1.0 has NO
-///     v1/v2 *_2 field overrides, so image_size (+63) and uid_start (+71)
-///     must be sane even for major versions 1 and 2. Consequently the
-///     big-endian v2 fixture (whose +63/+71 fields are bogus) is rejected,
-///     while v1..v3 images with sane v3-layout fields are accepted; no
-///     compression_id exists for those versions (compression 0 -> "unknown").
-///   - Validation mirrors 3.1.0: version in 1..4; image_size > 120;
-///     block_size > 0 and block_log == floor(log2(block_size)); image_size
-///     <= bytes available from offset; absolute UID table location
-///     (offset + uid_start) > header_size (56 for v4, 119 otherwise); first
-///     UID table entry readable (u64 for v4, u32 for v1..3); entry == 0 or
-///     (header_size < entry <= image_size); compression id in 0..6.
-///   - The Rust parser does not verify the 4-byte magic itself (the registry
-///     only calls it after a magic match), so no extra magic check is added.
-///   - Size reported is image_size; confidence is HIGH.
-///   - No extraction/decompression is performed; size comes directly from the
-///     superblock field.
+/// SquashFS: parses the superblock of versions 1 to 4 in either byte order.
+/// Versions 1 and 2 carry their usable sizes and table offsets in the `*_2`
+/// fields, ahead of the v3 layout fields. The reported size is the image size.
 namespace bloodwalk
 
 priv fn u16_at(data: [u8], off: u64, little: bool) -> Option<u64> {
@@ -91,8 +69,9 @@ pub fn sig_squashfs_parse(data: [u8], off: u64) -> Option<Hit> {
     let modified = u32_at(data, off + at.modified, little)?
     let block_size = u32_at(data, off + at.block_size, little)?
     let block_log = u16_at(data, off + at.block_log, little)?
-    let image_size = u64_at(data, off + at.image_size, little)?
-    let uid_table = u64_at(data, off + at.uid_table, little)?
+    // Versions 1 and 2 use the 32-bit *_2 fields at offsets 8 and 12.
+    let image_size = if version < 3u64 { u32_at(data, off + 8u64, little)? } else { u64_at(data, off + at.image_size, little)? }
+    let uid_table = if version < 3u64 { u32_at(data, off + 12u64, little)? } else { u64_at(data, off + at.uid_table, little)? }
     // Older versions do not say.
     let compression: u64 = if version == 4u64 { u16_at(data, off + 20u64, little) ?? 0u64 } else { 0u64 }
 

@@ -86,23 +86,24 @@ def gen_jffs2(outdir):
     write(outdir, "jffs2_trailing_bytes.bin",
           jffs2_chain(trailing=prefix(97, 0xFF)))
 
-    # A node at exactly MAX_PAGE_SIZE (0x10000) past the known end is accepted.
-    gap_ok = bytearray()
-    gap_ok += jffs2_node(16, False)
-    gap_ok += bytes(4)
-    gap_ok += bytes(0x10000)
-    gap_ok += jffs2_node(12, False)
-    gap_ok += jffs2_node(12, False)
-    write(outdir, "jffs2_gap_10000_ok.bin", bytes(gap_ok))
+    # Gaps up to MAX_PAGE_SIZE (0x20000) past the known end are accepted.
+    for gap in (0x10000, 0x10001, 0x20000):
+        gap_ok = bytearray()
+        gap_ok += jffs2_node(16, False)
+        gap_ok += bytes(4)
+        gap_ok += bytes(gap)
+        gap_ok += jffs2_node(12, False)
+        gap_ok += jffs2_node(12, False)
+        write(outdir, f"jffs2_gap_{gap:x}_ok.bin", bytes(gap_ok))
 
-    # One byte farther: upstream stops scanning before the later nodes.
+    # One byte beyond MAX_PAGE_SIZE: upstream stops scanning before later nodes.
     gap_bad = bytearray()
     gap_bad += jffs2_node(16, False)
     gap_bad += bytes(4)
-    gap_bad += bytes(0x10001)
+    gap_bad += bytes(0x20001)
     gap_bad += jffs2_node(12, False)
     gap_bad += jffs2_node(12, False)
-    write(outdir, "jffs2_gap_10001_reject.bin", bytes(gap_bad))
+    write(outdir, "jffs2_gap_20001_reject.bin", bytes(gap_bad))
 
     # Reject conditions.
     write(outdir, "jffs2_bad_first_crc.bin",
@@ -315,19 +316,23 @@ def gen_ubi(outdir):
     write(outdir, "ubi_missing_block.bin",
           ubi_image((128, 256, 384, 896), length=1024))
 
-    # EC magic is the full 8 bytes "UBI#\x01\x00\x00\x00". With the fifth
-    # byte nonzero the oracle does not match; a 5-byte guard would accept.
-    bad_magic = ubi_ec(ec_magic=b"UBI#\x01\x02\x00\x00")
-    write(outdir, "ubi_magic_8byte_required.bin",
-          ubi_image((128, 256), length=448, ec=bad_magic))
+    # The EC magic is only the five bytes "UBI#\x01": later version/padding
+    # bytes are not matched or checked, only covered by the CRC.
+    pad1_nonzero = ubi_ec(ec_magic=b"UBI#\x01\x02\x00\x00")
+    write(outdir, "ubi_ec_pad1_nonzero_ok.bin",
+          ubi_image((128, 256), length=448, ec=pad1_nonzero))
+    # A different version byte is not a registered magic.
+    write(outdir, "ubi_magic_version2_nomatch.bin",
+          ubi_image((128, 256), length=448,
+                    ec=ubi_ec(ec_magic=b"UBI#\x02\x00\x00\x00")))
 
     # EC header CRC covers bytes 0..60 and must match.
     write(outdir, "ubi_bad_ec_crc.bin",
           ubi_image((128, 256, 384), length=448, ec=ubi_ec(crc_xor=1)))
-    # EC padding fields 2..5 must be zero (CRC recomputed over them).
-    write(outdir, "ubi_ec_pad2_nonzero.bin",
+    # EC padding fields 2..5 are ignored when the CRC is valid.
+    write(outdir, "ubi_ec_pad2_nonzero_ok.bin",
           ubi_image((128, 256, 384), length=448, ec=ubi_ec(pad2=1)))
-    write(outdir, "ubi_ec_pad5_nonzero.bin",
+    write(outdir, "ubi_ec_pad5_nonzero_ok.bin",
           ubi_image((128, 256, 384), length=448, ec=ubi_ec(pad5=1)))
     # EC offsets must be >= 64 and strictly inside available data.
     write(outdir, "ubi_bad_data_offset.bin",

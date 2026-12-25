@@ -151,8 +151,8 @@ test "jffs2 rejects bad CRC, bad magic, too few nodes and oversized first node" 
 
 test "jffs2 stops scanning past MAX_PAGE_SIZE gap" {
     let base: u64 = 4u64
-    // A node exactly MAX_PAGE_SIZE (0x10000) past the known end is accepted.
-    let ok_gap: u64 = base + 16u64 + 0x10000u64
+    // A node exactly MAX_PAGE_SIZE (0x20000) past the known end is accepted.
+    let ok_gap: u64 = base + 16u64 + 0x20000u64
     let ok_total: u64 = ok_gap + 24u64
     let okv: Vec<u8> = jffs2_t_buf(ok_total)
     let i: u64 = 0
@@ -164,12 +164,12 @@ test "jffs2 stops scanning past MAX_PAGE_SIZE gap" {
     jffs2_t_write_node(mut okv, ok_gap, 12u64, false)
     jffs2_t_write_node(mut okv, ok_gap + 12u64, 12u64, false)
     match parse_slice("jffs2", okv.view_of(), base) {
-        .Some(h) => assert h.size == 16u64 + 0x10000u64 + 24u64,
+        .Some(h) => assert h.size == 16u64 + 0x20000u64 + 24u64,
         .None => assert false,
     }
 
     // One byte past MAX_PAGE_SIZE: scan breaks before the later nodes.
-    let gap_start: u64 = base + 16u64 + 0x10001u64
+    let gap_start: u64 = base + 16u64 + 0x20001u64
     let total: u64 = gap_start + 24u64
     let v: Vec<u8> = jffs2_t_buf(total)
     let i2: u64 = 0

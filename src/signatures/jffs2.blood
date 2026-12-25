@@ -1,32 +1,6 @@
-/// JFFS2: port of binwalk signatures/jffs2.rs + structures/jffs2.rs.
-///
-/// Magic patterns are the first 4 bytes of a directory/inode/cleanmarker
-/// node header in little or big endian (magic 0x1985 + node type 0xE001,
-/// 0xE002, 0x2003).
-///
-/// Validation mirrors the Rust parser:
-///   - the first node's 12-byte header at the match offset is parsed as a
-///     JFFS2 node header; little endian is tried first, then big endian when
-///     the LE magic is not 0x1985;
-///   - the node CRC is CRC-32 polynomial 0xEDB88320 with initial value 0 and
-///     no final XOR, matching `crc32_v2::crc32(0xFFFFFFFF, data) ^ 0xFFFFFFFF`;
-///     it covers the first 8 header bytes and must equal the u32 crc field;
-///   - the first node's size is rounded up to a 4-byte boundary and that
-///     absolute offset must be strictly less than the file length;
-///   - the parser then scans forward, byte by byte, for all occurrences of
-///     the first node's endianness magic bytes (LE 85 19 or BE 19 85),
-///     skipping matches that fall inside the already-known node span,
-///     stopping if the next match is more than MAX_PAGE_SIZE (0x10000)
-///     bytes past the current end, and stopping if a header would extend
-///     past EOF; each valid node header (magic + CRC) increments the node
-///     count and advances the end to header_start + roundup(node.size);
-///   - the image is accepted only when node_count > MIN_VALID_NODE_COUNT (2),
-///     i.e. at least 3 valid nodes including the first.
-///
-/// Size is the final computed end minus the first node offset. Description is
-/// "JFFS2 filesystem, <endian> endian, nodes: <n>, total size: <size> bytes".
-/// Confidence is HIGH. The parser checks the node magic itself through the
-/// header parser; no scanner-only magic is required.
+/// JFFS2: validates chained nodes found by the registered magics. Each node
+/// header is CRC-32 checked, nodes are padded to four bytes, and the following
+/// node magic may be up to MAX_PAGE_SIZE past the current end of the image.
 namespace bloodwalk
 
 @derive(Copy)
@@ -93,7 +67,7 @@ priv fn jffs2_roundup(size: u64) -> u64 { (size + 3u64) / 4u64 * 4u64 }
 /// Port of signatures/jffs2.rs jffs2_parser.
 pub fn sig_jffs2_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     let data: [u8] = input.view_of()
-    let MAX_PAGE_SIZE: u64 = 0x10000u64
+    let MAX_PAGE_SIZE: u64 = 0x20000u64
     let MIN_VALID_NODE_COUNT: u64 = 2u64
 
     if off >= data.len() { return .None }
