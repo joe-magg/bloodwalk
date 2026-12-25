@@ -54,14 +54,25 @@ test "gpg truncated stream, empty output and garbage are rejected" {
     }
     assert parse_slice("gpg_signed", no_data.view_of(), 2u64).is_none()
 
-    // Deflate stream truncated (missing final payload byte).
+    // Deflate stream truncated after one payload byte is accepted by miniz.
     let short: Vec<u8> = Vec.new<u8>()
     let j: u64 = 0u64
     while j < full.len() - 1u64 {
         short.push(full[j])
         j = j + 1u64
     }
-    assert parse_slice("gpg_signed", short.view_of(), 2u64).is_none()
+    let .Some(t) = parse_slice("gpg_signed", short.view_of(), 2u64) else { assert false; return }
+    assert t.size == 8u64
+    assert t.description == "GPG signed file, total size: 8 bytes"
+
+    // Truncated before any payload byte was decoded.
+    let head: Vec<u8> = Vec.new<u8>()
+    let k: u64 = 0u64
+    while k < full.len() - 2u64 {
+        head.push(full[k])
+        k = k + 1u64
+    }
+    assert parse_slice("gpg_signed", head.view_of(), 2u64).is_none()
 
     // Valid empty raw deflate stream: BFINAL stored block len 0.
     let empty: Vec<u8> = Vec.new<u8>()
@@ -74,9 +85,9 @@ test "gpg truncated stream, empty output and garbage are rejected" {
     assert parse_slice("gpg_signed", tiny.view_of(), 0u64).is_none()
     assert parse_slice("gpg_signed", tiny.view_of(), 1u64).is_none()
 
-    // Garbage bytes in the deflate position.
+    // Invalid block type in the deflate position.
     let junk: Vec<u8> = Vec.new<u8>()
-    gpg_t_push_bytes(mut junk, [0x00u8, 0x11u8, 0xa3u8, 0x01u8, 0xffu8, 0xffu8, 0xffu8, 0xffu8])
+    gpg_t_push_bytes(mut junk, [0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8])
     assert parse_slice("gpg_signed", junk.view_of(), 2u64).is_none()
     assert parse_slice("gpg_signed", junk.view_of(), 0u64).is_none()
 }
@@ -92,8 +103,13 @@ test "every prefix truncation of the valid gpg fixture never traps" {
             i = i + 1u64
         }
         let r: Option<Hit> = parse_slice("gpg_signed", p.view_of(), 2u64)
-        // Full deflate stream ends at length 11; all shorter prefixes reject.
-        assert r.is_none()
+        // Prefixes shorter than 10 bytes have produced no output yet; the
+        // 10-byte prefix has one decoded byte and is accepted as truncated.
+        if n < 10u64 { assert r.is_none() }
+        else {
+            let .Some(h) = r else { assert false; return }
+            assert h.size == 8u64
+        }
         n = n + 1u64
     }
     // Complete fixture itself succeeds.

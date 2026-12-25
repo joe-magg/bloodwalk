@@ -2,8 +2,7 @@
 namespace bloodwalk
 
 /// 2-byte prefix + A3 01 + raw deflate stored block for "hi" (7 bytes).
-/// Extractor reuses zlib_decompress logic, so size = 2 + 7 + 4 = 13
-/// (the +4 CHECKSUM_SIZE is fixed even though GPG has no trailing Adler-32).
+/// The GPG extractor uses the inflate length only: size = 2 + 7 = 9.
 priv fn extgpg_fixture() -> Vec<u8> {
     let v: Vec<u8> = Vec.new<u8>()
     let bytes: [u8; 11] = [
@@ -21,7 +20,7 @@ test "ext_gpg writes decompressed.bin with the inflated bytes" {
         let r: ExtrResult = extract_bytes("gpg_signed", buf.view_of(), 2u64, "/out")
         assert r.success
         assert !r.do_not_recurse
-        assert r.size == 13u64
+        assert r.size == 9u64
         let data: Vec<u8> = std.sys.Fs.read("/out/decompressed.bin")?
         assert data.len() == 2u64
         assert data[0u64] == 0x68u8
@@ -29,13 +28,25 @@ test "ext_gpg writes decompressed.bin with the inflated bytes" {
     }
 }
 
-test "ext_gpg rejects truncation, empty output, garbage and bad offsets" {
+test "ext_gpg extracts truncated output and rejects empty, garbage and bad offsets" {
     provide { std.sys.MemFs } {
         let full: Vec<u8> = extgpg_fixture()
+        // Running out before any decoded byte fails.
+        let i: u64 = 0u64
+        while i <= 9u64 {
+            let sub: Vec<u8> = full.slice(0u64, i)
+            let r: ExtrResult = extract_bytes("gpg_signed", sub.view_of(), 2u64, "/out")
+            assert !r.success
+            i = i + 1u64
+        }
+        assert !(std.sys.Fs.exists("/out/decompressed.bin")?)
+
+        // A truncated stream that produced one byte succeeds (miniz behavior).
         let cut: Vec<u8> = full.slice(0u64, full.len() - 1u64)
         let tr: ExtrResult = extract_bytes("gpg_signed", cut.view_of(), 2u64, "/out")
-        assert !tr.success
-        assert tr.size == 0u64
+        assert tr.success
+        assert tr.size == 8u64
+        assert std.sys.Fs.read_text("/out/decompressed.bin")? == "h"
 
         // Valid empty raw deflate stored block after the 2-byte header.
         let empty_stream: Vec<u8> = Vec.new<u8>()
@@ -43,22 +54,11 @@ test "ext_gpg rejects truncation, empty output, garbage and bad offsets" {
         for b in ebytes { empty_stream.push(b) }
         assert !extract_bytes("gpg_signed", empty_stream.view_of(), 2u64, "/out").success
 
-        let junk: Vec<u8> = [0u8, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77]
+        let junk: Vec<u8> = [0u8, 0x11, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
         assert !extract_bytes("gpg_signed", junk.view_of(), 0u64, "/out").success
 
         // Out-of-range offsets never trap.
         assert !extract_bytes("gpg_signed", full.view_of(), 100u64, "/out").success
         assert !extract_bytes("gpg_signed", full.view_of(), 18446744073709551615u64, "/out").success
-
-        // Prefix truncations of the payload never trap.
-        let n: u64 = full.len()
-        let i: u64 = 0u64
-        while i < n {
-            let sub: Vec<u8> = full.slice(0u64, i)
-            let r: ExtrResult = extract_bytes("gpg_signed", sub.view_of(), 2u64, "/out")
-            assert !r.success
-            i = i + 1u64
-        }
-        assert !(std.sys.Fs.exists("/out/decompressed.bin")?)
     }
 }

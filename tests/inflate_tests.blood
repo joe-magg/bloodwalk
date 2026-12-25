@@ -30,9 +30,18 @@ test "inflate: a lone distance code of 12 bits, and leaving its path after bit 1
     assert !inflate_t_hex("ede3b1000000608000b0e52f55811c630005").ok
 }
 
-test "inflate: every truncation is rejected, and what follows is not counted" {
+test "inflate: truncation before output is empty, after output succeeds, and what follows is not counted" {
     let data: Vec<u8> = std.text.from_hex("ede3b1000000608000b0e52f55811c230010") ?? Vec.new<u8>()
-    for n in 0u64..data.len() { assert !inflate_t_run(data.view_of()[0u64..n]).ok }
+    // miniz_oxide 0.8.9 accepts input that runs out mid-stream once it has
+    // produced bytes; earlier prefixes are still rejected by requiring output.
+    for n in 0u64..16u64 {
+        let r: DfResult = inflate_t_run(data.view_of()[0u64..n])
+        assert !r.ok || r.out_len == 0u64
+    }
+    for n in 16u64..data.len() {
+        let r: DfResult = inflate_t_run(data.view_of()[0u64..n])
+        assert r.ok && r.out_len > 0u64 && r.consumed == n
+    }
     for _ in 0u64..20u64 {
         data.push(0xffu8)
         assert inflate_t_run(data.view_of()).consumed == 18u64

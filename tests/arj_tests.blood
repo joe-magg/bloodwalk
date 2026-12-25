@@ -1,0 +1,97 @@
+/// Edge-case tests for the ARJ signature parser (signatures/arj.blood).
+namespace bloodwalk
+
+/// 48-byte ARJ header with extra-header size 34 and name "t.txt" at +38.
+priv fn arjt_valid() -> Vec<u8> {
+    let bytes: [u8; 48] = [
+        0x60, 0xea, 0x18, 0x00, 0x22, 0x0b, 0x01, 0x02,
+        0x35, 0x04, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x10, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x74, 0x2e, 0x74, 0x78, 0x74, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ]
+    let v: Vec<u8> = Vec.new<u8>()
+    for b in bytes { v.push(b) }
+    v
+}
+
+test "arj valid header reports every field and declines non-comment types" {
+    let v: Vec<u8> = arjt_valid()
+    let .Some(h) = parse_slice("arj", v.view_of(), 0u64) else { assert false; return }
+    assert h.name == "arj"
+    assert h.size == 34u64
+    assert h.confidence == CONF_MED
+    assert !h.declined
+    assert h.description == "ARJ archive data, header size: 34, version 11, minimum version to extract: 1, flags: password|multi-volume|slash-switched|backup, compression method: compressed fastest, file type: comment header, original name: t.txt, original file date: 1970-01-01 00:00:00, compressed file size: 16, uncompressed file size: 32, os: UNIX"
+    v[10u64] = 0u8
+    let .Some(b) = parse_slice("arj", v.view_of(), 0u64) else { assert false; return }
+    assert b.declined
+    assert b.description.contains("file type: binary")
+}
+
+test "arj truncation at every length never traps" {
+    let v: Vec<u8> = arjt_valid()
+    let n: u64 = 0
+    while n <= v.len() {
+        let r = parse_slice("arj", v.view_of()[0u64..n], 0u64)
+        let ok = match r {
+            .Some(h) => n >= 34u64 && h.name == "arj" && h.size == 34u64,
+            .None => n < 34u64,
+        }
+        assert ok
+        n = n + 1u64
+    }
+    // Original name is absent beyond the data, which is still accepted.
+    let .Some(h) = parse_slice("arj", v.view_of()[0u64..34u64], 0u64) else { assert false; return }
+    assert h.description.contains("original name: ,")
+}
+
+test "arj rejects each field check and 32-bit sizes with the top bit set" {
+    let base: Vec<u8> = arjt_valid()
+    for byte in [0u8, 17u8] {
+        let v: Vec<u8> = base.clone()
+        v[5u64] = byte
+        assert parse_slice("arj", v.view_of(), 0u64).is_none()
+        let m: Vec<u8> = base.clone()
+        m[6u64] = byte
+        assert parse_slice("arj", m.view_of(), 0u64).is_none()
+    }
+    let below: Vec<u8> = base.clone()
+    below[5u64] = 10u8
+    below[6u64] = 11u8
+    assert parse_slice("arj", below.view_of(), 0u64).is_none()
+
+    for (at, byte) in [(7u64, 10u8), (9u64, 5u8), (10u64, 5u8)] {
+        let v: Vec<u8> = base.clone()
+        v[at] = byte
+        assert parse_slice("arj", v.view_of(), 0u64).is_none()
+    }
+    let big: Vec<u8> = base.clone()
+    big[19u64] = 0x80u8
+    assert parse_slice("arj", big.view_of(), 0u64).is_none()
+    let bigu: Vec<u8> = base.clone()
+    bigu[23u64] = 0x80u8
+    assert parse_slice("arj", bigu.view_of(), 0u64).is_none()
+    let all: Vec<u8> = base.clone()
+    all[16u64] = 0xffu8
+    all[17u64] = 0xffu8
+    all[18u64] = 0xffu8
+    all[19u64] = 0xffu8
+    assert parse_slice("arj", all.view_of(), 0u64).is_none()
+
+    // Header size larger than the data left.
+    let short: Vec<u8> = base.clone()
+    short[4u64] = 40u8
+    assert parse_slice("arj", short.view_of()[0u64..39u64], 0u64).is_none()
+
+    // Malformed UTF-8 in the name just gives an empty name.
+    let bad_name: Vec<u8> = base.clone()
+    bad_name[38u64] = 0xffu8
+    let .Some(h) = parse_slice("arj", bad_name.view_of(), 0u64) else { assert false; return }
+    assert h.description.contains("original name: ,")
+
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert parse_slice("arj", empty.view_of(), 0u64).is_none()
+    assert parse_slice("arj", base.view_of(), 18446744073709551615u64).is_none()
+}

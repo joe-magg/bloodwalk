@@ -1,0 +1,113 @@
+/// Edge-case tests for Dahua ZIP parsing and extraction.
+namespace bloodwalk
+
+priv fn dzt_push_bytes(mut v: Vec<u8>, bytes: [u8]) {
+    for b in bytes { v.push(b) }
+}
+
+priv fn dzt_u16le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+}
+
+priv fn dzt_u32le(mut v: Vec<u8>, x: u64) {
+    v.push((x % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+}
+
+/// One stored entry with DH magic, its central record and a simple EOCD.
+priv fn dzt_archive(name: Vec<u8>, payload: Vec<u8>, version: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    dzt_push_bytes(mut v, [0x44u8, 0x48u8, 0x03u8, 0x04u8])
+    dzt_u16le(mut v, version)
+    dzt_u16le(mut v, 0u64)
+    dzt_u16le(mut v, 0u64)
+    dzt_u16le(mut v, 0u64)
+    dzt_u16le(mut v, 0u64)
+    dzt_u32le(mut v, 0u64)
+    dzt_u32le(mut v, payload.len())
+    dzt_u32le(mut v, payload.len())
+    dzt_u16le(mut v, name.len())
+    dzt_u16le(mut v, 0u64)
+    for b in name.view_of() { v.push(b) }
+    for b in payload.view_of() { v.push(b) }
+    let cd_start: u64 = v.len()
+    // Central record, enough for the EOCD to follow.
+    dzt_u32le(mut v, 0x02014B50u64)
+    for _i in 0u64..28u64 { v.push(0u8) }
+    dzt_u16le(mut v, name.len())
+    for _i in 0u64..12u64 { v.push(0u8) }
+    for b in name.view_of() { v.push(b) }
+    let cd_size: u64 = v.len() - cd_start
+    dzt_u32le(mut v, 0x06054B50u64)
+    dzt_u16le(mut v, 0u64)
+    dzt_u16le(mut v, 0u64)
+    dzt_u16le(mut v, 1u64)
+    dzt_u16le(mut v, 1u64)
+    dzt_u32le(mut v, cd_size)
+    dzt_u32le(mut v, cd_start)
+    dzt_u16le(mut v, 0u64)
+    v
+}
+
+test "dahua zip with EOCD reports its own description and name" {
+    let name: Vec<u8> = Vec.new<u8>()
+    for b in b"a.txt" { name.push(b) }
+    let payload: Vec<u8> = Vec.new<u8>()
+    for b in b"hello" { payload.push(b) }
+    let v: Vec<u8> = dzt_archive(name, payload, 20u64)
+    let .Some(h) = parse_slice("dahua_zip", v.view_of(), 0u64) else { assert false; return }
+    assert h.name == "dahua_zip"
+    assert h.size == v.len()
+    assert h.confidence == CONF_HIGH
+    assert h.description == "Dahua ZIP archive, version: 2.0, file count: 1, total size: ${v.len()} bytes"
+}
+
+test "dahua zip without EOCD walks headers and keeps the replaced description" {
+    let v: Vec<u8> = Vec.new<u8>()
+    dzt_push_bytes(mut v, [0x44u8, 0x48u8, 0x03u8, 0x04u8])
+    dzt_u16le(mut v, 10u64)
+    dzt_u16le(mut v, 0u64)
+    dzt_u16le(mut v, 0u64)
+    dzt_u16le(mut v, 0u64)
+    dzt_u16le(mut v, 0u64)
+    dzt_u32le(mut v, 0u64)
+    dzt_u32le(mut v, 0u64)
+    dzt_u32le(mut v, 0u64)
+    dzt_u16le(mut v, 0u64)
+    dzt_u16le(mut v, 0u64)
+    for _i in 0u64..8u64 { v.push(0xffu8) }
+    let .Some(h) = parse_slice("dahua_zip", v.view_of(), 0u64) else { assert false; return }
+    assert h.size == 30u64
+    assert h.description == "Dahua ZIP archive, version: 1.0, missing end-of-central-directory header, total size: 30 bytes"
+}
+
+test "dahua zip truncations never trap and the extractor rewrites the magic" {
+    let name: Vec<u8> = Vec.new<u8>()
+    for b in b"a" { name.push(b) }
+    let payload: Vec<u8> = Vec.new<u8>()
+    for b in b"hi" { payload.push(b) }
+    let v: Vec<u8> = dzt_archive(name, payload, 20u64)
+    let n: u64 = 0
+    while n <= v.len() {
+        let r = parse_slice("dahua_zip", v.view_of()[0u64..n], 0u64)
+        if n == v.len() {
+            assert r is .Some(_)
+        }
+        n = n + 1u64
+    }
+    provide { std.sys.MemFs } {
+        let buf: Vec<u8> = Vec.new<u8>()
+        for b in b"junk" { buf.push(b) }
+        for b in v.view_of() { buf.push(b) }
+        let r: ExtrResult = extract_bytes("dahua_zip", buf.view_of(), 4u64, "/out")
+        assert r.success
+        assert r.size == v.len()
+        let data: Vec<u8> = std.sys.Fs.read("/out/dahua.zip")?
+        assert data.len() == v.len()
+        assert data[0u64] == 0x50u8 && data[1u64] == 0x4bu8
+        assert data[2u64] == 0x03u8 && data[3u64] == 0x04u8
+    }
+}
