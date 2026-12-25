@@ -153,7 +153,12 @@ pub fn ac_build(magics: [Magic]) -> AcState {
                 mids[m >> 3u64] = mids[m >> 3u64] | (1u64 << (m & 7u64)).to_u8()
             }
             // A two-byte pattern may be followed by anything.
-            if out[second.to].len() > 0u64 { mids = [255u8; 8192] }
+            if out[second.to].len() > 0u64 {
+                for third in 0u64..256u64 {
+                    let m: u64 = second.b.to_u64() | (third << 8u64)
+                    mids[m >> 3u64] = mids[m >> 3u64] | (1u64 << (m & 7u64)).to_u8()
+                }
+            }
         }
     }
     for st in 0u64..nstates { if out[st].len() > 0u64 { kind[st] = AC_ACCEPT } }

@@ -1,0 +1,146 @@
+/// Edge-case tests for the QCOW signature parser (signatures/qcow.blood).
+namespace bloodwalk
+
+priv fn qcowt_u32be(mut v: Vec<u8>, x: u64) {
+    v.push(((x / 16777216u64) % 256u64).to_u8())
+    v.push(((x / 65536u64) % 256u64).to_u8())
+    v.push(((x / 256u64) % 256u64).to_u8())
+    v.push((x % 256u64).to_u8())
+}
+
+priv fn qcowt_u64be(mut v: Vec<u8>, x: u64) {
+    qcowt_u32be(mut v, x / 4294967296u64)
+    qcowt_u32be(mut v, x % 4294967296u64)
+}
+
+/// Version 2 header, 72 bytes, bits 9, storage 0x400, aligned offsets.
+priv fn qcowt_v2() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    qcowt_u32be(mut v, 0x514649FBu64)
+    qcowt_u32be(mut v, 2u64)
+    qcowt_u64be(mut v, 0u64)
+    qcowt_u32be(mut v, 0u64)
+    qcowt_u32be(mut v, 9u64)
+    qcowt_u64be(mut v, 0x400u64)
+    qcowt_u32be(mut v, 0u64)
+    qcowt_u32be(mut v, 0u64)
+    qcowt_u64be(mut v, 0x200u64)
+    qcowt_u64be(mut v, 0x400u64)
+    qcowt_u32be(mut v, 0u64)
+    qcowt_u32be(mut v, 0u64)
+    qcowt_u64be(mut v, 0x600u64)
+    v
+}
+
+priv fn qcowt_v1() -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    qcowt_u32be(mut v, 0x514649FBu64)
+    qcowt_u32be(mut v, 1u64)
+    qcowt_u64be(mut v, 0u64)
+    qcowt_u32be(mut v, 0u64)
+    qcowt_u32be(mut v, 0u64)
+    qcowt_u64be(mut v, 0x400u64)
+    v.push(9u8)
+    v.push(0u8)
+    v.push(0u8)
+    v.push(0u8)
+    qcowt_u32be(mut v, 0u64)
+    qcowt_u64be(mut v, 0x200u64)
+    v
+}
+
+priv fn qcowt_v3() -> Vec<u8> {
+    let v: Vec<u8> = qcowt_v2()
+    v[7u64] = 3u8
+    for _i in 0u64..32u64 { v.push(0u8) }
+    v
+}
+
+test "qcow versions 1..3 parse and version 2 ignores the match offset" {
+    let v1: Vec<u8> = qcowt_v1()
+    let .Some(a) = parse_slice("qcow", v1.view_of(), 0u64) else { assert false; return }
+    assert a.name == "qcow" && a.size == 0u64 && a.confidence == CONF_MED
+    assert a.description == "QEMU QCOW Image, version: 1, storage media size: 0x400 bytes, cluster block size: 0x200 bytes, encryption method: None"
+
+    let v2: Vec<u8> = qcowt_v2()
+    let .Some(b) = parse_slice("qcow", v2.view_of(), 7u64) else { assert false; return }
+    assert b.offset == 7u64
+    assert b.description == "QEMU QCOW Image, version: 2, storage media size: 0x400 bytes, cluster block size: 0x200 bytes, encryption method: None"
+    let v3: Vec<u8> = qcowt_v3()
+    let .Some(c) = parse_slice("qcow", v3.view_of(), 0u64) else { assert false; return }
+    assert c.description.contains("version: 3")
+}
+
+test "qcow encryption, cluster bits and aligned offsets" {
+    let base: Vec<u8> = qcowt_v2()
+    for enc in [1u64, 2u64] {
+        let v: Vec<u8> = base.clone()
+        qcowt_put_u32be(mut v, 32u64, enc)
+        let .Some(h) = parse_slice("qcow", v.view_of(), 0u64) else { assert false; return }
+        assert h.description.contains(if enc == 1u64 { "AES128-CBC" } else { "LUKS" })
+    }
+    let bad: Vec<u8> = base.clone()
+    qcowt_put_u32be(mut bad, 32u64, 3u64)
+    assert parse_slice("qcow", bad.view_of(), 0u64).is_none()
+
+    // Cluster size 2^21 at the upper end, offsets zero (aligned).
+    let hi: Vec<u8> = base.clone()
+    qcowt_put_u32be(mut hi, 20u64, 21u64)
+    qcowt_put_u64be(mut hi, 40u64, 0u64)
+    qcowt_put_u64be(mut hi, 48u64, 0u64)
+    qcowt_put_u64be(mut hi, 64u64, 0u64)
+    let .Some(h) = parse_slice("qcow", hi.view_of(), 0u64) else { assert false; return }
+    assert h.description.contains("cluster block size: 0x200000 bytes")
+
+    for bits in [8u64, 22u64] {
+        let v: Vec<u8> = base.clone()
+        qcowt_put_u32be(mut v, 20u64, bits)
+        assert parse_slice("qcow", v.view_of(), 0u64).is_none()
+    }
+    for field in [40u64, 48u64, 64u64] {
+        let v: Vec<u8> = base.clone()
+        qcowt_put_u64be(mut v, field, 0x201u64)
+        assert parse_slice("qcow", v.view_of(), 0u64).is_none()
+        let ok: Vec<u8> = base.clone()
+        qcowt_put_u64be(mut ok, field, 0xFFFFFFFFFFFFFE00u64)
+        assert parse_slice("qcow", ok.view_of(), 0u64) is .Some(_)
+    }
+}
+
+test "qcow truncation and huge storage size never trap" {
+    let v1: Vec<u8> = qcowt_v1()
+    let v2: Vec<u8> = qcowt_v2()
+    let v3: Vec<u8> = qcowt_v3()
+    for v in [v1, v2, v3] {
+        let n: u64 = 0
+        while n <= v.len() {
+            let r = parse_slice("qcow", v.view_of()[0u64..n], 0u64)
+            if n < v.len() { assert r.is_none() }
+            n = n + 1u64
+        }
+    }
+    let huge: Vec<u8> = qcowt_v2()
+    qcowt_put_u64be(mut huge, 24u64, 18446744073709551615u64)
+    let .Some(h) = parse_slice("qcow", huge.view_of(), 0u64) else { assert false; return }
+    assert h.description.contains("storage media size: 0xffffffffffffffff bytes")
+    let bad: Vec<u8> = qcowt_v2()
+    qcowt_put_u32be(mut bad, 4u64, 4u64)
+    assert parse_slice("qcow", bad.view_of(), 0u64).is_none()
+    let tiny: Vec<u8> = Vec.new<u8>()
+    assert parse_slice("qcow", tiny.view_of(), 0u64).is_none()
+    // The header is parsed from the start regardless of the match offset.
+    let .Some(late) = parse_slice("qcow", qcowt_v2().view_of(), 18446744073709551615u64) else { assert false; return }
+    assert late.offset == 18446744073709551615u64
+}
+
+priv fn qcowt_put_u32be(mut v: Vec<u8>, at: u64, x: u64) {
+    v[at] = ((x / 16777216u64) % 256u64).to_u8()
+    v[at + 1u64] = ((x / 65536u64) % 256u64).to_u8()
+    v[at + 2u64] = ((x / 256u64) % 256u64).to_u8()
+    v[at + 3u64] = (x % 256u64).to_u8()
+}
+
+priv fn qcowt_put_u64be(mut v: Vec<u8>, at: u64, x: u64) {
+    qcowt_put_u32be(mut v, at, x / 4294967296u64)
+    qcowt_put_u32be(mut v, at + 4u64, x % 4294967296u64)
+}

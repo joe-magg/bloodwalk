@@ -1,9 +1,10 @@
 /// Raw DEFLATE decoder shared by gzip, zlib and GPG.
 ///
-/// Accepts exactly what upstream's miniz_oxide 0.8.0 accepts, which is more
-/// than `std.compress.deflate` does: a match may reach back before the start of
-/// the output (it reads the zeroed 32 KiB window), and an incomplete Huffman
-/// code is allowed when it has at most one symbol.
+/// Accepts what upstream's miniz_oxide accepts, which is more than
+/// `std.compress.deflate` does: a match may reach back before the start of the
+/// output (it reads the zeroed 32 KiB window), an incomplete Huffman code is
+/// allowed when it has at most one symbol, and running out of input mid-stream
+/// still succeeds with whatever was decoded.
 namespace bloodwalk
 
 @derive(Copy)
@@ -13,6 +14,7 @@ pub struct DfResult {
     out_len: u64
     /// Writing the output failed, which says nothing about the stream.
     write_failed: bool = false
+    adler: u32 = 0
 }
 
 /// Input is loaded ahead into `buf`, whose low `live` bits are unread. Bits
@@ -46,6 +48,10 @@ priv struct DfState {
     fixed: bool
     lit: [u32; 2560]
     dist: [u32; 768]
+    /// The input ended before the stream did, which upstream takes for its end.
+    truncated: bool = false
+    /// Of the output so far, if wanted.
+    adler: Option<u32> = .None
 }
 
 priv const DF_WINDOW: u64 = 32768
@@ -241,18 +247,23 @@ priv fn df_build(mut table: [u32], primary: u64, alphabet: DfAlphabet, lens: [u8
     true
 }
 
+priv fn df_short(mut st: DfState) -> bool {
+    st.truncated = true
+    false
+}
+
 /// Read the code lengths of a dynamic block and build its tables.
 @overflow(wrap)
 priv fn df_dynamic_codes(mut st: DfState, data: [u8]) -> bool {
     let br: DfBits = st.br
-    let .Some(sizes) = df_bits(data, mut br, 14u64) else { return false }
+    let .Some(sizes) = df_bits(data, mut br, 14u64) else { return df_short(mut st) }
     let lit_count: u64 = (sizes & 31u64) + 257u64
     let count: u64 = lit_count + ((sizes >> 5u64) & 31u64) + 1u64
     if lit_count > 286u64 || count - lit_count > 30u64 { return false }
 
     let lens: [u8; 316] = [0u8; 316]
     for i in 0u64..(sizes >> 10u64) + 4u64 {
-        let .Some(len) = df_bits(data, mut br, 3u64) else { return false }
+        let .Some(len) = df_bits(data, mut br, 3u64) else { return df_short(mut st) }
         lens[DF_ORDER[i]] = len.to_u8()
     }
     let table: [u32; 128] = [0u32; 128]
@@ -263,7 +274,8 @@ priv fn df_dynamic_codes(mut st: DfState, data: [u8]) -> bool {
         df_refill(data, mut br)
         let e: u32 = df_lookup(table[0u64..128u64], DF_LENS_BITS, br.buf)
         let used: u64 = (e & 31u32).to_u64()
-        if e == 0u32 || used > br.live { return false }
+        if e == 0u32 { return false }
+        if used > br.live { return df_short(mut st) }
         br.buf = br.buf >> used
         br.live = br.live - used
         let sym: u64 = (e >> 16u32).to_u64()
@@ -275,7 +287,7 @@ priv fn df_dynamic_codes(mut st: DfState, data: [u8]) -> bool {
         if sym == 16u64 && i == 0u64 { return false }
         let len: u8 = if sym == 16u64 { lens[i - 1u64] } else { 0u8 }
         let (bits, least) = if sym == 16u64 { (2u64, 3u64) } else if sym == 17u64 { (3u64, 3u64) } else { (7u64, 11u64) }
-        let .Some(more) = df_bits(data, mut br, bits) else { return false }
+        let .Some(more) = df_bits(data, mut br, bits) else { return df_short(mut st) }
         let end: u64 = i + least + more
         if end > count { return false }
         while i < end {
@@ -301,13 +313,13 @@ priv fn df_fixed_codes(mut st: DfState) {
 
 /// Read a block header and prepare for the block's contents.
 priv fn df_header(mut st: DfState, data: [u8]) -> bool {
-    let .Some(header) = df_bits(data, mut st.br, 3u64) else { return false }
+    let .Some(header) = df_bits(data, mut st.br, 3u64) else { return df_short(mut st) }
     st.last = (header & 1u64) != 0u64
     match header >> 1u64 {
         0u64 => {
             let at: u64 = st.br.at - st.br.live / 8u64
-            let .Some(len) = get_u16le(data, at) else { return false }
-            let .Some(check) = get_u16le(data, at + 2u64) else { return false }
+            let .Some(len) = get_u16le(data, at) else { return df_short(mut st) }
+            let .Some(check) = get_u16le(data, at + 2u64) else { return df_short(mut st) }
             if (len ^ check) != 65535u64 { return false }
             st.br = DfBits { at: at + 4u64, buf: 0u64, live: 0u64 }
             st.stored_left = len
@@ -331,7 +343,16 @@ priv fn df_stored(mut st: DfState, data: [u8]) -> DfStep {
     // Blocks only end with the piece not overfull, so this cannot be negative.
     let room: u64 = DF_PIECE_END - st.out_pos
     let n: u64 = if st.stored_left < room { st.stored_left } else { room }
-    if !has_bytes(data, st.br.at, n) { return DfStep.Bad }
+    if !has_bytes(data, st.br.at, n) {
+        let take: u64 = if st.br.at < data.len() { data.len() - st.br.at } else { 0u64 }
+        if take > 0u64 {
+            let _ = std.slice.copy_bytes(mut st.out.slice_mut(st.out_pos, st.out_pos + take), data[st.br.at..st.br.at + take])
+            st.br.at = st.br.at + take
+            st.out_pos = st.out_pos + take
+        }
+        st.truncated = true
+        return DfStep.StreamEnd
+    }
     let _ = std.slice.copy_bytes(mut st.out.slice_mut(st.out_pos, st.out_pos + n), data[st.br.at..st.br.at + n])
     st.br.at = st.br.at + n
     st.out_pos = st.out_pos + n
@@ -383,7 +404,12 @@ priv fn df_codes(mut st: DfState, data: [u8]) -> DfStep {
         if br.live < 48u64 { df_refill(data, mut br) }
         let e: u32 = df_lookup(lit, DF_LIT_BITS, br.buf)
         let used: u64 = (e & 31u32).to_u64()
-        if e == 0u32 || used > br.live { return DfStep.Bad }
+        if e == 0u32 || used > br.live {
+            if e == 0u32 { return DfStep.Bad }
+            st.truncated = true
+            step = DfStep.StreamEnd
+            break
+        }
         let len: u64 = df_value(e, br.buf)
         br.buf = br.buf >> used
         br.live = br.live - used
@@ -399,7 +425,12 @@ priv fn df_codes(mut st: DfState, data: [u8]) -> DfStep {
         }
         let d: u32 = df_lookup(dist, DF_DIST_BITS, br.buf)
         let d_used: u64 = (d & 31u32).to_u64()
-        if d == 0u32 || d_used > br.live { return DfStep.Bad }
+        if d == 0u32 || d_used > br.live {
+            if d == 0u32 { return DfStep.Bad }
+            st.truncated = true
+            step = DfStep.StreamEnd
+            break
+        }
         df_copy(mut out, out_pos, df_value(d, br.buf), len)
         br.buf = br.buf >> d_used
         br.live = br.live - d_used
@@ -435,7 +466,9 @@ priv fn df_piece(mut st: DfState, input: std.ReadMap, start: u64) -> DfStep {
         let step: DfStep = match st.phase {
             .Header => {
                 if st.last { return DfStep.StreamEnd }
-                if !df_header(mut st, data) { return DfStep.Bad }
+                if !df_header(mut st, data) {
+                    return if st.truncated { DfStep.StreamEnd } else { DfStep.Bad }
+                }
                 continue
             }
             .Stored => df_stored(mut st, data),
@@ -462,41 +495,50 @@ priv fn df_next_piece(mut st: DfState) {
     st.out_pos = DF_WINDOW
 }
 
-priv fn df_end(st: DfState) -> DfResult {
-    // Whole bytes that were loaded ahead do not belong to the stream.
-    DfResult { ok: true, consumed: st.br.at - st.br.live / 8u64, out_len: st.total_len + (st.out_pos - DF_WINDOW) }
+/// `df_piece`, keeping count of the checksum.
+priv fn df_next(mut st: DfState, input: std.ReadMap, start: u64) -> DfStep {
+    let step = df_piece(mut st, input, start)
+    if st.adler is .Some(sum) { st.adler = .Some(std.compress.deflate.adler32_from(sum, st.out.view_of()[DF_WINDOW..st.out_pos])) }
+    step
 }
 
-/// Decode one raw RFC 1951 stream at `start`, counting its output.
-pub fn deflate_inflate(input: std.ReadMap, start: u64) -> DfResult {
-    let fail: DfResult = DfResult { ok: false, consumed: 0u64, out_len: 0u64 }
+priv fn df_end(st: DfState, available: u64) -> DfResult {
+    // Whole bytes that were loaded ahead do not belong to the stream.
+    let consumed = if st.truncated { available } else { st.br.at - st.br.live / 8 }
+    DfResult { ok: true, consumed: consumed, out_len: st.total_len + (st.out_pos - DF_WINDOW), adler: st.adler ?? 0 }
+}
+
+/// Decode one raw RFC 1951 stream at `start`, counting its output, and with `checksum`
+/// also computing its Adler-32.
+pub fn deflate_inflate(input: std.ReadMap, start: u64, checksum: bool = false) -> DfResult {
+    let fail = DfResult { ok: false, consumed: 0, out_len: 0 }
     if start > input.len() { return fail }
-    let st: DfState = df_new()
-    while true {
-        match df_piece(mut st, input, start) {
-            .StreamEnd => return df_end(st),
+    let st = df_new()
+    if checksum { st.adler = .Some(1) }
+    loop {
+        match df_next(mut st, input, start) {
+            .StreamEnd => return df_end(st, input.len() - start),
             .PieceFull => df_next_piece(mut st),
             _ => return fail,
         }
     }
-    fail
 }
 
 /// Decode one stream into `outdir/decompressed.bin`. Short streams that turn out
 /// invalid write nothing; longer ones leave what was decoded so far.
-pub fn deflate_inflate_stream(input: std.ReadMap, start: u64, outdir: str) -> DfResult needs { std.sys.Fs } {
-    let fail: DfResult = DfResult { ok: false, consumed: 0u64, out_len: 0u64 }
+pub fn deflate_inflate_stream(input: std.ReadMap, start: u64, outdir: str, checksum: bool = false) -> DfResult needs { std.sys.Fs } {
+    let fail = DfResult { ok: false, consumed: 0, out_len: 0 }
     if start > input.len() { return fail }
-    let st: DfState = df_new()
-    while true {
-        let step: DfStep = df_piece(mut st, input, start)
+    let st = df_new()
+    if checksum { st.adler = .Some(1) }
+    loop {
+        let step = df_next(mut st, input, start)
         if step == DfStep.Bad { return fail }
         if st.out_pos > DF_WINDOW && !append_file_under(outdir, "decompressed.bin", st.out.view_of()[DF_WINDOW..st.out_pos]) {
             fail.write_failed = true
             return fail
         }
-        if step == DfStep.StreamEnd { return df_end(st) }
+        if step == DfStep.StreamEnd { return df_end(st, input.len() - start) }
         df_next_piece(mut st)
     }
-    fail
 }

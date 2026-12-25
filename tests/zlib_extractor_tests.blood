@@ -41,20 +41,23 @@ test "ext_zlib ignores trailing bytes" {
     }
 }
 
-test "ext_zlib ignores header/Adler-32 and rejects garbage/truncation" {
+test "ext_zlib verifies Adler-32, ignores the header and rejects truncation" {
     provide { std.sys.MemFs } {
         let junk: Vec<u8> = [0x00u8, 0x11u8, 0x22u8, 0x33u8]
         let jr: ExtrResult = extract_bytes("zlib", junk.view_of(), 0u64, "/out")
         assert !jr.success
         assert jr.size == 0u64
 
-        // Bad Adler-32 (last byte flipped): Rust's zlib extractor never
-        // reads or checks the trailing checksum, so extraction succeeds.
+        // Bad Adler-32 (last byte flipped) fails extraction.
         let bad_adler: Vec<u8> = extz_fixture()
         bad_adler[15u64] = 0xd3u8
         let ar: ExtrResult = extract_bytes("zlib", bad_adler.view_of(), 3u64, "/out")
-        assert ar.success
-        assert ar.size == 13u64
+        assert !ar.success
+        assert ar.size == 0u64
+
+        // Missing checksum bytes also fail.
+        let missing: Vec<u8> = extz_fixture().slice(0u64, 15u64)
+        assert !extract_bytes("zlib", missing.view_of(), 3u64, "/out").success
 
         // Wrong 2-byte zlib header: Rust's extractor skips the header unread.
         let bad_hdr: Vec<u8> = extz_fixture()
@@ -69,9 +72,11 @@ test "ext_zlib ignores header/Adler-32 and rejects garbage/truncation" {
         let i: u64 = 0u64
         while i <= n {
             let cut: Vec<u8> = full.slice(0u64, i)
-            let r: ExtrResult = extract_bytes("zlib", cut.view_of(), 0u64, "/out")
-            if i < 16u64 {
+            let r: ExtrResult = extract_bytes("zlib", cut.view_of(), 3u64, "/out")
+            if i < n {
                 assert !r.success
+            } else {
+                assert r.success && r.size == 13u64
             }
             i = i + 1u64
         }

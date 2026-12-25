@@ -1,5 +1,5 @@
-/// GPG signed file: port of binwalk signatures/gpg.rs. Upstream treats it as a
-/// zlib stream with another two-byte header and without the checksum.
+/// GPG signed file: port of binwalk signatures/gpg.rs. Raw deflate after a
+/// two-byte header, with no checksum; validated by its own extractor's dry run.
 namespace bloodwalk
 
 pub fn sig_gpg_magics() -> Vec<Magic> { [mk_short_magic("gpg_signed", b"\xA3\x01", 0u64)] }

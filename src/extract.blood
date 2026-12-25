@@ -4,7 +4,7 @@ namespace bloodwalk
 
 pub fn has_internal_extractor(name: str) -> bool {
     match name {
-        "android_sparse" | "arcadyan" | "autel" | "bmp" | "bzip2" | "dtb" | "gif" |
+        "android_sparse" | "arcadyan" | "autel" | "bmp" | "bzip2" | "dahua_zip" | "dtb" | "gif" |
         "gpg_signed" | "gzip" | "jboot_sch2" | "jpeg" | "lzma" | "mbr" | "pcapng" |
         "pem_certificate" | "pem_private_key" | "pem_public_key" | "png" | "riff" | "romfs" |
         "svg" | "trx" | "uimage" | "vxworks_symtab" | "wince" | "xz" | "zlib" => true,
@@ -34,8 +34,10 @@ pub fn carve_hit(hit: Option<Hit>, filename: str, input: std.ReadMap, outdir: st
 pub fn extract_sig(name: str, input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
     match name {
         "gzip" => ext_gzip(input, off, outdir),
-        "zlib" | "gpg_signed" => ext_zlib(input, off, outdir),
+        "zlib" => ext_zlib(input, off, outdir),
+        "gpg_signed" => ext_gpg(input, off, outdir),
         "bzip2" => ext_bzip2(input, off, outdir),
+        "dahua_zip" => ext_dahua_zip(input, off, outdir),
         "romfs" => ext_romfs(input, off, outdir),
         "uimage" => ext_uimage(input, off, outdir),
         "trx" => ext_trx(input, off, outdir),
@@ -70,7 +72,8 @@ pub fn parse_extracting(name: str, input: std.ReadMap, off: u64, outdir: str) ->
     let data = input.view_of()
     let r = match name {
         "gzip" => ext_gzip(input, off, outdir),
-        "zlib" | "gpg_signed" => ext_zlib(input, off, outdir),
+        "zlib" => ext_zlib(input, off, outdir),
+        "gpg_signed" => ext_gpg(input, off, outdir),
         "bzip2" => ext_bzip2(input, off, outdir),
         "xz" => ext_lzma(input, off, outdir),
         "lzma" if sig_lzma_header_ok(data, off) => ext_lzma(input, off, outdir),
@@ -85,8 +88,7 @@ pub fn parse_extracting(name: str, input: std.ReadMap, off: u64, outdir: str) ->
     let hit: Option<Hit> = match name {
         "gzip" => sig_gzip_hit(data, off, r.size),
         "zlib" => .Some(sig_zlib_hit(off, r.size)),
-        // Upstream counts a checksum in this extractor's size, but not in the hit's.
-        "gpg_signed" => .Some(sig_gpg_hit(off, r.size - 4)),
+        "gpg_signed" => .Some(sig_gpg_hit(off, r.size)),
         "bzip2" => .Some(sig_bzip2_hit(off, r.size)),
         "lzma" => .Some(sig_lzma_hit(data, off, r.size)),
         _ => sig_xz_hit(input, off, .Size(r.size)),

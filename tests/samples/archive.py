@@ -35,9 +35,14 @@ def crc32(data):
 
 
 # ---------------------------------------------------------------- zip
-def zip_local(name=b"a.txt", payload=b"hello", flags=0, comp=0, version=20):
+def zip_local(name=b"a.txt", payload=b"hello", flags=0, comp=0, version=20,
+              csize=None, usize=None):
+    if csize is None:
+        csize = len(payload)
+    if usize is None:
+        usize = len(payload)
     return (struct.pack("<IHHHHHIIIHH", 0x04034B50, version, flags, comp,
-                        0, 0, 0, len(payload), len(payload), len(name), 0)
+                        0, 0, 0, csize, usize, len(name), 0)
             + name + payload)
 
 
@@ -57,8 +62,9 @@ def zip_eocd(entries, cd_size, cd_offset, comment_len=0, disk=0, cd_disk=0,
 
 
 def zip_make(name=b"a.txt", payload=b"hello", comment=b"", comment_len=None,
-             entries=1, total=None, disk=0, cd_disk=0, flags=0, comp=0):
-    local = zip_local(name, payload, flags, comp)
+             entries=1, total=None, disk=0, cd_disk=0, flags=0, comp=0,
+             version=20, csize=None, usize=None):
+    local = zip_local(name, payload, flags, comp, version, csize, usize)
     cd = zip_central(name, len(payload), 0, flags, comp)
     if comment_len is None:
         comment_len = len(comment)
@@ -103,6 +109,30 @@ with zipfile.ZipFile(_b, "w") as _z:
     for _n in ("aXb.txt", "plain.txt", "dXr/in.txt", "dXr/sub/deep.txt", "ok/dXr/dXr/x.txt"):
         _z.writestr(zipfile.ZipInfo(_n, (2020, 1, 1, 0, 0, 0)), "hello " + _n)
 emit("zip_name_not_utf8.zip", _b.getvalue().replace(b"aXb", b"a\xaab").replace(b"dXr", b"d\xaar"), embed=False)
+
+# Newer Binwalk: version in the description, more compression methods, and
+# archives without an end-of-central-directory record.
+emit("zip_version_73.zip", zip_make(version=73))
+for _method in (93, 94, 95, 96, 97, 99):
+    emit("zip_comp%d.zip" % _method, zip_make(comp=_method))
+emit("zip_no_eocd_fallback.bin",
+     zip_local(name=b"a.txt", payload=b"hello") + b"\xff" * 8)
+emit("zip_no_eocd_multi.bin",
+     b"".join(zip_local(name=("f%d" % _i).encode(), payload=b"xy",
+                        version=30)
+              for _i in range(4)) + b"\xff" * 8)
+emit("zip_no_eocd_uncompressed.bin",
+     zip_local(name=b"a.txt", payload=b"hello", csize=0) + b"\xff" * 8)
+emit("zip_no_eocd_exact.bin",
+     b"".join(zip_local(name=("f%d" % _i).encode(), payload=b"xy")
+              for _i in range(6)), embed=False)
+emit("zip_no_eocd_many.bin",
+     b"".join(zip_local(name=b"e", payload=b"z") for _i in range(200)),
+     embed=False)
+# Without an end record behind a lot of other data (more than half the file).
+emit("zip_no_eocd_late.bin",
+     b"\xaa" * 65536 + zip_local(name=b"a.txt", payload=b"hello")
+     + b"\xee" * 8, embed=False)
 
 
 # ---------------------------------------------------------------- tar

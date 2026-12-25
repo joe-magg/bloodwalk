@@ -98,11 +98,19 @@ test "truncated header or deflate stream and garbage are rejected" {
     while j < 16u64 { no_deflate.push(full[j]); j = j + 1u64 }
     assert parse_slice("gzip", no_deflate.view_of(), 3u64).is_none()
 
-    // Deflate stored block cut short (missing last payload byte).
+    // Deflate stored block cut short after one payload byte: miniz accepts
+    // the partial output, so the gzip hit ends six bytes into the stream.
     let short_deflate: Vec<u8> = Vec.new<u8>()
     let k: u64 = 0
     while k < 22u64 { short_deflate.push(full[k]); k = k + 1u64 }
-    assert parse_slice("gzip", short_deflate.view_of(), 3u64).is_none()
+    let .Some(sh) = parse_slice("gzip", short_deflate.view_of(), 3u64) else { assert false; return }
+    assert sh.size == 27u64
+    assert sh.description.contains("total size: 27 bytes")
+    // Truncated before any decoded payload byte is rejected.
+    let before_payload: Vec<u8> = Vec.new<u8>()
+    let m: u64 = 0
+    while m < 21u64 { before_payload.push(full[m]); m = m + 1u64 }
+    assert parse_slice("gzip", before_payload.view_of(), 3u64).is_none()
 
     // Random/garbage bytes without a gzip header.
     let junk: Vec<u8> = Vec.new<u8>()
@@ -119,13 +127,14 @@ test "every prefix truncation of the valid fixture never traps" {
         let i: u64 = 0
         while i < n { p.push(full[i]); i = i + 1u64 }
         let r: Option<Hit> = parse_slice("gzip", p.view_of(), 3u64)
-        // Up through the last byte of the deflate block (n < 23) must reject.
-        let ok = if n < 23u64 {
+        // Before one payload byte is decoded (n < 22) it rejects; n == 22
+        // yields the truncated stream size 27; n >= 23 has the full stream.
+        let ok = if n < 22u64 {
             r.is_none()
         } else {
             match r {
-                .Some(hit) => hit.name == "gzip" && hit.size == 28u64,
-                .None => true,
+                .Some(hit) => hit.name == "gzip" && hit.size == (if n == 22u64 { 27u64 } else { 28u64 }),
+                .None => false,
             }
         }
         assert ok

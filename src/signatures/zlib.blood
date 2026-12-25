@@ -1,6 +1,6 @@
 /// zlib: port of binwalk signatures/zlib.rs (+ the dry run of extractors/zlib.rs).
-/// Neither the header nor the Adler-32 checksum is verified, only that the
-/// deflate stream between them decodes to something.
+/// The header is not verified, but the deflate stream must produce output and
+/// the big-endian Adler-32 after it must match that output.
 namespace bloodwalk
 
 pub fn sig_zlib_magics() -> Vec<Magic> {
@@ -12,9 +12,12 @@ pub fn sig_zlib_magics() -> Vec<Magic> {
 }
 
 pub fn sig_zlib_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
-    if !has_bytes(input.view_of(), off, 3u64) { return .None }
-    let inf: DfResult = deflate_inflate(input, off + 2u64)
+    let data: [u8] = input.view_of()
+    if !has_bytes(data, off, 3u64) { return .None }
+    let inf = deflate_inflate(input, off + 2, true)
     if !inf.ok || inf.out_len == 0u64 { return .None }
+    let checksum = get_u32be(data, off + 2u64 + inf.consumed)?
+    if checksum != inf.adler.to_u64() { return .None }
     .Some(sig_zlib_hit(off, 2u64 + inf.consumed + 4u64))
 }
 

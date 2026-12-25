@@ -6,6 +6,7 @@ namespace bloodwalk
 
 pub struct ScanMemo {
     zip_end: NextFound = NextFound {}
+    zip_dead: DeadChain = DeadChain {}
     rar4_end: NextFound = NextFound {}
     rar5_end: NextFound = NextFound {}
     pem_end: NextFound = NextFound {}
@@ -22,7 +23,7 @@ pub fn scan_memo_new() -> ScanMemo { ScanMemo { ubi_volumes: ubi_volumes_new() }
 /// The signatures whose parsers use it.
 pub fn uses_memo(name: str) -> bool {
     match name {
-        "zip" | "rar" | "pem_certificate" | "pem_public_key" | "pem_private_key" | "srecord" |
+        "zip" | "dahua_zip" | "rar" | "pem_certificate" | "pem_public_key" | "pem_private_key" | "srecord" |
         "srecord_generic" | "dmg" | "copyright" | "tarball" | "cpio" | "ubi" => true,
         _ => false,
     }

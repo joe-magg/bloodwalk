@@ -130,6 +130,15 @@ def main():
     write(outdir, "zlib_truncated_deflate.z", b"\x78\x9c" + raw_deflate(payload)[:10] + b"\x00")
     write(outdir, "zlib_empty.z", b"\x78\x9c" + stored_block(b"") + b"\x00\x00\x00\x01")
     write(outdir, "zlib_missing_checksum.z", b"\x78\x9c" + raw_deflate(b"no checksum"))
+    # Checksum verified: trailing data is ignored, multiple blocks stream, and
+    # a large decompressed payload exercises Adler-32 across decode pieces.
+    write(outdir, "zlib_valid_trailing.z", zbody + b"\xde\xad\xbe\xef\x00")
+    multi = (b"\x78\x9c" + stored_block(b"abc", final=False)
+             + stored_block(b"de", final=True)
+             + struct.pack(">I", zlib.adler32(b"abcde") & 0xFFFFFFFF))
+    write(outdir, "zlib_multi_block.z", multi)
+    large_plain = b"abcdefghij" * 20000
+    write(outdir, "zlib_large.z", zlib.compress(large_plain, 9))
 
     # ---- gpg_signed ----
     raw = raw_deflate(b"gpg signed payload\n")
@@ -139,6 +148,9 @@ def main():
     write(outdir, "gpg_truncated.bin", b"\xa3\x01" + raw[:-1] + b"\x00" * 12)
     write(outdir, "gpg_garbage.bin", b"\xa3\x01\xff\xff\xff\xff")
     write(outdir, "gpg_short.bin", b"\xa3\x01\x00")
+    write(outdir, "gpg_trailing.bin",
+          b"\xa3\x01" + raw_deflate(b"gpg with trailing\n")
+          + b"\x12\x34\x56\x78\x99")
 
     # ---- bzip2 ----
     bz = bz2.compress(payload, 9)
