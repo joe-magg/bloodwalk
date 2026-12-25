@@ -1,4 +1,4 @@
-"""Running bloodwalk and the oracle (Binwalk 3.1.0), and remembering results.
+"""Running bloodwalk and the oracle (Binwalk), and remembering results.
 
 The oracle never changes, so its answers are kept in a database keyed by file
 content; a file that hangs or crashes it is not asked about again. Checks that
@@ -8,7 +8,7 @@ repeating a run is free. $BW_RESULTS names another database.
 import collections, hashlib, json, os, pickle, shutil, signal, sqlite3, stat, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REF = os.environ.get("BW_REF", "/usr/bin/binwalk")
+REF = os.environ.get("BW_REF") or os.path.join(HERE, "../../toolchain/binwalk-dev/binwalk")
 SAMPLES = os.path.realpath(os.environ.get("BW_SAMPLES", os.path.join(HERE, "../../toolchain/samples")))
 FIELDS = ("offset", "size", "name", "confidence", "description", "always_display", "extraction_declined")
 HANG, CRASH = "HANG", "CRASH"
@@ -23,6 +23,10 @@ def digest(path):
         while piece := f.read(1 << 20):
             h.update(piece)
     return h.hexdigest()
+
+
+# Answers and passes are kept apart by what gave them.
+REF_ID = digest(REF)[:12] if os.path.exists(REF) else ""
 
 
 class Store:
@@ -202,12 +206,12 @@ def finishes(tool, path):
 def oracle(kind, path, sha, ask):
     """The oracle's remembered answer; ask() supplies it the first time.
     Forgoing a comparison for good takes two failures: one may be due to load."""
-    got = store.get("ref", kind, sha)
+    got = store.get("ref", REF_ID, kind, sha)
     if got is None:
         got = ask()
         if got in (HANG, CRASH):
             got = ask()
-        store.put(got, "ref", kind, sha)
+        store.put(got, "ref", REF_ID, kind, sha)
     return got
 
 
@@ -241,7 +245,7 @@ def compare(kind, path, sha, ask, mine, again=None):
             mine = again()
         if ref == mine:
             if sha:
-                store.put(ref, "ref", kind, sha)
+                store.put(ref, "ref", REF_ID, kind, sha)
             return "ok", []
     differences.append(path)
     return "DIFF", describe(ref, mine)
@@ -260,8 +264,8 @@ def describe(ref, mine):
 
 # With stub tools on PATH, each extraction tool records its arguments and input
 # instead of extracting, so that how it is called can be compared.
-TOOLS = """7z 7zzs tar sasquatch sasquatch-v4be tsk_recover cabextract dmg2img dtc dumpifs jefferson
-vmlinux-to-elf lz4 lzfse lzop unrar srec2bin ubireader_extract_images ubireader_extract_files
+TOOLS = """7zz tar sasquatch sasquatch-v4be tsk_recover cabextract dmg2img dtc dumpifs jefferson
+vmlinux-to-elf lz4 lzfse lzop unrar srec_cat ubireader_extract_images ubireader_extract_files
 uefi-firmware-parser unyaffs zstd""".split()
 STUB = """#!/bin/sh
 {

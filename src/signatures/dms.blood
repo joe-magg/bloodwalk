@@ -1,0 +1,6 @@
+/// dms: not written yet.
+namespace bloodwalk
+
+pub fn sig_dms_magics() -> Vec<Magic> { [] }
+
+pub fn sig_dms_parse(data: [u8], off: u64) -> Option<Hit> { .None }

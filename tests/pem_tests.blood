@@ -85,7 +85,9 @@ test "minimal public and private key blocks parse at nonzero offsets" {
 }
 
 test "every registered key magic prefix is recognized for its type" {
-    let ms: Vec<Magic> = sig_pem_magics()
+    let ms: Vec<Magic> = sig_pem_certificate_magics()
+    ms.append_move(sig_pem_public_key_magics())
+    ms.append_move(sig_pem_private_key_magics())
     for m in ms.view_of() {
         if m.name == "pem_certificate" { continue }
         let buf: Vec<u8> = Vec.new<u8>()

@@ -13,7 +13,7 @@ priv fn attempt_extraction(input: std.ReadMap, file_path: str, hit: Hit, size: u
     let outdir: str = extraction_output_dir(file_path, hit.offset)
     let result: HitExtraction = HitExtraction { attempted: true, success: false, output_dir: outdir.clone(), do_not_recurse: false }
     if !make_dir_under(outdir, "") { return result }
-    match external_tool(hit.name) {
+    match external_tool(if hit.prefer.len() > 0u64 { hit.prefer } else { hit.name }) {
         .Some(tool) => {
             let outcome: ToolOutcome = run_external(tool, hit.name, input, file_path, hit.offset, size, outdir)
             result.success = outcome.ok

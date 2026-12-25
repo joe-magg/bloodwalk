@@ -1,6 +1,6 @@
 /// External extractors: upstream describes each one purely as data (command,
 /// arguments, accepted exit codes), so they share one runner here.
-/// Transcribed from the v3.1.0 `extractors/*.rs` definitions.
+/// Transcribed from `extractors/*.rs`.
 namespace bloodwalk
 
 /// Stands for the carved input file in `ExternalTool.args`.
@@ -15,28 +15,35 @@ pub struct ExternalTool {
     do_not_recurse: bool = false
 }
 
+/// The password is two quotes, as upstream's. Without one, 7z would wait for it.
+priv fn seven_zip(extension: str) -> ExternalTool {
+    ExternalTool { command: "7zz", extension: extension.clone(), args: ["x", "-y", "-o.", "-p''", CARVED], exit_codes: [2u64] }
+}
+
 /// The external tool for a signature, or None when its extractor is internal
-/// (or it has none).
+/// (or it has none). Also those that a hit can ask for with `Hit.prefer`.
 pub fn external_tool(name: str) -> Option<ExternalTool> {
     match name {
-        "7zip" | "zip" | "cpio" | "cramfs" | "compressd" | "efigpt" =>
-            .Some(ExternalTool { command: "7z", extension: "bin", args: ["x", "-y", "-o.", CARVED], exit_codes: [2u64] }),
-        "apfs" => .Some(ExternalTool { command: "7zzs", extension: "img", args: ["x", "-y", "-o.", CARVED], exit_codes: [2u64] }),
+        "7zip" | "zip" | "cpio" | "cramfs" | "compressd" | "efigpt" | "lzma" | "apfs" | "arj" => .Some(seven_zip("bin")),
+        // 7z does not recognise some kinds of ISO image by another name.
+        "iso9660" => .Some(seven_zip("iso")),
         "tarball" => .Some(ExternalTool { command: "tar", extension: "tar", args: ["-x", "-f", CARVED], exit_codes: [2u64] }),
         "squashfs" => .Some(ExternalTool { command: "sasquatch", extension: "sqsh", args: [CARVED], exit_codes: [2u64] }),
-        "iso9660" | "ext" | "fat" | "ntfs" =>
+        "squashfs_le" => .Some(ExternalTool { command: "sasquatch", extension: "sqsh", args: ["-le", CARVED], exit_codes: [2u64] }),
+        "squashfs_be" => .Some(ExternalTool { command: "sasquatch", extension: "sqsh", args: ["-be", CARVED], exit_codes: [2u64] }),
+        "squashfs_v4be" => .Some(ExternalTool { command: "sasquatch-v4be", extension: "sqsh", args: [CARVED], exit_codes: [2u64] }),
+        "ext" | "fat" | "ntfs" =>
             .Some(ExternalTool { command: "tsk_recover", extension: "img", args: ["-i", "raw", "-a", CARVED, "rootfs"] }),
         "cab" => .Some(ExternalTool { command: "cabextract", extension: "cab", args: [CARVED] }),
         "dmg" => .Some(ExternalTool { command: "dmg2img", extension: "dmg", args: ["-i", CARVED, "-o", "mbr.img"], exit_codes: [1u64] }),
-        "dtb" => .Some(ExternalTool { command: "dtc", extension: "dtb", args: ["-I", "dtb", "-O", "dts", "-o", "system.dtb", CARVED] }),
         "qnx_ifs" => .Some(ExternalTool { command: "dumpifs", extension: "ifs", args: ["-x", CARVED] }),
         "jffs2" => .Some(ExternalTool { command: "jefferson", extension: "img", args: ["-f", "-d", "jffs2-root", CARVED], exit_codes: [1u64, 2u64] }),
         "linux_kernel" => .Some(ExternalTool { command: "vmlinux-to-elf", extension: "bin", args: [CARVED, "linux_kernel.elf"], do_not_recurse: true }),
         "lz4" => .Some(ExternalTool { command: "lz4", extension: "lz4", args: ["-f", "-d", CARVED, "decompressed.bin"] }),
         "lzfse" => .Some(ExternalTool { command: "lzfse", extension: "bin", args: ["-decode", "-i", CARVED, "-o", "decompressed.bin"] }),
         "lzop" => .Some(ExternalTool { command: "lzop", extension: "lzo", args: ["-p", "-N", "-d", CARVED] }),
-        "rar" => .Some(ExternalTool { command: "unrar", extension: "rar", args: ["x", "-y", CARVED] }),
-        "srecord" | "srecord_generic" => .Some(ExternalTool { command: "srec2bin", extension: "hex", args: [CARVED, "s-record.bin"] }),
+        "rar" => .Some(ExternalTool { command: "unrar", extension: "rar", args: ["x", "-y", "-ppassword", CARVED] }),
+        "srecord" | "srecord_generic" => .Some(ExternalTool { command: "srec_cat", extension: "hex", args: ["-output", "s-record.bin", "-binary", CARVED] }),
         "ubi" => .Some(ExternalTool { command: "ubireader_extract_images", extension: "img", args: [CARVED] }),
         "ubifs" => .Some(ExternalTool { command: "ubireader_extract_files", extension: "ubifs", args: [CARVED] }),
         "pchrom" | "uefi_pi_volume" | "uefi_capsule" =>
@@ -45,13 +52,6 @@ pub fn external_tool(name: str) -> Option<ExternalTool> {
         "zstd" => .Some(ExternalTool { command: "zstd", extension: "zst", args: ["-k", "-f", "-d", CARVED] }),
         _ => .None,
     }
-}
-
-/// Upstream's `preferred_extractor`: a hit may need a different tool than its
-/// signature's default. Only big-endian SquashFS v4 does.
-priv fn external_command(tool: ExternalTool, name: str, data: [u8], off: u64) -> str {
-    if name == "squashfs" && get_u16be(data, off + 28u64) == .Some(4u64) { return "sasquatch-v4be" }
-    tool.command.clone()
 }
 
 pub struct ToolOutcome {
@@ -82,7 +82,7 @@ pub fn run_external(tool: ExternalTool, name: str, input: std.ReadMap, file_path
     if !placed { return ToolOutcome {} }
 
     let argv: Vec<str> = Vec.new<str>()
-    let command: str = external_command(tool, name, data, off)
+    let command: str = tool.command.clone()
     argv.push(command.clone())
     for a in tool.args.view_of() { argv.push(if a == CARVED { carved.clone() } else { a.clone() }) }
     let exit: Option<std.sys.Exit> = run_tool(argv, outdir)

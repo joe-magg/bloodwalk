@@ -112,5 +112,6 @@ pub fn sig_squashfs_parse(data: [u8], off: u64) -> Option<Hit> {
         size: image_size,
         description: "SquashFS file system, ${if little { "little" } else { "big" }} endian, version: ${version}.${minor_version}, compression: ${SQUASHFS_COMPRESSION[compression]}, inode count: ${inode_count}, block size: ${block_size}, image size: ${image_size} bytes, created: ${epoch_str(modified)}",
         confidence: CONF_HIGH,
+        prefer: if little { "squashfs_le" } else if version == 4u64 { "squashfs_v4be" } else { "squashfs_be" },
     })
 }

@@ -1,0 +1,6 @@
+/// csman: not written yet.
+namespace bloodwalk
+
+pub fn sig_csman_magics() -> Vec<Magic> { [] }
+
+pub fn sig_csman_parse(data: [u8], off: u64) -> Option<Hit> { .None }

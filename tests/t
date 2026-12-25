@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test bloodwalk against Binwalk 3.1.0, one format at a time.
+"""Test bloodwalk against Binwalk, one format at a time.
 
     tests/t ubi zip         these formats (names: tests/formats.toml), or `cli`
     tests/t                 what the changes since main (or HEAD) can affect
@@ -265,8 +265,8 @@ def main():
         version = subprocess.run([H.REF, "--version"], capture_output=True, text=True, timeout=10).stdout.strip()
     except OSError as e:
         version = e.strerror
-    if version != "binwalk 3.1.0":
-        sys.exit(f"{H.REF}: need Binwalk 3.1.0, whose answers are the expected results, not: {version}\n($BW_REF names another path)")
+    if version != "binwalk 3.1.1":
+        sys.exit(f"{H.REF}: need Binwalk at commit 2671397, whose answers are the expected results, not: {version}\n($BW_REF names another path; tests/README.md says how to build it)")
     if not shutil.which(BLOOD):
         sys.exit(f"{BLOOD}: no Blood compiler ($BLOOD names it; see README.md)")
     if not os.path.isdir(H.SAMPLES):

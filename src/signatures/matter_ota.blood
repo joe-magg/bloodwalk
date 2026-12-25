@@ -1,0 +1,6 @@
+/// matter_ota: not written yet.
+namespace bloodwalk
+
+pub fn sig_matter_ota_magics() -> Vec<Magic> { [] }
+
+pub fn sig_matter_ota_parse(data: [u8], off: u64) -> Option<Hit> { .None }

@@ -1,0 +1,6 @@
+/// pkcs_der_hash: not written yet.
+namespace bloodwalk
+
+pub fn sig_pkcs_der_hash_magics() -> Vec<Magic> { [] }
+
+pub fn sig_pkcs_der_hash_parse(data: [u8], off: u64) -> Option<Hit> { .None }

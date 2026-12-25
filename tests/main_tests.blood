@@ -161,16 +161,14 @@ test "format_results_with_extractions inserts status block before footer" {
 }
 
 test "signature list has exact registry totals and Rust sorted layout" {
-    let entries: Vec<SignatureListEntry> = signature_list_entries()
-    assert entries.len() == 85u64
-    let sorted: Vec<SignatureListEntry> = sorted_signature_list_entries()
-    assert sorted.len() == 85u64
+    let sorted: Vec<Signature> = sorted_signatures()
+    assert sorted.len() == 111u64
     assert sorted[0u64].description == "7-zip archive data"
     let text: str = signature_list_text(80u64, false)
     let dash: str = repeat_text("-", 80u64)
     let header: str = "${pad_to_length("Signature Description", COLUMN1_WIDTH)}${pad_to_length("Signature Name", COLUMN2_WIDTH)}Extraction Utility"
     assert text.starts_with("${dash}\n${header}\n${dash}\n")
-    assert text.ends_with("${dash}\n\nTotal signatures: 85\nExtractable signatures: 57\n")
+    assert text.ends_with("${dash}\n\nTotal signatures: 111\nExtractable signatures: 72\n")
     let zlib_line: str = "${pad_to_length("Zlib compressed file", COLUMN1_WIDTH)}${pad_to_length("zlib", COLUMN2_WIDTH)}Built-in\n"
     assert text.contains(zlib_line)
     let colored: str = signature_list_text(80u64, true)

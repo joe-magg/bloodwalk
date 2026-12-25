@@ -62,7 +62,7 @@ test "extract_sig fails for names without an internal extractor" {
 }
 
 test "every listed signature has at most one kind of extractor" {
-    for e in signature_list_entries().view_of() {
+    for e in SIGNATURES {
         assert !(has_internal_extractor(e.name) && external_tool(e.name) is .Some(_))
     }
 }

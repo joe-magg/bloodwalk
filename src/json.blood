@@ -20,15 +20,6 @@ pub struct HitExtraction {
     not_run: str = ""
 }
 
-/// Signatures displayed for every file during recursive extraction.
-pub fn always_display(name: str) -> bool {
-    match name {
-        "linux_kernel" | "pem_public_key" | "pem_private_key" | "cfe" | "seama" | "wind_kernel" |
-        "vxworks_symtab" | "ecos" | "mbr" | "rsa" | "btrfs" => true,
-        _ => false,
-    }
-}
-
 /// Format 16 bytes as a version 4 UUID.
 pub fn uuid_text(raw: [u8]) -> str {
     let out: str = ""

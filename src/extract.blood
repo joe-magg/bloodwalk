@@ -5,7 +5,7 @@ namespace bloodwalk
 pub fn has_internal_extractor(name: str) -> bool {
     match name {
         "android_sparse" | "arcadyan" | "autel" | "bzip2" | "gif" | "gpg_signed" |
-        "gzip" | "jboot_sch2" | "jpeg" | "lzma" | "mbr" | "pcapng" |
+        "gzip" | "jboot_sch2" | "jpeg" | "mbr" | "pcapng" |
         "pem_certificate" | "pem_private_key" | "pem_public_key" | "png" | "riff" | "romfs" |
         "svg" | "trx" | "uimage" | "vxworks_symtab" | "wince" | "xz" |
         "zlib" => true,

@@ -1,0 +1,6 @@
+/// android_bootimg: not written yet.
+namespace bloodwalk
+
+pub fn sig_android_bootimg_magics() -> Vec<Magic> { [] }
+
+pub fn sig_android_bootimg_parse(data: [u8], off: u64) -> Option<Hit> { .None }

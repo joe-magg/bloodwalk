@@ -19,6 +19,9 @@ pub struct Hit {
     /// (typically because the hit *is* the whole file, so extracting it
     /// would only produce a copy and recurse forever).
     declined: bool = false
+    /// Port of `preferred_extractor`: the tool to use instead of the signature's own,
+    /// by its name in `external_tool`. "" for none.
+    prefer: str = ""
 }
 
 /// One magic byte pattern belonging to a named signature.

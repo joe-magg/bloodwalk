@@ -1,0 +1,6 @@
+/// logfs: not written yet.
+namespace bloodwalk
+
+pub fn sig_logfs_magics() -> Vec<Magic> { [] }
+
+pub fn sig_logfs_parse(data: [u8], off: u64) -> Option<Hit> { .None }

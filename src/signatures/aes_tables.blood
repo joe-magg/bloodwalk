@@ -1,0 +1,18 @@
+/// aes_tables: not written yet.
+namespace bloodwalk
+
+pub fn sig_aes_forward_table_magics() -> Vec<Magic> { [] }
+
+pub fn sig_aes_forward_table_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+
+pub fn sig_aes_reverse_table_magics() -> Vec<Magic> { [] }
+
+pub fn sig_aes_reverse_table_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+
+pub fn sig_aes_rcon_magics() -> Vec<Magic> { [] }
+
+pub fn sig_aes_rcon_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+
+pub fn sig_aes_acceleration_table_magics() -> Vec<Magic> { [] }
+
+pub fn sig_aes_acceleration_table_parse(data: [u8], off: u64) -> Option<Hit> { .None }
