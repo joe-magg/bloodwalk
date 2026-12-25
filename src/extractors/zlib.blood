@@ -1,5 +1,5 @@
-/// Port of binwalk extractors/zlib.rs and inflate.rs, and of gzip.rs, which
-/// differs only in its header and in not counting the trailer.
+/// Port of binwalk extractors/zlib.rs, gpg.rs and inflate.rs, and of gzip.rs,
+/// which differs only in its header and in not counting the trailer.
 namespace bloodwalk
 
 /// Inflate the raw DEFLATE stream at `start` into `decompressed.bin`. Streams
@@ -14,9 +14,34 @@ pub fn extract_deflate(input: std.ReadMap, start: u64, around: u64, outdir: str)
     r
 }
 
-/// Also for signed GPG data, as upstream: it has a 2-byte header too.
-/// Neither the 2-byte header nor the 4-byte checksum is verified.
+/// Like `extract_deflate`, also returning the Adler-32 of the output.
+priv fn extract_deflate_adler(input: std.ReadMap, start: u64, outdir: str) -> (ExtrResult, u32) needs { std.sys.Fs } {
+    if start >= input.len() { return (extr_result(false, 0u64), 1u32) }
+    let (inf, adler) = deflate_inflate_stream_adler(input, start, outdir)
+    let ok: bool = inf.ok && inf.out_len > 0u64
+    let r: ExtrResult = extr_result(ok, if ok { inf.consumed } else { 0u64 })
+    r.write_failed = !ok && inf.write_failed
+    (r, adler)
+}
+
+/// zlib has a 2-byte header before the deflate stream and a 4-byte big-endian
+/// Adler-32 after it, which must match the decompressed bytes.
 pub fn ext_zlib(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
     if !has_bytes(input.view_of(), off, 2u64) { return extr_result(false, 0u64) }
-    extract_deflate(input, off + 2u64, 6u64, outdir)
+    let (r, adler) = extract_deflate_adler(input, off + 2u64, outdir)
+    if !r.success {
+        let fail: ExtrResult = extr_result(false, 0u64)
+        fail.write_failed = r.write_failed
+        return fail
+    }
+    let data: [u8] = input.view_of()
+    let .Some(checksum) = get_u32be(data, off + 2u64 + r.size) else { return extr_result(false, 0u64) }
+    if checksum != adler.to_u64() { return extr_result(false, 0u64) }
+    extr_result(true, 2u64 + r.size + 4u64)
+}
+
+/// GPG signed data is raw deflate after a 2-byte header, with no checksum.
+pub fn ext_gpg(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    if !has_bytes(input.view_of(), off, 2u64) { return extr_result(false, 0u64) }
+    extract_deflate(input, off + 2u64, 2u64, outdir)
 }
