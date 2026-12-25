@@ -1,0 +1,43 @@
+/// Tests for the DLKE (two JBOOT ARM headers) parser edges.
+namespace bloodwalk
+
+priv fn dlke_t_put_u16le(mut v: Vec<u8>, off: u64, x: u64) {
+    v[off] = (x & 255u64).to_u8()
+    v[off + 1u64] = ((x >> 8u64) & 255u64).to_u8()
+}
+
+priv fn dlke_t_put_u32le(mut v: Vec<u8>, off: u64, x: u64) {
+    for i in 0..4u64 { v[off + i] = ((x >> (8u64 * i)) & 255u64).to_u8() }
+}
+
+priv fn dlke_t_arm(data_size: u64, version: u64, reserved2: u64, header_id: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    for _ in 0..80u64 { v.push(0u8) }
+    v[26u64] = 1u8
+    dlke_t_put_u32le(mut v, 20u64, reserved2)
+    dlke_t_put_u32le(mut v, 44u64, data_size)
+    dlke_t_put_u16le(mut v, 64u64, header_id)
+    dlke_t_put_u16le(mut v, 66u64, version)
+    v
+}
+
+test "dlke truncation, versions and huge sizes" {
+    let full: Vec<u8> = dlke_t_arm(0u64, 2u64, 0u64, 0x4842u64)
+    let second: Vec<u8> = dlke_t_arm(0u64, 4u64, 0u64, 0x4842u64)
+    for b in second.view_of() { full.push(b) }
+    let n: u64 = 0u64
+    while n <= full.len() {
+        let r: Option<Hit> = sig_dlke_parse(full.view_of()[0..n], 0u64)
+        if n < 160u64 { assert r.is_none() } else { assert r.is_some() }
+        n = n + 1u64
+    }
+    let .Some(h) = sig_dlke_parse(full.view_of(), 0u64) else { assert false; return }
+    assert h.size == 160u64
+    assert sig_dlke_parse(dlke_t_arm(0u64, 5u64, 0u64, 0x4842u64).view_of(), 0u64).is_none()
+    assert sig_dlke_parse(dlke_t_arm(0u64, 2u64, 1u64, 0x4842u64).view_of(), 0u64).is_none()
+    assert sig_dlke_parse(dlke_t_arm(0u64, 2u64, 0u64, 0x1234u64).view_of(), 0u64).is_none()
+    let huge: Vec<u8> = dlke_t_arm(0xFFFFFFFFu64, 2u64, 0u64, 0x4842u64)
+    for _ in 0..80u64 { huge.push(0u8) }
+    assert sig_dlke_parse(huge.view_of(), 0u64).is_none()
+    assert sig_dlke_parse(full.view_of(), 0xFFFFFFFFFFFFFFFFu64).is_none()
+}

@@ -1,0 +1,61 @@
+/// Tests for the MH01 header parser: truncation and size edges.
+namespace bloodwalk
+
+priv fn mh01_t_put_u32le(mut v: Vec<u8>, off: u64, x: u64) {
+    for i in 0..4u64 { v[off + i] = ((x >> (8u64 * i)) & 255u64).to_u8() }
+}
+
+/// 32-byte header with `iv_actual` IV bytes and a valid nested OpenSSL salt.
+priv fn mh01_t_buf(iv_size: u64, iv_actual: u64, sig_size: u64, sig_off: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(64u64)
+    for b in std.bytes.of_str("MH01") { v.push(b) }
+    for _ in 0..12u64 { v.push(0u8) }
+    for b in std.bytes.of_str("MH01") { v.push(b) }
+    while v.len() < 32u64 { v.push(0u8) }
+    mh01_t_put_u32le(mut v, 4u64, sig_off)
+    mh01_t_put_u32le(mut v, 8u64, sig_size)
+    mh01_t_put_u32le(mut v, 20u64, iv_size)
+    let i: u64 = 0u64
+    while i < iv_actual {
+        v.push(0x41u8)
+        i = i + 1u64
+    }
+    for b in std.bytes.of_str("Salted__") { v.push(b) }
+    for i in 8..16u64 { v.push((0xC0u64 + i).to_u8()) }
+    v
+}
+
+test "mh01 truncation and bad fields" {
+    let full: Vec<u8> = mh01_t_buf(0u64, 0u64, 2u64, 1u64)
+    assert full.len() == 48u64
+    let n: u64 = 0u64
+    while n <= full.len() {
+        let r: Option<Hit> = sig_mh01_parse(full.view_of()[0..n], 0u64)
+        if n < 48u64 { assert r.is_none() } else { assert r.is_some() }
+        n = n + 1u64
+    }
+    let .Some(h) = sig_mh01_parse(full.view_of(), 0u64) else { assert false; return }
+    assert h.size == 19u64
+    // Mismatched magic2, missing IV, huge fields and huge offsets.
+    let bad: Vec<u8> = full.clone()
+    bad[16u64] = 0u8
+    assert sig_mh01_parse(bad.view_of(), 0u64).is_none()
+    let bad_iv: Vec<u8> = mh01_t_buf(1u64, 1u64, 0u64, 0u64)
+    bad_iv[32u64] = 0xFFu8
+    assert sig_mh01_parse(bad_iv.view_of(), 0u64).is_none()
+    assert sig_mh01_parse(full.view_of(), 0xFFFFFFFFFFFFFFFFu64).is_none()
+    let huge: Vec<u8> = mh01_t_buf(0xFFFFFFFFu64, 0u64, 1u64, 0u64)
+    assert sig_mh01_parse(huge.view_of(), 0u64).is_none()
+    let maxed: Vec<u8> = mh01_t_buf(0u64, 0u64, 0xFFFFFFFFu64, 0xFFFFFFFFu64)
+    let .Some(mh) = sig_mh01_parse(maxed.view_of(), 0u64) else { assert false; return }
+    assert mh.size == 8589934606u64
+}
+
+test "mh01 extractor rejects short input without trapping" {
+    provide { std.sys.MemFs } {
+        let junk: Vec<u8> = std.bytes.of_str("MH01")
+        let r: ExtrResult = extract_bytes("mh01", junk.view_of(), 0u64, "/out")
+        assert !r.success
+        assert r.size == 0u64
+    }
+}

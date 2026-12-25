@@ -1,0 +1,24 @@
+/// Tests for the encfw parser and extractor edges.
+namespace bloodwalk
+
+test "encfw truncation and offset guards" {
+    let good: Vec<u8> = [0xdfu8, 0x8cu8, 0x39u8, 0x0du8]
+    let n: u64 = 0u64
+    while n <= 4u64 {
+        let r: Option<Hit> = sig_encfw_parse(good.view_of()[0..n], 0u64)
+        if n < 4u64 { assert r.is_none() } else { assert r.is_some() }
+        n = n + 1u64
+    }
+    assert sig_encfw_parse(good.view_of(), 0xFFFFFFFFFFFFFFFFu64).is_none()
+    let bad: Vec<u8> = [0u8, 0u8, 0u8, 0u8]
+    assert sig_encfw_parse(bad.view_of(), 0u64).is_none()
+}
+
+test "encfw extractor rejects garbage" {
+    provide { std.sys.MemFs } {
+        let junk: Vec<u8> = std.bytes.of_str("not encrypted")
+        let r: ExtrResult = extract_bytes("encfw", junk.view_of(), 0u64, "/out")
+        assert !r.success
+        assert r.size == 0u64
+    }
+}

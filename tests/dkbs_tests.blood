@@ -1,0 +1,57 @@
+/// Tests for the DKBS header parser edges.
+namespace bloodwalk
+
+priv fn dkbs_t_put_u32le(mut v: Vec<u8>, off: u64, x: u64) {
+    for i in 0..4u64 { v[off + i] = ((x >> (8u64 * i)) & 255u64).to_u8() }
+}
+
+priv fn dkbs_t_put_u32be(mut v: Vec<u8>, off: u64, x: u64) {
+    for i in 0..4u64 { v[off + i] = ((x >> (24u64 - 8u64 * i)) & 255u64).to_u8() }
+}
+
+priv fn dkbs_t_make(big_value: u64, little: bool, board: str, version: str, boot: str, extra: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    for _ in 0..0xA0u64 { v.push(0u8) }
+    for i in 0..board.len() { v[i] = board.byte(i) }
+    let magic: Vec<u8> = std.bytes.of_str("_dkbs_")
+    for i in 0..5u64 { v[7u64 + i] = magic[i] }
+    for i in 0..version.len() { v[0x28u64 + i] = version.byte(i) }
+    for i in 0..boot.len() { v[0x70u64 + i] = boot.byte(i) }
+    if little { dkbs_t_put_u32le(mut v, 0x68u64, big_value) }
+    else { dkbs_t_put_u32be(mut v, 0x68u64, big_value) }
+    for _ in 0..extra { v.push(0u8) }
+    v
+}
+
+test "dkbs string checks, endianness and truncation" {
+    let big: Vec<u8> = dkbs_t_make(4u64, false, "B", "1", "s", 4u64)
+    let n: u64 = 0u64
+    while n <= big.len() {
+        let r: Option<Hit> = sig_dkbs_parse(big.view_of()[0..n], 7u64)
+        if n < big.len() { assert r.is_none() } else { assert r.is_some() }
+        n = n + 1u64
+    }
+    let .Some(h) = sig_dkbs_parse(big.view_of(), 7u64) else { assert false; return }
+    assert h.offset == 0u64
+    assert h.size == 0xA0u64
+    assert h.confidence == CONF_HIGH
+    let little: Vec<u8> = dkbs_t_make(1u64, true, "B", "1", "s", 1u64)
+    let .Some(lh) = sig_dkbs_parse(little.view_of(), 7u64) else { assert false; return }
+    assert lh.description.contains("endianness: little")
+    // Both endianness reads nonzero; top byte zero is big endian.
+    let big2: Vec<u8> = dkbs_t_make(0x00FFFFFFu64, false, "B", "1", "s", 0x00FFFFFFu64)
+    let .Some(bh) = sig_dkbs_parse(big2.view_of(), 7u64) else { assert false; return }
+    assert bh.description.contains("endianness: big")
+    assert bh.size == 0xA0u64
+    assert sig_dkbs_parse(dkbs_t_make(1u64, false, "", "1", "s", 1u64).view_of(), 7u64).is_none()
+    assert sig_dkbs_parse(dkbs_t_make(1u64, false, "B", "", "s", 1u64).view_of(), 7u64).is_none()
+    assert sig_dkbs_parse(dkbs_t_make(1u64, false, "B", "1", "", 1u64).view_of(), 7u64).is_none()
+    assert sig_dkbs_parse(dkbs_t_make(0u64, false, "B", "1", "s", 1u64).view_of(), 7u64).is_none()
+    assert sig_dkbs_parse(big.view_of(), 6u64).is_none()
+    assert sig_dkbs_parse(big.view_of(), 0xFFFFFFFFFFFFFFFFu64).is_none()
+    let bad_utf8: Vec<u8> = dkbs_t_make(1u64, false, "B", "1", "s", 1u64)
+    bad_utf8[0x28u64] = 0xFFu8
+    assert sig_dkbs_parse(bad_utf8.view_of(), 7u64).is_none()
+    let huge: Vec<u8> = dkbs_t_make(0xFFFFFFFFu64, true, "B", "1", "s", 1u64)
+    assert sig_dkbs_parse(huge.view_of(), 7u64).is_none()
+}

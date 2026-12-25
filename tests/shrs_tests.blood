@@ -1,0 +1,33 @@
+/// Tests for the SHRS header parser edges.
+namespace bloodwalk
+
+priv fn shrs_t_buf(data_size: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    for b in std.bytes.of_str("SHRS") { v.push(b) }
+    while v.len() < 28u64 { v.push(0u8) }
+    for i in 0..4u64 { v[8u64 + i] = ((data_size >> (24u64 - 8u64 * i)) & 255u64).to_u8() }
+    for i in 0..16u64 { v[12u64 + i] = i.to_u8() }
+    v
+}
+
+test "shrs truncation, confidence and size edges" {
+    let full: Vec<u8> = shrs_t_buf(32u64)
+    let n: u64 = 0u64
+    while n <= full.len() {
+        let r: Option<Hit> = sig_shrs_parse(full.view_of()[0..n], 0u64)
+        if n < 28u64 { assert r.is_none() } else { assert r.is_some() }
+        n = n + 1u64
+    }
+    let .Some(h) = sig_shrs_parse(full.view_of(), 0u64) else { assert false; return }
+    assert h.size == 0x6DCu64 + 32u64
+    assert h.confidence == CONF_MED
+    let pre: Vec<u8> = Vec.new<u8>()
+    for _ in 0..5u64 { pre.push(0u8) }
+    for b in full.view_of() { pre.push(b) }
+    let .Some(e) = sig_shrs_parse(pre.view_of(), 5u64) else { assert false; return }
+    assert e.confidence == CONF_LOW
+    let maxed: Vec<u8> = shrs_t_buf(0xFFFFFFFFu64)
+    let .Some(mh) = sig_shrs_parse(maxed.view_of(), 0u64) else { assert false; return }
+    assert mh.size == 0x6DCu64 + 0xFFFFFFFFu64
+    assert sig_shrs_parse(full.view_of(), 0xFFFFFFFFFFFFFFFFu64).is_none()
+}
