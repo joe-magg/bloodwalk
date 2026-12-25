@@ -19,7 +19,7 @@ chmod 755 "$work/$name" "$work/$name/bloodwalk"
 chmod 644 "$work/$name"/*LICENSE*
 mkdir -p dist
 # Dated by the last change to what goes in, so that documentation does not matter.
-changed=$(git log -1 --format=%ct -- src package.blood package.lock Dockerfile LICENSE LICENSE-binwalk build_release.sh)
+changed=$(git log -1 --format=%ct -- src package.blood package.lock Dockerfile LICENSE LICENSE-binwalk LICENSE-delink build_release.sh)
 tar -C "$work" --sort=name --owner=0 --group=0 --numeric-owner \
     --mtime="@$changed" -cf - "$name" | gzip -9n > "dist/$name.tar.gz"
 cd dist

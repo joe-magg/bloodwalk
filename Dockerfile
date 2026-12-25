@@ -28,10 +28,11 @@ RUN /opt/blood/blood pkg fetch \
 # made from. A static binary contains parts of Blood's standard library and of musl.
 FROM build AS release
 COPY LICENSE /release/
-COPY LICENSE-binwalk /tmp/
+COPY LICENSE-binwalk LICENSE-delink /tmp/
 RUN cp /bloodwalk /release/ \
     && add() { printf '======== %s ========\n\n' "$1"; cat "$2"; printf '\n\n'; } \
-    && { add Binwalk /tmp/LICENSE-binwalk; add Blood /opt/blood/LICENSE; \
+    && { add Binwalk /tmp/LICENSE-binwalk; add Delink /tmp/LICENSE-delink; \
+         add Blood /opt/blood/LICENSE; \
          add "Third parties in Blood" /opt/blood/THIRD-PARTY-NOTICES.md; \
          add Unicode /opt/blood/UNICODE-LICENSE.txt; \
          add musl /usr/share/doc/musl-dev/copyright; } > /release/THIRD-PARTY-LICENSES.txt
@@ -40,6 +41,7 @@ FROM ubuntu:24.04
 COPY dependencies /tmp/dependencies
 RUN /tmp/dependencies/ubuntu.sh && rm -rf /tmp/dependencies /var/lib/apt/lists/*
 COPY --from=build /bloodwalk /usr/local/bin/bloodwalk
+COPY --from=release /release/LICENSE /release/THIRD-PARTY-LICENSES.txt /usr/share/doc/bloodwalk/
 RUN mkdir -p /analysis && chmod 777 /analysis
 WORKDIR /analysis
 USER ubuntu
