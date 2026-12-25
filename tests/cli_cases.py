@@ -22,6 +22,10 @@ SAME = [
 ]
 
 
+ID = re.compile(r'"[0-9a-f]{8}-[0-9a-f-]{27}"')
+SPELLING = (("Supress", "Suppress"), ("Do no scan", "Do not scan"))
+
+
 def once(tool, args, env, stdin=subprocess.DEVNULL):
     """(exit code, stdout without the elapsed time, files left behind, stderr)."""
     d = os.path.realpath(tempfile.mkdtemp(prefix="bwt-"))
@@ -30,6 +34,11 @@ def once(tool, args, env, stdin=subprocess.DEVNULL):
         p = subprocess.run([tool, *args], cwd=d, stdin=stdin, capture_output=True, text=True, timeout=30, env={**os.environ, "TMPDIR": pages, **env})
         files = sorted(os.path.relpath(os.path.join(r, n), d) for r, ds, fs in os.walk(d) for n in ds + fs)
         out = re.sub(r"in [\d.]+ (milli)?seconds", "in TIME", p.stdout).replace(d, "<dir>")
+        out = ID.sub('"ID"', out).replace("Usage: bloodwalk", "Usage: binwalk")
+        for theirs, ours in SPELLING:
+            out = out.replace(theirs, ours)
+        if p.returncode == 101:
+            out = out.removesuffix("Calculating file entropy...")  # we say what is wrong instead
         if any("M" in x for x in map(os.fsdecode, args) if x.startswith("-")):
             out = re.sub(r"Analyzed \d+ files?", "Analyzed N", out)  # the oracle miscounts
         return p.returncode, out, files, p.stderr
@@ -177,7 +186,7 @@ def log_text(tool, args, script=None):
     try:
         subprocess.run([tool, "-q", "-l", "log", *args], cwd=d, capture_output=True, timeout=30)
         with open(os.path.join(d, "log")) as f:
-            return re.sub(r'"[0-9a-f]{8}-[0-9a-f-]{27}"', '"ID"', f.read()).replace(d, "<dir>")
+            return ID.sub('"ID"', f.read()).replace(d, "<dir>")
     except FileNotFoundError:
         return None
     finally:
@@ -200,7 +209,7 @@ def recursive_log(tool):
 def unreadable(tool):
     """Files whose names are not UTF-8 are reported, not skipped."""
     path = os.path.join(H.generated("archive"), "zip_name_not_utf8.zip")
-    names = lambda t: sorted(re.findall(r"(?:read|open file) .*?/0/(\S*?):?(?: .*)?$", once(t, ["-eM", path], {})[3], re.M))
+    names = lambda t: sorted(set(re.findall(r"(?:read|open file) .*?/0/(\S*?):?(?: .*)?$", once(t, ["-eM", path], {})[3], re.M)))  # the oracle reports each twice
     mine = names(tool)
     for _ in range(8):
         if len(mine) == 4 and mine == names(H.REF):

@@ -217,7 +217,7 @@ class Runner:
         return ("FAIL", lines) if not self.a.accept_costs else ("ok", [])
 
 
-CLI_TESTS = [f"tests/{n}_tests.blood" for n in ("display", "entropy", "entropy_png", "json", "main")]
+CLI_TESTS = [f"tests/{n}_tests.blood" for n in ("display", "entropy", "graph", "json", "main")]
 
 
 def unit(names, everything):
