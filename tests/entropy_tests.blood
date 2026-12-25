@@ -38,12 +38,12 @@ test "two equally frequent values give one bit of entropy" {
     assert std.f32.abs(bs[0u64].entropy - 1.0f32) < 0.00001f32
 }
 
-test "blocks are at least 1 KiB and at most 40960 in number" {
-    let d: Vec<u8> = Vec.new<u8>()
-    for i in 0..2500u64 { d.push(0u8) }
-    let bs: Vec<BlockEntropy> = entropy_blocks_vec(d.view_of())
-    assert bs.len() == 3u64
-    assert bs[0u64].end == 1024u64
-    assert bs[2u64].start == 2048u64
-    assert bs[2u64].end == 2500u64
+test "there are 2048 blocks and what is left over" {
+    let blocks = entropy_blocks_vec(Vec.filled<u8>(5000, 0))
+    assert blocks.len() == 2500
+    assert blocks[2499].start == 4998 && blocks[2499].end == 5000
+    assert entropy_blocks_vec(Vec.filled<u8>(2047, 0)).len() == 1
+    let uneven = entropy_blocks_vec(Vec.filled<u8>(2048 * 3 + 1, 0))
+    assert uneven.len() == 2049
+    assert uneven[2048].end - uneven[2048].start == 1
 }

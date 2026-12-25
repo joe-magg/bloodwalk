@@ -38,6 +38,6 @@ test "the log is a list that replaces what was in the file" {
         log.add("1")
         log.add("2")
         log.finish()
-        assert std.sys.Fs.read_text(path)? == "[\n1,\n2\n]"
+        assert std.sys.Fs.read_text(path)? == "[\n1,\n2\n]\n"
     }
 }

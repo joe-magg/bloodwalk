@@ -1,22 +1,51 @@
-/// Command line parsing: the v3.1.0 `cliparser.rs` options with the clap
+/// Command line parsing: the `cliparser.rs` options with the clap
 /// conventions they rely on (`-eM`, `-t4`, `--log=F`, `--`, no repeats).
 namespace bloodwalk
 
 pub const VERSION: str = "bloodwalk 0.1.0"
 
-pub const HELP: str = "Analyzes data for embedded file types (Binwalk v3.1.0 in Blood)\n\nUsage: bloodwalk [OPTIONS] [FILE_NAME]\n\nArguments:\n  [FILE_NAME]  Path to the file to analyze\n\nOptions:\n  -L, --list                   List supported signatures and extractors\n  -q, --quiet                  Suppress output to stdout\n  -v, --verbose                During recursive extraction display *all* results\n  -e, --extract                Automatically extract known file types\n  -M, --matryoshka             Recursively scan extracted files\n  -a, --search-all             Search for all signatures at all offsets\n  -E, --entropy                Plot the entropy of the specified file\n  -l, --log <LOG>              Log JSON results to a file\n  -t, --threads <THREADS>      Manually specify the number of threads to use\n  -x, --exclude <EXCLUDE>...   Do not scan for these signatures\n  -y, --include <INCLUDE>...   Only scan for these signatures\n  -C, --directory <DIRECTORY>  Extract files/folders to a custom directory [default: extractions]\n  -h, --help                   Print help\n  -V, --version                Print version\n"
+pub const HELP: str = r#"Analyzes data for embedded file types
+
+Usage: bloodwalk [OPTIONS] [FILE_NAME]
+
+Arguments:
+  [FILE_NAME]  Path to the file to analyze
+
+Options:
+  -L, --list                   List supported signatures and extractors
+  -s, --stdin                  Read data from standard input
+  -q, --quiet                  Suppress normal stdout output
+  -v, --verbose                During recursive extraction display *all* results
+  -e, --extract                Automatically extract known file types
+  -c, --carve                  Carve both known and unknown file contents to disk
+  -M, --matryoshka             Recursively scan extracted files
+  -a, --search-all             Search for all signatures at all offsets
+  -E, --entropy                Generate an entropy graph with Plotly
+  -p, --png <PNG>              Save entropy graph as a PNG file
+  -l, --log <LOG>              Log JSON results to a file ('-' for stdout)
+  -t, --threads <THREADS>      Manually specify the number of threads to use
+  -x, --exclude <EXCLUDE>...   Do not scan for these signatures
+  -y, --include <INCLUDE>...   Only scan for these signatures
+  -d, --directory <DIRECTORY>  Extract files/folders to a custom directory [default: extractions]
+  -h, --help                   Print help
+  -V, --version                Print version
+"#
 
 pub struct Options {
+    stdin: bool = false
     quiet: bool = false
     verbose: bool = false
     search_all: bool = false
     entropy: bool = false
     list: bool = false
     extract: bool = false
+    carve: bool = false
     matryoshka: bool = false
     /// None = pick automatically.
     threads: Option<u64> = .None
     directory: str = "extractions"
+    /// Where -E saves the graph instead of opening it.
+    png: Option<str> = .None
     log_file: str = ""
     exclude: Vec<str> = Vec.new<str>()
     include: Vec<str> = Vec.new<str>()
@@ -26,9 +55,9 @@ pub struct Options {
 /// Long name of a short option, or "" when there is none.
 priv fn long_name(short: u8) -> str {
     match short {
-        'L' => "list", 'q' => "quiet", 'v' => "verbose", 'e' => "extract",
+        'L' => "list", 's' => "stdin", 'c' => "carve", 'p' => "png", 'q' => "quiet", 'v' => "verbose", 'e' => "extract",
         'M' => "matryoshka", 'a' => "search-all", 'E' => "entropy", 'l' => "log",
-        't' => "threads", 'x' => "exclude", 'y' => "include", 'C' => "directory",
+        't' => "threads", 'x' => "exclude", 'y' => "include", 'd' => "directory",
         'h' => "help", 'V' => "version",
         _ => "",
     }
@@ -36,7 +65,7 @@ priv fn long_name(short: u8) -> str {
 
 priv fn takes_value(name: str) -> bool {
     match name {
-        "log" | "threads" | "exclude" | "include" | "directory" => true,
+        "log" | "png" | "threads" | "exclude" | "include" | "directory" => true,
         _ => false,
     }
 }
@@ -52,6 +81,9 @@ priv fn push_split(mut into: Vec<str>, text: str) {
 priv fn apply_option(mut o: Options, name: str, values: [str]) -> str {
     match name {
         "list" => o.list = true,
+        "stdin" => o.stdin = true,
+        "carve" => o.carve = true,
+        "png" => o.png = .Some(values[0u64].clone()),
         "quiet" => o.quiet = true,
         "verbose" => o.verbose = true,
         "extract" => o.extract = true,
@@ -75,9 +107,11 @@ priv fn apply_option(mut o: Options, name: str, values: [str]) -> str {
     ""
 }
 
-/// Parse arguments (without the program name). `.Err("help")` and
+/// Parse arguments (without the program name), of which there must be some to not get
+/// the help text. `.Err("help")` and
 /// `.Err("version")` request those texts; any other error is a message.
 pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
+    if args.len() == 0 { return .Err("help") }
     let o: Options = Options {}
     let seen: Set<str> = Set.new<str>()
     let only_files: bool = false
@@ -93,7 +127,7 @@ pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
         if a == "--" { only_files = true; continue }
 
         // Split into option names plus the value attached to the last one, as in
-        // `--log=F` or `-eCout`.
+        // `--log=F` or `-edout`.
         let names: Vec<str> = Vec.new<str>()
         let attached: Option<str> = .None
         if a.starts_with("--") {
@@ -130,7 +164,7 @@ pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
                             values.push(args[i].clone())
                             i = i + 1u64
                         }
-                        // '-' is a legal value: for --log, a file of that name.
+                        // '-' is a legal value: for --log, standard output.
                         if values.len() == 0u64 && i < args.len() && args[i] == "-" {
                             values.push("-")
                             i = i + 1u64

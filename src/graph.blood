@@ -1,0 +1,194 @@
+/// The entropy graph: a web page like the one that Binwalk's plotting library makes,
+/// or a PNG drawn here in the same style, size and layout.
+namespace bloodwalk
+
+/// The page that `-E` opens. The scripts it loads draw the graph.
+pub fn graph_html(blocks: [BlockEntropy]) -> str {
+    let xs = ["${b.start},${b.end}" for b in blocks]
+    let ys = ["${b.entropy},${b.entropy}" for b in blocks]
+    let data = r#"{"data":[{"type":"scatter","x":["#.clone()
+    data.push(std.text.join(xs, ","))
+    data.push(r#"],"y":["#)
+    data.push(std.text.join(ys, ","))
+    data.push(r#"]}],"layout":{"title":{"text":"Entropy Graph"},"xaxis":{"title":{"text":"File Offset"}},"yaxis":{"title":{"text":"Entropy"},"range":[0,8]}},"config":{},"frames":null}"#)
+    r#"<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script>
+        <script src="https://cdn.plot.ly/plotly-3.0.1.min.js"></script>
+        
+</head>
+
+<body>
+    <div>
+        <div id="plotly-html-element" class="plotly-graph-div" style="height:100%; width:100%;"></div>
+
+        <script type="module">
+            const graph_div = document.getElementById("plotly-html-element");
+            await Plotly.newPlot(graph_div, @DATA@);
+        </script>
+    </div>
+</body>
+
+</html>"#.replace("@DATA@", data)
+}
+
+priv const GRAPH_WIDTH: u64 = 2048
+priv const GRAPH_HEIGHT: u64 = 1024
+/// The plot area, inside the library's default margins.
+priv const PLOT_LEFT: u64 = 80
+priv const PLOT_RIGHT: u64 = 1968
+priv const PLOT_TOP: u64 = 100
+priv const PLOT_BOTTOM: u64 = 944
+/// A filter byte, then four pixels in each byte.
+priv const GRAPH_STRIDE: u64 = 1 + GRAPH_WIDTH / 4
+
+/// Indexes into the image's palette.
+@derive(Copy, Eq)
+priv enum Ink { Paper, Line, Grid, Text }
+
+priv const PALETTE: [u8; 12] = b"\xFF\xFF\xFF\x1F\x77\xB4\xDD\xDD\xDD\x44\x44\x44"
+
+priv fn Ink.index(ink: Ink) -> u8 {
+    match ink { .Paper => 0, .Line => 1, .Grid => 2, .Text => 3 }
+}
+
+@derive(Copy, Eq)
+priv enum Turn { Across, Up }
+
+/// The rows of the few 5x7 characters that a graph needs, five bits each.
+priv fn glyph(c: u8) -> [u8; 7] {
+    match c {
+        '0' => b"\x0E\x11\x13\x15\x19\x11\x0E", '1' => b"\x04\x0C\x04\x04\x04\x04\x0E",
+        '2' => b"\x0E\x11\x01\x02\x04\x08\x1F", '3' => b"\x1F\x02\x04\x02\x01\x11\x0E",
+        '4' => b"\x02\x06\x0A\x12\x1F\x02\x02", '5' => b"\x1F\x10\x1E\x01\x01\x11\x0E",
+        '6' => b"\x06\x08\x10\x1E\x11\x11\x0E", '7' => b"\x1F\x01\x02\x04\x08\x08\x08",
+        '8' => b"\x0E\x11\x11\x0E\x11\x11\x0E", '9' => b"\x0E\x11\x11\x0F\x01\x02\x0C",
+        '.' => b"\x00\x00\x00\x00\x00\x0C\x0C", 'k' => b"\x10\x10\x12\x14\x18\x14\x12",
+        'M' => b"\x11\x1B\x15\x15\x11\x11\x11", 'B' => b"\x1E\x11\x11\x1E\x11\x11\x1E",
+        'E' => b"\x1F\x10\x10\x1E\x10\x10\x1F", 'F' => b"\x1F\x10\x10\x1E\x10\x10\x10",
+        'G' => b"\x0E\x11\x10\x17\x11\x11\x0F", 'O' => b"\x0E\x11\x11\x11\x11\x11\x0E",
+        'a' => b"\x00\x00\x0E\x01\x0F\x11\x0F", 'e' => b"\x00\x00\x0E\x11\x1F\x10\x0E",
+        'f' => b"\x06\x09\x08\x1C\x08\x08\x08", 'h' => b"\x10\x10\x16\x19\x11\x11\x11",
+        'i' => b"\x04\x00\x0C\x04\x04\x04\x0E", 'l' => b"\x0C\x04\x04\x04\x04\x04\x0E",
+        'n' => b"\x00\x00\x16\x19\x11\x11\x11", 'o' => b"\x00\x00\x0E\x11\x11\x11\x0E",
+        'p' => b"\x00\x00\x1E\x11\x1E\x10\x10", 'r' => b"\x00\x00\x16\x19\x10\x10\x10",
+        's' => b"\x00\x00\x0E\x10\x0E\x01\x1E", 't' => b"\x08\x08\x1C\x08\x08\x09\x06",
+        'y' => b"\x00\x00\x11\x11\x0F\x01\x0E",
+        _ => [0; 7],
+    }
+}
+
+/// Two-bit pixels take a twelfth of the memory of RGB.
+priv struct Canvas { rows: Vec<u8> }
+
+/// Fill the rectangle from (x0, y0) up to, not including, (x1, y1).
+priv fn Canvas.fill(mut c: Canvas, x0: u64, y0: u64, x1: u64, y1: u64, ink: Ink) {
+    for y in y0..std.num.min(y1, GRAPH_HEIGHT) {
+        for x in x0..std.num.min(x1, GRAPH_WIDTH) {
+            let at = y * GRAPH_STRIDE + 1 + x / 4
+            let shift = 6 - (x % 4) * 2
+            c.rows[at] = (c.rows[at] & (0xFFu8 ^ (3u8 << shift.to_u8()))) | (ink.index() << shift.to_u8())
+        }
+    }
+}
+
+/// Draw text centered on (x, y), its dots `size` pixels wide.
+priv fn Canvas.text(mut c: Canvas, text: str, x: u64, y: u64, size: u64, turn: Turn) {
+    let half = text.len() * 3 * size
+    for i in 0..text.len() {
+        let rows = glyph(text.byte(i))
+        for row in 0..7u64 {
+            for column in 0..5u64 {
+                if (rows[row] >> (4 - column).to_u8()) & 1 == 0 { continue }
+                let along = (i * 6 + column) * size
+                let (px, py) = match turn {
+                    .Across => (x + along - half, y + row * size - 3 * size),
+                    .Up => (x + row * size - 3 * size, y + half - along),
+                }
+                c.fill(px, py, px + size, py + size, .Text)
+            }
+        }
+    }
+}
+
+/// The distance between about ten marks from 0 to `end`: 1, 2 or 5 times a power of ten.
+pub fn graph_step(end: u64) -> u64 {
+    let power: u64 = 1
+    loop {
+        for unit in [1u64, 2, 5] { if unit * power * 10 >= end { return unit * power } }
+        if power > 1_000_000_000_000_000 { return end }
+        power = power * 10
+    }
+}
+
+/// An offset as the library writes it: 1500 is 1.5k.
+pub fn graph_label(n: u64) -> str {
+    for (unit, letter) in [(1_000_000_000u64, "B"), (1_000_000, "M"), (1_000, "k")] {
+        if n < unit { continue }
+        // With at most ten marks, one digit is always enough.
+        let tenth = n % unit * 10 / unit
+        return if tenth == 0 { "${n / unit}${letter}" } else { "${n / unit}.${tenth}${letter}" }
+    }
+    "${n}"
+}
+
+priv fn plot_x(offset: u64, len: u64) -> u64 {
+    PLOT_LEFT + (offset.to_f64() / len.to_f64() * (PLOT_RIGHT - PLOT_LEFT).to_f64()).to_u64()
+}
+
+priv fn plot_y(entropy: f32) -> u64 {
+    PLOT_BOTTOM - (entropy.to_f64() / 8.0 * (PLOT_BOTTOM - PLOT_TOP).to_f64()).to_u64()
+}
+
+priv fn png_chunk(mut out: Vec<u8>, kind: str, data: [u8]) {
+    out.push_u32_be(data.len().to_u32())
+    let start = out.len()
+    out.push_bytes(kind)
+    out.push_bytes(data)
+    let sum = std.hash.crc32(out.view_of()[start..])
+    out.push_u32_be(sum)
+}
+
+/// The graph as a PNG file. `len` is the size of the data, more than 0.
+pub fn graph_png(len: u64, blocks: [BlockEntropy]) -> Vec<u8> requires len > 0 {
+    let c = Canvas { rows: Vec.filled<u8>(GRAPH_HEIGHT * GRAPH_STRIDE, 0) }
+    for bit in 0..9u64 {
+        let y = plot_y(bit.to_f32())
+        c.fill(PLOT_LEFT, y, PLOT_RIGHT, y + 1, if bit == 0 { .Text } else { .Grid })
+        c.text("${bit}", PLOT_LEFT - 14, y, 2, .Across)
+    }
+    let step = graph_step(len)
+    let mark: u64 = 0
+    while mark <= len {
+        let x = plot_x(mark, len)
+        c.fill(x, PLOT_TOP, x + 1, PLOT_BOTTOM, if mark == 0 { .Text } else { .Grid })
+        c.text(graph_label(mark), x, PLOT_BOTTOM + 18, 2, .Across)
+        mark = mark + step
+    }
+    c.text("Entropy Graph", GRAPH_WIDTH / 2, PLOT_TOP / 2, 3, .Across)
+    c.text("File Offset", GRAPH_WIDTH / 2, PLOT_BOTTOM + 50, 2, .Across)
+    c.text("Entropy", PLOT_LEFT - 50, (PLOT_TOP + PLOT_BOTTOM) / 2, 2, .Up)
+
+    let before: Option<u64> = .None
+    for b in blocks {
+        let (x, y) = (plot_x(b.start, len), plot_y(b.entropy))
+        if before is .Some(last) { c.fill(x, std.num.min(last, y), x + 2, std.num.max(last, y) + 2, .Line) }
+        c.fill(x, y, std.num.max(plot_x(b.end, len), x + 1), y + 2, .Line)
+        before = .Some(y)
+    }
+
+    let png: Vec<u8> = b"\x89PNG\r\n\x1a\n"
+    let header: Vec<u8> = []
+    header.push_u32_be(GRAPH_WIDTH.to_u32())
+    header.push_u32_be(GRAPH_HEIGHT.to_u32())
+    // Two bits per pixel, a palette, not interlaced.
+    header.push_bytes(b"\x02\x03\x00\x00\x00")
+    png_chunk(mut png, "IHDR", header)
+    png_chunk(mut png, "PLTE", PALETTE)
+    png_chunk(mut png, "IDAT", std.compress.deflate.deflate_zlib(c.rows))
+    png_chunk(mut png, "IEND", [])
+    png
+}

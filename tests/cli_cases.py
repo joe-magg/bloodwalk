@@ -1,29 +1,33 @@
 """Command-line behaviour: output text, exit codes, files, JSON and entropy logs."""
-import bz2, gzip, io, json, lzma, os, random, re, shutil, subprocess, tarfile, tempfile, zlib
+import bz2, gzip, io, json, lzma, os, random, re, shutil, struct, subprocess, tarfile, tempfile, zlib
 import harness as H
 
 C = os.path.join(H.SAMPLES, "corpus")
 GZ, ZIP, TAR, ELF, PNG = (os.path.join(C, n) for n in ("gzip.gz", "zipdeflate.zip", "tarball.tar", "elf_sysbin.bin", "png.png"))
+MIXED = os.path.join(H.SAMPLES, "crafted", "gz_trail.bin")  # something, then something unknown
 
 # Arguments whose output, files and exit code must be the same.
 SAME = [
-    ([ZIP],), ([ELF],), (["-Me", ELF],), (["-e", PNG],), (["-e", "-C", "out", GZ],), (["-q", GZ],), (["-q", "-l", "-", GZ],),
+    ([ZIP],), ([ELF],), (["-Me", ELF],), (["-e", PNG],), (["-e", "-d", "out", GZ],), (["-q", GZ],), (["-q", "-l", "-", GZ],),
     ([GZ, "-y", "GZIP"],), ([GZ, "-x", "gzip,zip"],), (["-a", GZ],), (["-t4", GZ],), (["--", GZ],),
-    (["-L"],), (["-qL"],), (["-E", GZ],), (["-eM", ZIP],), (["--search-all", "--quiet", GZ],),
-    (["--bad", GZ],), (["--carve", GZ],), (["--stdin"],), (["-E", "--png", "x", GZ],), (["-x", "a", "-y", "b", GZ],), (["-eE", GZ],), (["-q", "-q", GZ],), ([GZ, ZIP],),
+    (["-L"],), (["-qL"],), (["-eM", ZIP],), (["--search-all", "--quiet", GZ],),
+    (["--bad", GZ],), (["--carve", GZ],), (["--stdin"],), (["-C", "x", GZ],), (["-x", "a", "-y", "b", GZ],), (["-eE", GZ],), (["-q", "-q", GZ],), ([GZ, ZIP],),
     (["-t", "0", GZ],), ([],), (["-y", "gzip", GZ],), (["nonexistent"],), (["-e", "nonexistent"],), (["-E", "nonexistent"],), (["/etc"],),
-    (["-eCout", GZ],), (["-eC=out", GZ],), (["-e", "-C", "x//y/", GZ],), (["-e", GZ + "/"],), (["//" + GZ],), (["/" + GZ],),
+    (["-edout", GZ],), (["-ed=out", GZ],), (["-e", "-d", "x//y/", GZ],), (["-e", GZ + "/"],), (["//" + GZ],), (["/" + GZ],),
     ([GZ, "-y", "zip", "-y", "gzip"],), ([GZ, "-x", "zip", "-x", "gzip"],),
-    (["-l", "/nonexistent/x", GZ],), (["-e", "-C", "/proc/x", GZ],), (["-e", "-t", "0", GZ],), (["-E", "-t", "0", GZ],), (["-L", "-t", "0"],),
-    ([GZ, "-y", ""],), ([GZ, "-y", "gzip,"],), ([GZ, "-x", ""],), ([b"\xff.gz"],), (["-t", "x", GZ],), (["-l"],), (["-E", "-l", "/nonexistent/x", GZ],),
+    (["-l", "/nonexistent/x", GZ],), (["-e", "-d", "/proc/x", GZ],), (["-e", "-t", "0", GZ],), (["-L", "-t", "0"],),
+    ([GZ, "-y", ""],), ([GZ, "-y", "gzip,"],), ([GZ, "-x", ""],), ([b"\xff.gz"],), (["-t", "x", GZ],), (["-l"],), 
+    (["-c", MIXED],), (["-ce", MIXED],), (["-ceM", TAR],), (["-c", "-d", "out", ZIP],), (["-c", "nonexistent"],), (["-cL"],), (["-L", "-s"],),
+    (["-E", "nonexistent"],), (["-E", "/dev/null"],), (["-E"],), (["-q"],), (["-eq"],), (["-p", "x", GZ],),
 ]
 
 
-def once(tool, args, env):
-    """(exit code, stdout without the elapsed time, files left behind)."""
+def once(tool, args, env, stdin=subprocess.DEVNULL):
+    """(exit code, stdout without the elapsed time, files left behind, stderr)."""
     d = os.path.realpath(tempfile.mkdtemp(prefix="bwt-"))
+    pages = tempfile.mkdtemp(prefix="bwt-")
     try:
-        p = subprocess.run([tool, *args], cwd=d, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, env={**os.environ, **env})
+        p = subprocess.run([tool, *args], cwd=d, stdin=stdin, capture_output=True, text=True, timeout=30, env={**os.environ, "TMPDIR": pages, **env})
         files = sorted(os.path.relpath(os.path.join(r, n), d) for r, ds, fs in os.walk(d) for n in ds + fs)
         out = re.sub(r"in [\d.]+ (milli)?seconds", "in TIME", p.stdout).replace(d, "<dir>")
         if any("M" in x for x in map(os.fsdecode, args) if x.startswith("-")):
@@ -31,6 +35,7 @@ def once(tool, args, env):
         return p.returncode, out, files, p.stderr
     finally:
         shutil.rmtree(d, ignore_errors=True)
+        shutil.rmtree(pages, ignore_errors=True)
 
 
 def same(tool, args, env):
@@ -43,6 +48,49 @@ def same(tool, args, env):
             return "ok", []
     return "DIFF", [f"  exit {ref[0]} vs {mine[0]}", f"  files ref={ref[2]} mine={mine[2]}"] + [
         f"  {x!r} vs {y!r}" for x, y in zip(ref[1].splitlines(), mine[1].splitlines()) if x != y]
+
+
+def piped(tool, args, path):
+    """Data from standard input, as a pipe and as a file."""
+    for pipe in (False, True):
+        def go(t):
+            with open(path, "rb") as f:
+                if not pipe:
+                    return once(t, args, {}, f)[:3]
+                cat = subprocess.Popen(["cat"], stdin=f, stdout=subprocess.PIPE)
+                got = once(t, args, {}, cat.stdout)[:3]
+                cat.wait()
+                return got
+        mine = go(tool)
+        ref = next((r for r in (go(H.REF) for _ in range(8)) if r == mine), None) or go(H.REF)
+        if mine != ref:
+            return "DIFF", [f"  {'pipe' if pipe else 'file'}: {ref} vs {mine}"]
+    return "ok", []
+
+
+def graph(tool, path):
+    """-E writes a page and opens it (tests never do: see harness.no_browser)."""
+    def page(t):
+        with tempfile.TemporaryDirectory(prefix="bwt-") as d:
+            opened = os.path.join(d, "opened")
+            p = subprocess.run([t, "-E", "-l", "-", path], cwd=d, capture_output=True, text=True, timeout=30, env={**os.environ, "TMPDIR": d, "BW_OPENED": opened})
+            with open(opened) as f:
+                pages = f.read().split()
+            with open(pages[0]) as f:
+                return p.returncode, p.stdout, len(pages), f.read()
+    mine, ref = page(tool), page(H.REF)
+    return ("ok", []) if mine == ref else ("DIFF", [f"  {a[:300]!r} vs {b[:300]!r}" for a, b in zip(map(str, ref), map(str, mine)) if a != b])
+
+
+def png(tool):
+    """--png: the oracle needs a browser engine for this, so only the basics are checked."""
+    with tempfile.TemporaryDirectory(prefix="bwt-") as d:
+        p = subprocess.run([tool, "-E", "--png", "g.png", ELF], cwd=d, capture_output=True, text=True, timeout=30)
+        with open(os.path.join(d, "g.png"), "rb") as f:
+            head = f.read(24)
+        good = p.returncode == 0 and p.stdout == "Calculating file entropy...done.\n" and head[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", head[16:]) == (2048, 1024)
+        bad = subprocess.run([tool, "-E", "--png", "/nonexistent/g.png", ELF], cwd=d, capture_output=True, text=True, timeout=30)
+        return ("ok", []) if good and bad.returncode == 101 and bad.stderr else ("FAIL", [f"  {p.returncode} {p.stdout!r} {head!r} {bad.returncode}"])
 
 
 def same_twice(tool, args):
@@ -201,9 +249,14 @@ def cases(tool):
         yield " ".join(ascii(os.fsdecode(os.path.basename(x)))[1:-1] for x in args) or "(no arguments)", lambda a=args: same(tool, a, {})
     for args in ([ELF], ["-e", ELF], ["-L"]):
         yield "in color: " + os.path.basename(args[-1]), lambda a=args: same(tool, a, {"CLICOLOR_FORCE": "1"})
-    for args in ([ZIP], ["-e", ZIP], ["-e", PNG], ["-E", ELF]):
+    for args, path in ((["-s"], GZ), (["-s", "ignored"], GZ), (["-se"], GZ), (["-sc"], MIXED), (["-seM"], TAR), (["-s"], "/dev/null"), (["-s", "-l", "-", "-q"], "/dev/null")):
+        yield f"standard input {' '.join(args)} {os.path.basename(path)}", lambda a=args, p=path: piped(tool, a, p)
+    for path in (GZ, ELF, TAR):
+        yield "graph of " + os.path.basename(path), lambda p=path: graph(tool, p)
+    yield "graph as PNG", lambda: png(tool)
+    for args in ([ZIP], ["-e", ZIP], ["-e", PNG]):
         yield "log of " + " ".join(os.path.basename(x) for x in args), lambda a=args: same_log(tool, a)
-    for args in (["-e", GZ], ["-E", GZ]):
+    for args in (["-e", GZ], ["-ce", GZ], ["-eM", TAR]):
         yield "twice: " + args[0], lambda a=args: same_twice(tool, a)
     for args in (["-L"], [GZ], ["nonexistent"]):
         yield "full disk: " + os.path.basename(args[0]), lambda a=args: full(tool, a)

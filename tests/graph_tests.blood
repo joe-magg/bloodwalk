@@ -1,0 +1,28 @@
+/// The entropy graph. What it shows was checked by eye against Plotly's.
+namespace bloodwalk
+
+test "offsets are marked at round numbers and written with a unit" {
+    assert graph_step(1) == 1
+    assert graph_step(104) == 20
+    assert graph_step(1_000_000) == 100_000
+    assert graph_step(18_446_744_073_709_551_615) > 0
+    assert graph_label(0) == "0"
+    assert graph_label(999) == "999"
+    assert graph_label(1_500) == "1.5k"
+    assert graph_label(20_000_000) == "20M"
+    assert graph_label(3_000_000_000) == "3B"
+}
+
+test "the PNG is well-formed, and has a line where the data is" {
+    let png = graph_png(4096, [BlockEntropy { start: 0, end: 4096, entropy: 4.0 }])
+    // Checks the CRC of every chunk.
+    let size_found = match sig_png_parse(png, 0) { .Some(hit) => hit.size, .None => 0 }
+    assert size_found == png.len()
+    let at = find_from(png, 0, b"IDAT") ?? 0
+    let size = get_u32be(png, at - 4) ?? 0
+    let rows = std.compress.deflate.inflate_zlib(png.view_of()[at + 4..at + 4 + size], std.compress.deflate.Options.default())?
+    assert rows.len() == 1024 * 513
+    // Four bits of entropy are halfway: row 522, in the line's color from edge to edge.
+    assert rows[522 * 513 + 1 + 1000 / 4] == 0x55
+    assert rows[518 * 513 + 1 + 1100 / 4] == 0
+}

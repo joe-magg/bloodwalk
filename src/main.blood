@@ -1,31 +1,53 @@
 /// `bloodwalk` command: entropy mode and the main loop (main.rs).
 namespace bloodwalk
 
-/// `-E`: plot the file's entropy and log the blocks.
-priv fn run_entropy(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+/// Where standard input can be opened like a file.
+priv const STDIN_PATH: str = "/dev/stdin"
+
+/// `-E`: calculate the file's entropy, and save the graph (`--png`) or open it in a browser.
+priv fn run_entropy(o: Options, file_name: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Random } {
     if !o.quiet && !emit("Calculating file entropy...") { return no_output(EXIT_PANIC) }
-    let .Some(data) = read_input(o.file_name) else {
-        eemit("error: failed to read ${o.file_name}\n")
+    let .Some(data) = read_input(if o.stdin { STDIN_PATH } else { file_name }) else {
+        eemit("error: failed to read ${file_name}\n")
         return EXIT_PANIC
     }
     defer close_input(move data)
-    let png: str = "${path_basename(o.file_name)}.png"
-    // Like upstream, never overwrite, but do write through a dangling symlink.
-    let taken: bool = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(png))?; true } catch { std.sys.IoError { .. } => false }
-    if taken {
-        eemit("error: cannot create entropy graph ${png}: file exists\n")
+    let blocks = entropy_blocks(data)
+    if blocks.len() == 0 {
+        eemit("error: ${file_name} is empty\n")
         return EXIT_PANIC
     }
-    let blocks: Vec<BlockEntropy> = entropy_blocks(data)
-    if !entropy_png(data.len(), blocks.view_of(), png) {
-        eemit("error: failed to write entropy graph ${png}\n")
-        return EXIT_PANIC
+    let shown = match o.png {
+        .Some(path) => {
+            let saved = write_user_file(path, graph_png(data.len(), blocks))
+            if !saved { eemit("error: failed to write entropy graph ${path}\n") }
+            saved
+        }
+        .None => open_graph(blocks),
     }
-    let log: JsonLog = JsonLog { path: o.log_file.clone() }
-    log.add(entropy_json(png, blocks.view_of()))
+    if !shown { return EXIT_PANIC }
+    let log = JsonLog { path: o.log_file.clone() }
+    log.add(entropy_json(file_name, blocks))
     log.finish()
-    if !o.quiet && !emit("entropy graph saved to: ${png}\n") { return no_output(EXIT_PANIC) }
-    0u8
+    if !o.quiet && !emit("done.\n") { return no_output(EXIT_PANIC) }
+    0
+}
+
+/// Write the graph to a temporary page and have the desktop open it.
+priv fn open_graph(blocks: [BlockEntropy]) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Random } {
+    let folder = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let ids = new_ids(1)
+    if ids.len() == 0 { return false }
+    let page = "${folder}/bloodwalk_${ids[0]}.html"
+    if !write_file_under(folder, "bloodwalk_${ids[0]}.html", graph_html(blocks)) {
+        eemit("error: failed to write ${page}\n")
+        return false
+    }
+    if run_tool(["xdg-open", page.clone()], folder) is .None {
+        eemit("error: failed to run xdg-open, needed to show ${page}; use --png to save the graph instead\n")
+        return false
+    }
+    true
 }
 
 priv fn new_ids(n: u64) -> Vec<str> needs { std.sys.Random } {
@@ -44,9 +66,11 @@ priv fn should_display(hits: [Hit], statuses: [HitExtraction], first: bool, verb
     false
 }
 
-/// What upstream exits with where it gives up by panicking.
+/// What upstream exits with where it gives up,
+priv const EXIT_FAILURE: u8 = 1u8
+/// where it does so by panicking,
 priv const EXIT_PANIC: u8 = 101u8
-/// The same, once it has started on the files.
+/// and where it panics once it has started on the files.
 priv const EXIT_WORKING: u8 = 255u8
 
 /// The run so far. A file is started as soon as it is found, while slower
@@ -134,8 +158,8 @@ priv fn work(state: ScanState, o: Options, jobs: std.sync.Channel<Job>, events: 
 
 /// Analyze `p.files[0]`, and what is found in it, using up to `--threads` workers:
 /// across files when there are many, within each file when there are few.
-/// `input_path` is the real path of that file, which upstream names by its
-/// symlink in the output directory.
+/// `input_path` is where to read that file, which upstream names by its symlink in
+/// the output directory.
 priv fn analyze_all(state: ScanState, o: Options, input_path: str, mut p: Progress) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Random, std.os.Libc, std.tasks.Tasks } {
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new<Job>(0u64)
     defer std.sync.Channel.release(move jobs)
@@ -196,20 +220,21 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
         if !o.quiet && !emit(signature_list_text(width, color)) { return no_output(EXIT_PANIC) }
         return 0u8
     }
-    if o.file_name.len() == 0u64 {
-        let hint: str = if o.include.len() + o.exclude.len() > 0u64 { " (--include/--exclude take every argument that follows; put the file first)" } else { "" }
+    let file_name = if o.stdin { "stdin" } else { o.file_name.clone() }
+    if file_name.len() == 0 {
+        let hint = if o.include.len() + o.exclude.len() > 0 { " (--include/--exclude take every argument that follows; put the file first)" } else { "" }
         eemit("error: No target file name specified! Try --help.${hint}\n")
-        return EXIT_PANIC
+        if o.entropy { return EXIT_PANIC }
     }
-    if o.entropy { return run_entropy(o) }
+    if o.entropy { return run_entropy(o, file_name) }
 
-    let input_path: str = display_file_path(o.file_name)
+    let input_path: str = if file_name.len() > 0 { display_file_path(file_name) } else { "" }
     let top_path: str = input_path.clone()
-    if o.extract {
+    if (o.extract || o.carve) && file_name.len() > 0 {
         let dir: str = display_file_path(o.directory)
         let .Some(base) = init_extraction_directory(dir, input_path) else {
-            eemit("error: failed to initialize extraction directory ${o.directory}: it is not writable or already has results for this file\n")
-            return EXIT_PANIC
+            eemit("error: failed to initialize extraction directory ${o.directory}: it is not writable, or has something else named like this file\n")
+            return EXIT_FAILURE
         }
         top_path = base
     }
@@ -222,15 +247,15 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
     let state: ScanState = scan_state_new(o.include.view_of(), o.exclude.view_of(), o.search_all)
     let progress: Progress = Progress { files: Vec.new<str>(), log: JsonLog { path: o.log_file.clone() }, width: width, color: color }
     progress.order.push(progress.add_file(top_path))
-    analyze_all(state, o, input_path, mut progress)
+    analyze_all(state, o, if o.stdin { STDIN_PATH } else { input_path }, mut progress)
     progress.log.finish()
     if progress.output_lost { return no_output(EXIT_WORKING) }
 
-    if o.extract && std.sys.Env.var("BINWALK_RM_EXTRACTION_SYMLINK") is .Some(_) {
+    if (o.extract || o.carve) && std.sys.Env.var("BINWALK_RM_EXTRACTION_SYMLINK") is .Some(_) {
         try { std.sys.Fs.remove(top_path)? } catch { std.sys.IoError { .. } => eemit("error: failed to remove ${top_path}\n") }
     }
     if !o.quiet {
-        if !emit("${format_stats_line(timer.elapsed_ms(), progress.reported, state.signature_count, state.patterns.len())}\n") { return no_output(EXIT_WORKING) }
+        if !emit("${format_stats_line(timer.elapsed_ms(), progress.reported, state.signature_count, state.pattern_count)}\n") { return no_output(EXIT_WORKING) }
     }
     0u8
 }

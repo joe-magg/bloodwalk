@@ -55,13 +55,15 @@ pub fn extraction_output_dir(base_path: str, offset: u64) -> str {
     "${base_path}.extracted/${hex_upper(offset)}"
 }
 
-/// Create the extraction directory and a symlink `<dir>/<basename>` to the
-/// target, whose path becomes the base for all output. Like upstream, fails
-/// when that name already exists rather than mixing two runs' results.
+/// Create the extraction directory and a symlink `<dir>/<basename>` to the target,
+/// whose path becomes the base for all output. One that an earlier run left there is
+/// replaced. Deviation: upstream keeps it, and then analyzes the file it points to
+/// instead of the one asked for if the two only share a name.
 pub fn init_extraction_directory(extraction_dir: str, target_file: str) -> Option<str> needs { std.sys.Fs } {
-    let base: str = extraction_base_path(extraction_dir, target_file)
+    let base = extraction_base_path(extraction_dir, target_file)
     try {
         std.sys.Fs.make_dir_all(extraction_dir)?
+        if is_link(base) { std.sys.Fs.remove(base)? }
         std.sys.Fs.symlink(target_file, base)?
         .Some(base)
     } catch { std.sys.IoError { .. } => .None }
@@ -117,6 +119,13 @@ pub fn dir_has_any_entry(directory: str) -> bool needs { std.sys.Fs } {
 /// Whether there is anything at `path`, be it a dangling symlink.
 pub fn path_taken(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.stat(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// Remove whatever is at `path`; false if it is still there.
+pub fn clear_path(path: str) -> bool needs { std.sys.Fs } {
+    if !path_taken(path) { return true }
+    if is_link(path) { let _ = try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} } } else { remove_tree_quiet(path) }
+    !path_taken(path)
 }
 
 pub fn remove_tree_quiet(path: str) needs { std.sys.Fs } {

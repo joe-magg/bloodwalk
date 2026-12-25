@@ -1,10 +1,7 @@
 /// JSON logging: port of `src/json.rs` and the serde shapes of
 /// `AnalysisResults`, `SignatureResult` and `ExtractionResult`.
 ///
-/// Deviation: the log is one valid JSON list, replacing any existing file. 3.1.0
-/// opens the file in append mode and then tries to seek back over the closing
-/// bracket, which append mode ignores, so its log is malformed after the second
-/// entry.
+/// Deviation: the log replaces an existing file, to which upstream adds a second list.
 namespace bloodwalk
 
 /// Outcome for one hit. `attempted` is false when it has no extractor or its
@@ -58,7 +55,8 @@ pub fn analysis_json(file_path: str, hits: [Hit], extractions: [HitExtraction], 
 }
 
 /// The log file, written entry by entry, so that a long run does not hold it in
-/// memory and an interrupted one leaves what it had. No path means no log.
+/// memory and an interrupted one leaves what it had. No path means no log, and "-"
+/// standard output.
 pub struct JsonLog {
     path: str
     entries: u64 = 0
@@ -69,7 +67,7 @@ pub struct JsonLog {
 priv fn JsonLog.write(mut log: JsonLog, text: str) needs { std.sys.Fs, std.sys.Stdio } {
     if log.path.len() == 0u64 || log.failed { return }
     let bytes: [u8] = text
-    let ok: bool = if log.entries == 0u64 { write_user_file(log.path, bytes) } else {
+    let ok: bool = if log.path == "-" { emit(text) } else if log.entries == 0u64 { write_user_file(log.path, bytes) } else {
         try {
             let fd: std.os.Fd = std.sys.Fs.open(log.path, std.sys.OpenHow.Append)?
             defer std.sys.Fs.close_quiet(move fd)
@@ -89,5 +87,5 @@ pub fn JsonLog.add(mut log: JsonLog, entry: str) needs { std.sys.Fs, std.sys.Std
 
 /// Close the list.
 pub fn JsonLog.finish(mut log: JsonLog) needs { std.sys.Fs, std.sys.Stdio } {
-    if log.entries > 0u64 { log.write("\n]") }
+    if log.entries > 0u64 { log.write("\n]\n") }
 }

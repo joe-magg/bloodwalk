@@ -32,6 +32,8 @@ pub struct ScanState {
     patterns: Vec<Magic>
     ac: AcState
     signature_count: u64
+    /// Of all allowed signatures, short ones included.
+    pattern_count: u64
 }
 
 /// Port of the signature loading loop in `Binwalk::configure`. Under
@@ -51,7 +53,7 @@ pub fn scan_state_new(include: [str], exclude: [str], search_all: bool) -> ScanS
         }
     }
     let ac: AcState = ac_build(patterns.view_of())
-    ScanState { shorts: shorts, patterns: patterns, ac: ac, signature_count: names.len() }
+    ScanState { shorts: shorts, patterns: patterns, ac: ac, signature_count: names.len(), pattern_count: shorts.len() + patterns.len() }
 }
 
 pub fn scan_input(state: ScanState, input: std.ReadMap) -> Vec<Hit> {
