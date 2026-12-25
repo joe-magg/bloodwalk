@@ -13,10 +13,10 @@ test "all streams count, and a damaged one ends them" {
     let one = xzt_stream()
     let size = one.len()
     let two = xzt_joined([one.clone(), one.clone()])
-    assert parse_vec("xz", two.clone(), 0).value()?.size == 2 * size
+    assert parse_vec("xz", two.clone(), 0).get()?.size == 2 * size
     // Break the data of the second stream, not its header.
     two[size + 30] = two[size + 30] ^ 0xFF
-    let hit = parse_vec("xz", two, 0).value()?
+    let hit = parse_vec("xz", two, 0).get()?
     assert hit.size == size
     assert hit.prefer == "7zip"
     assert hit.description == "XZ compressed data, valid header with malformed data stream, total size: ${size} bytes"
@@ -24,14 +24,14 @@ test "all streams count, and a damaged one ends them" {
 
 test "a stream in the second half of a file is found" {
     let data = xzt_joined([Vec.filled<u8>(5000, 0x41), xzt_stream(), [1, 2, 3]])
-    assert parse_vec("xz", data, 5000).value()?.size == xzt_stream().len()
+    assert parse_vec("xz", data, 5000).get()?.size == xzt_stream().len()
 }
 
 test "a stream cut short anywhere after its header is reported without a size" {
     let whole = xzt_stream()
     for n in 0..whole.len() {
         let hit = parse_vec("xz", whole.view_of()[0..n].to_vec(), 0)
-        if n < 12 { assert hit is .None } else { assert hit.value()?.size == 0 }
+        if n < 12 { assert hit is .None } else { assert hit.get()?.size == 0 }
     }
     assert parse_vec("xz", whole.clone(), whole.len()) is .None
     assert parse_vec("xz", whole, std.u64.MAX) is .None
