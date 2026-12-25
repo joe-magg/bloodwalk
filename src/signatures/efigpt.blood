@@ -12,7 +12,7 @@
 /// Size is the farthest partition ending_lba * 512, clamped to
 /// `data.len() - magic_offset` exactly as Rust does.
 ///
-/// 3.1.0 does not validate the GPT header's header_size, header_crc, my_lba
+/// Binwalk does not validate the GPT header's header_size, header_crc, my_lba
 /// or alternate_lba fields, so neither does this parser.
 namespace bloodwalk
 

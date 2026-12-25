@@ -157,7 +157,7 @@ pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |str, u64| -> O
 }
 
 /// Drop hits that share an offset with, or fall inside, a hit already kept.
-/// Deviation: 3.1.0 orders equal offsets by a random UUID, so its choice
+/// Deviation: upstream orders equal offsets by a random UUID, so its choice
 /// between equal-confidence hits at one offset is arbitrary; ours is stable.
 priv fn resolve_conflicts(sorted: Vec<Hit>, available: u64) -> Vec<Hit> {
     let out: Vec<Hit> = Vec.new<Hit>()

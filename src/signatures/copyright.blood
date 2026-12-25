@@ -1,4 +1,4 @@
-/// Copyright text: port of Binwalk 3.1.0 signatures/copyright.rs. The text runs to
+/// Copyright text: port of Binwalk signatures/copyright.rs. The text runs to
 /// the next NUL or the end of the file, and is rejected if it is not UTF-8 or no
 /// longer than the word "copyright" itself.
 namespace bloodwalk

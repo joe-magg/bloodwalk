@@ -1,7 +1,7 @@
 /// PE (Windows executable): port of binwalk signatures/pe.rs
 /// (+ structures/pe.rs).
 ///
-/// Validation mirrors Binwalk 3.1.0 `parse_pe_header`:
+/// Validation mirrors Binwalk's `parse_pe_header`:
 /// - 64-byte DOS header must fit at the match offset; e_magic is "MZ".
 /// - Reserved DOS fields e_res_1..e_res_4 and e_res_5..e_res_14 must all be
 ///   zero (e_oemid / e_oeminfo are not checked, matching Rust).

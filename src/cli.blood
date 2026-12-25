@@ -2,7 +2,7 @@
 /// conventions they rely on (`-eM`, `-t4`, `--log=F`, `--`, no repeats).
 namespace bloodwalk
 
-pub const VERSION: str = "bloodwalk 0.1.0"
+pub const VERSION: str = "bloodwalk 0.2.0"
 
 pub const HELP: str = r#"Analyzes data for embedded file types
 

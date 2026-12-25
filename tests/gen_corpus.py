@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a differential-test corpus for bloodwalk vs Binwalk 3.1.0.
+"""Generate a differential-test corpus for bloodwalk vs Binwalk.
 
 Outputs to $BW_SAMPLES/corpus (override with argv[1]): tool-generated
 real files plus each embedded at offset 4097 in a pseudo-random blob.

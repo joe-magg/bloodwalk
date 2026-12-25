@@ -1,4 +1,4 @@
-/// `bloodwalk`: a Binwalk v3.1.0 rewrite in Blood — scan a file for embedded
+/// `bloodwalk`: a Binwalk rewrite in Blood — scan a file for embedded
 /// signatures (firmware analysis), with extraction, entropy and carving.
 Package {
     name: "bloodwalk"

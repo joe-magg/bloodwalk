@@ -1,17 +1,29 @@
-# Differences from Binwalk 3.1.0
+# Differences from Binwalk
 
-bloodwalk recognises the same files, takes the same options and returns the same
-exit codes as Binwalk 3.1.0, except for what this table lists.
+bloodwalk 0.2.0 follows Binwalk's development version of August 2026
+([commit 2671397](https://github.com/ReFirmLabs/binwalk/commit/2671397)), which calls
+itself 3.1.1 but was never released. It recognises the same files, takes the same
+options and returns the same exit codes, except for what this table lists.
 
-| | Binwalk 3.1.0 | bloodwalk |
+| | Binwalk | bloodwalk |
 |---|---|---|
 | Order of results | can change from run to run | always the same |
 | Two equally good matches in one place | picks one at random | always picks the same one |
 | Recursive extraction (`-M`) | can miss some files | reports everything |
-| JSON log | invalid with more than one file; added to if it already exists, also giving invalid JSON | always valid; replaced if it already exists |
+| JSON log that already exists | is added to, which gives invalid JSON | is replaced |
 | Some damaged files | runs forever or crashes | skips or rejects them |
 | A header that claims an impossibly large size | hides everything after it | is skipped |
-| Entropy graph (`-E`) | has a title and axis labels; values rounded to whole numbers | has no text; exact values |
+| XZ data, and ZIP files without a directory, in the second half of a file | can be missed or cut short | are found |
+| A symbolic link where the link to the input file should go | is kept, so another file may be scanned | is replaced |
 | File cut short while being scanned | unaffected, because it works on a copy in memory | crashes, because large files are not loaded into memory |
 
-Binwalk 3.1.0 (October 2024) is Binwalk's latest release; some of these are already fixed in its unreleased code.
+## Coming from Binwalk 3.1.0 or bloodwalk 0.1.0
+
+Binwalk's development version is different, and bloodwalk with it:
+
+- The output directory is set with `-d` instead of `-C`.
+- `-E` opens the graph in your browser, which loads the drawing code from the internet.
+  `-E --png FILE` saves an image instead, and needs neither.
+- `-c` saves every part of a file, recognised or not, and `-s` reads from standard input.
+- There are 26 more signatures, and encrypted D-Link firmware is decrypted.
+- Some formats are extracted with other programs than before: see `bloodwalk -L`.

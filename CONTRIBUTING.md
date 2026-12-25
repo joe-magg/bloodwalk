@@ -1,9 +1,10 @@
 # Working on bloodwalk
 
-bloodwalk aims to give the same results as Binwalk 3.1.0. A bug report is most
+bloodwalk aims to give the same results as Binwalk's development version, at
+commit 2671397. A bug report is most
 useful with the file, or a small part of it, and what each program prints. A new
-signature or option that Binwalk 3.1.0 lacks would break that aim, so it has to
-wait until a Binwalk release has it.
+signature or option that Binwalk lacks would break that aim, so it has to wait until
+Binwalk has it.
 
 ## Building
 
@@ -29,7 +30,7 @@ takes about 10% more instructions.
 
     blood check .
     blood test .
-    tests/t zip        # the formats you changed, compared with Binwalk 3.1.0
+    tests/t zip        # the formats you changed, compared with Binwalk
 
 `tests/README.md` lists what these need.
 
@@ -51,15 +52,13 @@ priv const FOOBAR_MAGIC: [u8; 4] = b"FoBr"
 priv const FOOBAR_HEADER_SIZE: u64 = 8
 
 pub fn sig_foobar_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("foobar", FOOBAR_MAGIC.to_vec()))
-    t
+    [mk_magic("foobar", FOOBAR_MAGIC.to_vec())]
 }
 
 pub fn sig_foobar_parse(data: [u8], off: u64) -> Option<Hit> {
-    let .Some(data_size) = get_u32le(data, off + 4u64) else { return .None }
-    let size: u64 = FOOBAR_HEADER_SIZE + data_size
-    if data_size == 0u64 || !has_bytes(data, off, size) { return .None }
+    let data_size = get_u32le(data, off + 4)?
+    let size = FOOBAR_HEADER_SIZE + data_size
+    if data_size == 0 || !has_bytes(data, off, size) { return .None }
     .Some(Hit {
         name: "foobar",
         offset: off,
@@ -72,9 +71,8 @@ pub fn sig_foobar_parse(data: [u8], off: u64) -> Option<Hit> {
 
 Then register it:
 
-- `src/scan.blood`: add it to `magic_table`, in the same place as in Binwalk's
-  `magic.rs`, and to `parse_sig`.
-- `src/signature_list.blood`: add it to `signature_list_entries`, for `-L`.
+- `src/registry.blood`: add it to the list of signatures, in the same place as in
+  Binwalk's `magic.rs`, and to the functions that return its magic bytes and parse it.
 - `tests/formats.toml`: name its samples. A script in `tests/samples/` should
   generate some, including damaged ones that must be rejected.
 - `tests/foobar_tests.blood`: its unit tests.
@@ -110,8 +108,8 @@ Otherwise write one in `src/extractors/foobar.blood`:
 namespace bloodwalk
 
 pub fn ext_foobar(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let .Some(hit) = sig_foobar_parse(input.view_of(), off) else { return extr_result(false, 0u64) }
-    let ok: bool = carve_input(outdir, "foobar.bin", input, off + FOOBAR_HEADER_SIZE, hit.size - FOOBAR_HEADER_SIZE)
+    let .Some(hit) = sig_foobar_parse(input.view_of(), off) else { return extr_result(false, 0) }
+    let ok = carve_input(outdir, "foobar.bin", input, off + FOOBAR_HEADER_SIZE, hit.size - FOOBAR_HEADER_SIZE)
     extr_result(ok, hit.size)
 }
 ```
