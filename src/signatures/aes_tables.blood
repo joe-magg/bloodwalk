@@ -1,18 +1,76 @@
-/// aes_tables: not written yet.
+/// aes_tables: port of binwalk signatures/aes.rs. The first bytes of the tables that
+/// fast AES implementations contain; upstream matches nothing beyond them.
 namespace bloodwalk
 
-pub fn sig_aes_forward_table_magics() -> Vec<Magic> { [] }
+/// The first entries of a T-table: each S-box value times four coefficients.
+priv fn aes_t_table(sbox: [u8; 256], by: [u8; 4]) -> [u8; 16] {
+    let t = [0u8; 16]
+    for i in 0u64..16 { t[i] = aes_gf_mul(sbox[i / 4], by[i % 4]) }
+    t
+}
 
-pub fn sig_aes_forward_table_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+priv const AES_RCON_BYTES: [u8; 10] = b"\x01\x02\x04\x08\x10\x20\x40\x80\x1b\x36"
 
-pub fn sig_aes_reverse_table_magics() -> Vec<Magic> { [] }
+/// The same as little-endian words.
+priv fn aes_rcon_words() -> [u8; 40] {
+    let t = [0u8; 40]
+    for i in 0u64..10 { t[i * 4] = AES_RCON_BYTES[i] }
+    t
+}
 
-pub fn sig_aes_reverse_table_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+priv fn aes_sbox_times(by: u8) -> [u8; 16] {
+    let t = [0u8; 16]
+    for i in 0u64..16 { t[i] = aes_gf_mul(AES_SBOX[i], by) }
+    t
+}
 
-pub fn sig_aes_rcon_magics() -> Vec<Magic> { [] }
+priv fn aes_times(by: u8) -> [u8; 24] {
+    let t = [0u8; 24]
+    for i in 0u64..24 { t[i] = aes_gf_mul(i.to_u8(), by) }
+    t
+}
 
-pub fn sig_aes_rcon_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+priv const AES_FORWARD: [u8; 16] = aes_t_table(AES_SBOX, [2, 1, 1, 3])
+priv const AES_REVERSE: [u8; 16] = aes_t_table(AES_INV_SBOX, [14, 9, 13, 11])
+priv const AES_RCON_WORDS: [u8; 40] = aes_rcon_words()
+priv const AES_SBOX_TIMES: [[u8; 16]; 2] = [aes_sbox_times(3), aes_sbox_times(2)]
+priv const AES_TIMES: [[u8; 24]; 6] = [aes_times(2), aes_times(3), aes_times(9), aes_times(11), aes_times(13), aes_times(14)]
 
-pub fn sig_aes_acceleration_table_magics() -> Vec<Magic> { [] }
+pub fn sig_aes_forward_table_magics() -> Vec<Magic> { [mk_magic("aes_forward_table", AES_FORWARD.to_vec())] }
 
-pub fn sig_aes_acceleration_table_parse(data: [u8], off: u64) -> Option<Hit> { .None }
+pub fn sig_aes_reverse_table_magics() -> Vec<Magic> { [mk_magic("aes_reverse_table", AES_REVERSE.to_vec())] }
+
+pub fn sig_aes_rcon_magics() -> Vec<Magic> {
+    [mk_magic("aes_rcon", AES_RCON_BYTES.to_vec()), mk_magic("aes_rcon", AES_RCON_WORDS.to_vec())]
+}
+
+pub fn sig_aes_acceleration_table_magics() -> Vec<Magic> {
+    let magics: Vec<Magic> = []
+    for t in AES_SBOX_TIMES { magics.push(mk_magic("aes_acceleration_table", t.to_vec())) }
+    for t in AES_TIMES { magics.push(mk_magic("aes_acceleration_table", t.to_vec())) }
+    magics
+}
+
+priv fn aes_table_hit(name: str, description: str, off: u64) -> Option<Hit> {
+    .Some(Hit { name: name.clone(), offset: off, size: 0, description: description.clone(), confidence: CONF_LOW })
+}
+
+pub fn sig_aes_forward_table_parse(data: [u8], off: u64) -> Option<Hit> {
+    if !starts_with(data, off, AES_FORWARD) { return .None }
+    aes_table_hit("aes_forward_table", "AES Forward Table", off)
+}
+
+pub fn sig_aes_reverse_table_parse(data: [u8], off: u64) -> Option<Hit> {
+    if !starts_with(data, off, AES_REVERSE) { return .None }
+    aes_table_hit("aes_reverse_table", "AES Reverse Table", off)
+}
+
+pub fn sig_aes_rcon_parse(data: [u8], off: u64) -> Option<Hit> {
+    if !starts_with(data, off, AES_RCON_BYTES) && !starts_with(data, off, AES_RCON_WORDS) { return .None }
+    aes_table_hit("aes_rcon", "AES RCON", off)
+}
+
+pub fn sig_aes_acceleration_table_parse(data: [u8], off: u64) -> Option<Hit> {
+    if !sig_aes_acceleration_table_magics().any({ m => starts_with(data, off, m.pat) }) { return .None }
+    aes_table_hit("aes_acceleration_table", "AES Acceleration Table", off)
+}

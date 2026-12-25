@@ -1,6 +1,11 @@
-/// dpapi: not written yet.
+/// dpapi: port of binwalk signatures/dpapi.rs (+ structures/dpapi.rs).
+/// The header parser rejects every candidate, so only the magic is kept.
 namespace bloodwalk
 
-pub fn sig_dpapi_magics() -> Vec<Magic> { [] }
+pub fn sig_dpapi_magics() -> Vec<Magic> {
+    [
+        mk_short_magic("dpapi", b"\x01\x00\x00\x00\xD0\x8c\x9d\xdf\x01\x15\xd1\x11\x8c\x7a\x00\xc0\x4f\xc2\x97\xeb", 0u64),
+    ]
+}
 
 pub fn sig_dpapi_parse(data: [u8], off: u64) -> Option<Hit> { .None }

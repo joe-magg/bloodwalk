@@ -15,6 +15,8 @@ pub struct DfResult {
     /// Writing the output failed, which says nothing about the stream.
     write_failed: bool = false
     adler: u32 = 0
+    /// The input ended before the stream did.
+    truncated: bool = false
 }
 
 /// Input is loaded ahead into `buf`, whose low `live` bits are unread. Bits
@@ -50,8 +52,6 @@ priv struct DfState {
     dist: [u32; 768]
     /// The input ended before the stream did, which upstream takes for its end.
     truncated: bool = false
-    /// Of the output so far, if wanted.
-    adler: Option<u32> = .None
 }
 
 priv const DF_WINDOW: u64 = 32768
@@ -458,8 +458,8 @@ priv fn df_new() -> DfState {
 }
 
 /// Decode until a piece of output is full, the stream ends, or it proves bad.
-priv fn df_piece(mut st: DfState, input: std.ReadMap, start: u64) -> DfStep {
-    let data: [u8] = input.view_of()[start..]
+priv fn df_piece(mut st: DfState, input: std.ReadMap, start: u64, end: u64) -> DfStep {
+    let data: [u8] = input.view_of()[start..end]
     while true {
         // Here rather than once per piece, as blocks can be empty.
         release_behind(input, mut st.released, st.br.at)
@@ -495,50 +495,37 @@ priv fn df_next_piece(mut st: DfState) {
     st.out_pos = DF_WINDOW
 }
 
-/// `df_piece`, keeping count of the checksum.
-priv fn df_next(mut st: DfState, input: std.ReadMap, start: u64) -> DfStep {
-    let step = df_piece(mut st, input, start)
-    if st.adler is .Some(sum) { st.adler = .Some(std.compress.deflate.adler32_from(sum, st.out.view_of()[DF_WINDOW..st.out_pos])) }
-    step
-}
-
-priv fn df_end(st: DfState, available: u64) -> DfResult {
-    // Whole bytes that were loaded ahead do not belong to the stream.
-    let consumed = if st.truncated { available } else { st.br.at - st.br.live / 8 }
-    DfResult { ok: true, consumed: consumed, out_len: st.total_len + (st.out_pos - DF_WINDOW), adler: st.adler ?? 0 }
-}
-
-/// Decode one raw RFC 1951 stream at `start`, counting its output, and with `checksum`
-/// also computing its Adler-32.
-pub fn deflate_inflate(input: std.ReadMap, start: u64, checksum: bool = false) -> DfResult {
-    let fail = DfResult { ok: false, consumed: 0, out_len: 0 }
-    if start > input.len() { return fail }
+/// Decode one raw RFC 1951 stream in `input[start..end]`, passing its output on in pieces
+/// until `piece` returns false. With `checksum` also computes the output's Adler-32.
+pub fn deflate_pieces(input: std.ReadMap, start: u64, end: u64, checksum: bool, piece: |[u8]| -> bool from { piece }) -> DfResult {
+    let r = DfResult { ok: false, consumed: 0, out_len: 0 }
+    if start > end || end > input.len() { return r }
     let st = df_new()
-    if checksum { st.adler = .Some(1) }
+    let sum: u32 = 1
     loop {
-        match df_next(mut st, input, start) {
-            .StreamEnd => return df_end(st, input.len() - start),
-            .PieceFull => df_next_piece(mut st),
-            _ => return fail,
+        let step = df_piece(mut st, input, start, end)
+        if step == DfStep.Bad { return r }
+        let out = st.out.view_of()[DF_WINDOW..st.out_pos]
+        if checksum { sum = std.compress.deflate.adler32_from(sum, out) }
+        if out.len() > 0 && !piece(out) {
+            r.write_failed = true
+            return r
         }
-    }
-}
-
-/// Decode one stream into `outdir/decompressed.bin`. Short streams that turn out
-/// invalid write nothing; longer ones leave what was decoded so far.
-pub fn deflate_inflate_stream(input: std.ReadMap, start: u64, outdir: str, checksum: bool = false) -> DfResult needs { std.sys.Fs } {
-    let fail = DfResult { ok: false, consumed: 0, out_len: 0 }
-    if start > input.len() { return fail }
-    let st = df_new()
-    if checksum { st.adler = .Some(1) }
-    loop {
-        let step = df_next(mut st, input, start)
-        if step == DfStep.Bad { return fail }
-        if st.out_pos > DF_WINDOW && !append_file_under(outdir, "decompressed.bin", st.out.view_of()[DF_WINDOW..st.out_pos]) {
-            fail.write_failed = true
-            return fail
-        }
-        if step == DfStep.StreamEnd { return df_end(st, input.len() - start) }
+        if step == DfStep.StreamEnd { break }
         df_next_piece(mut st)
     }
+    // Whole bytes that were loaded ahead do not belong to the stream.
+    let consumed = if st.truncated { end - start } else { st.br.at - st.br.live / 8 }
+    DfResult { ok: true, consumed: consumed, out_len: st.total_len + (st.out_pos - DF_WINDOW), adler: sum, truncated: st.truncated }
+}
+
+/// Decode the stream at `start`, only counting its output.
+pub fn deflate_inflate(input: std.ReadMap, start: u64, checksum: bool = false) -> DfResult {
+    deflate_pieces(input, start, input.len(), checksum, { _p => true })
+}
+
+/// Decode the stream at `start` into `outdir/decompressed.bin`. Short streams that turn
+/// out invalid write nothing; longer ones leave what was decoded so far.
+pub fn deflate_inflate_stream(input: std.ReadMap, start: u64, outdir: str, checksum: bool = false) -> DfResult needs { std.sys.Fs } {
+    deflate_pieces(input, start, input.len(), checksum, { p => append_file_under(outdir, "decompressed.bin", p) })
 }

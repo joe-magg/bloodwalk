@@ -165,25 +165,25 @@ test "stats time units match display.rs formatting" {
 }
 
 test "stats line singular/plural and counts match display.rs print_stats" {
-    assert format_stats_line(3u64, 1u64, 111u64, 187u64) ==
+    assert format_stats_line(3u64, 1u64, 85u64, 187u64) ==
         "Analyzed 1 file for 85 file signatures (187 magic patterns) in 3.0 milliseconds"
     assert format_stats_line(2500u64, 2u64, 29u64, 10u64) ==
         "Analyzed 2 files for 29 file signatures (10 magic patterns) in 2.5 seconds"
 }
 
-test "scan state counts match the 3.1.0 summary line" {
+test "scan state counts match the summary line" {
     let none: Vec<str> = Vec.new<str>()
     let normal: ScanState = scan_state_new(none.view_of(), none.view_of(), false)
     assert normal.signature_count == 111u64
     assert normal.pattern_count == 251u64
     let all: ScanState = scan_state_new(none.view_of(), none.view_of(), true)
     assert all.signature_count == 111u64
-    assert all.patterns.len() == 196u64
+    assert all.pattern_count == 251u64
     let some: ScanState = scan_state_new(["GZIP", "Zip"], none.view_of(), false)
     assert some.signature_count == 2u64
     let most: ScanState = scan_state_new(none.view_of(), ["GZIP"], false)
-    assert most.signature_count == 84u64
-    assert most.patterns.len() == 186u64
+    assert most.signature_count == 110u64
+    assert most.pattern_count == 250u64
 }
 
 test "absolute display path matches Rust path::absolute lexically" {

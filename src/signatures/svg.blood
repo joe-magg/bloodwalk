@@ -1,4 +1,4 @@
-/// svg: port of binwalk 3.1.0 signatures/svg.rs (+ structures/svg.rs).
+/// svg: port of binwalk signatures/svg.rs (+ structures/svg.rs).
 ///
 /// Walks the "<svg " and "</svg>" tags from the match on, each up to its first
 /// '>', until every open one is closed. Exactly one, the head, must name the SVG

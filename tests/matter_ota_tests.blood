@@ -1,0 +1,144 @@
+/// Tests for signatures/matter_ota.blood
+namespace bloodwalk
+
+priv fn mtt_u8(mut v: Vec<u8>, x: u64) { v.push((x & 255u64).to_u8()) }
+
+priv fn mtt_u16(mut v: Vec<u8>, x: u64) {
+    mtt_u8(mut v, x)
+    mtt_u8(mut v, x >> 8u64)
+}
+
+priv fn mtt_u32(mut v: Vec<u8>, x: u64) {
+    mtt_u16(mut v, x)
+    mtt_u16(mut v, x >> 16u64)
+}
+
+priv fn mtt_u64(mut v: Vec<u8>, x: u64) {
+    mtt_u32(mut v, x)
+    mtt_u32(mut v, x >> 32u64)
+}
+
+priv fn mtt_build(tlv: [u8], total: u64, header_size: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    for b in b"\x1e\xf1\xee\x1b" { v.push(b) }
+    mtt_u64(mut v, total)
+    mtt_u32(mut v, header_size)
+    for b in tlv { v.push(b) }
+    v
+}
+
+/// VendorID u16=0x1234, ProductID u16=0x1234, SoftwareVersionString "1.2",
+/// PayloadSize u32=2, ImageDigestType u8=1, ImageDigest 02 bytes 03 04.
+priv fn mtt_basic_tlv() -> Vec<u8> {
+    let t: Vec<u8> = Vec.new<u8>()
+    for b in b"\x25\x00\x34\x12" { t.push(b) }
+    for b in b"\x25\x01\x34\x12" { t.push(b) }
+    for b in b"\x2c\x03\x03" { t.push(b) }
+    for b in b"1.2" { t.push(b) }
+    for b in b"\x26\x04\x02\x00\x00\x00" { t.push(b) }
+    for b in b"\x24\x08\x01" { t.push(b) }
+    for b in b"\x30\x09\x02\x03\x04" { t.push(b) }
+    t
+}
+
+test "matter ota parses minimal and full headers" {
+    let min: Vec<u8> = mtt_build(b"", 16u64, 0u64)
+    let .Some(h) = parse_slice("matter_ota", min.view_of(), 0u64) else {
+        assert false
+        return
+    }
+    assert h.name == "matter_ota"
+    assert h.size == 0u64
+    assert h.confidence == CONF_HIGH
+    assert h.description == "Matter OTA firmware, total size: 16 bytes, tlv header size: 0 bytes, vendor id: 0x0, product id: 0x0, version: , payload size: 0 bytes, digest type: 0, payload digest: "
+
+    let tlv: Vec<u8> = mtt_basic_tlv()
+    let total: u64 = 16u64 + tlv.len() + 2u64
+    let full: Vec<u8> = mtt_build(tlv.view_of(), total, tlv.len())
+    let .Some(hf) = parse_slice("matter_ota", full.view_of(), 0u64) else {
+        assert false
+        return
+    }
+    assert hf.size == tlv.len()
+    assert std.text.contains(hf.description, "vendor id: 0x1234")
+    assert std.text.contains(hf.description, "product id: 0x1234")
+    assert std.text.contains(hf.description, "version: 1.2")
+    assert std.text.contains(hf.description, "payload size: 2 bytes")
+    assert std.text.contains(hf.description, "digest type: 1")
+    assert std.text.contains(hf.description, "payload digest: 0304")
+}
+
+test "matter ota duplicate tags, string NULs and wrapping sizes" {
+    let dup: Vec<u8> = Vec.new<u8>()
+    for b in b"\x24\x00\x01\x25\x00\xef\xbe" { dup.push(b) }
+    let buf: Vec<u8> = mtt_build(dup.view_of(), 16u64 + dup.len(), dup.len())
+    let .Some(h) = parse_slice("matter_ota", buf.view_of(), 0u64) else {
+        assert false
+        return
+    }
+    assert std.text.contains(h.description, "vendor id: 0xbeef")
+
+    let nul: Vec<u8> = Vec.new<u8>()
+    for b in b"\x2c\x03\x06" { nul.push(b) }
+    for b in b"1.2\x00xx" { nul.push(b) }
+    let bn: Vec<u8> = mtt_build(nul.view_of(), 16u64 + nul.len(), nul.len())
+    let .Some(hn) = parse_slice("matter_ota", bn.view_of(), 0u64) else {
+        assert false
+        return
+    }
+    assert std.text.contains(hn.description, "version: 1.2, payload")
+
+    // payload_size + 16 + header_size wraps to total_size 0.
+    let wrap: Vec<u8> = Vec.new<u8>()
+    for b in b"\x27\x04" { wrap.push(b) }
+    mtt_u64(mut wrap, 18446744073709551590u64)
+    assert wrap.len() == 10u64
+    let bw: Vec<u8> = mtt_build(wrap.view_of(), 0u64, 10u64)
+    let .Some(hw) = parse_slice("matter_ota", bw.view_of(), 0u64) else {
+        assert false
+        return
+    }
+    assert std.text.contains(hw.description, "total size: 0 bytes")
+    assert std.text.contains(hw.description, "payload size: 18446744073709551590 bytes")
+}
+
+test "matter ota rejects malformed TLV and size mismatches" {
+    assert parse_slice("matter_ota", mtt_build(b"\x00", 17u64, 1u64).view_of(), 0u64) is .None
+    assert parse_slice("matter_ota", mtt_build(b"\x40\x00", 18u64, 2u64).view_of(), 0u64) is .None
+    assert parse_slice("matter_ota", mtt_build(b"\x24\x0a\x00", 19u64, 3u64).view_of(), 0u64) is .None
+    assert parse_slice("matter_ota", mtt_build(b"\x27\x00\x01\x02\x03", 21u64, 5u64).view_of(), 0u64) is .None
+    assert parse_slice("matter_ota", mtt_build(b"\x2c\x03\x05ab", 22u64, 5u64).view_of(), 0u64) is .None
+    assert parse_slice("matter_ota", mtt_build(b"\x30\x09\x04abc", 23u64, 5u64).view_of(), 0u64) is .None
+    // Size mismatch: TLV says payload 2, total says 16+len+3.
+    let tlv: Vec<u8> = mtt_basic_tlv()
+    let bad_total: Vec<u8> = mtt_build(tlv.view_of(), 16u64 + tlv.len() + 3u64, tlv.len())
+    assert parse_slice("matter_ota", bad_total.view_of(), 0u64) is .None
+    // Header extends past EOF.
+    assert parse_slice("matter_ota", mtt_build(b"\x00\x00", 18u64, 4u64).view_of()[0u64..18u64], 0u64) is .None
+    // Bad magic.
+    let bad_magic: Vec<u8> = mtt_build(b"", 16u64, 0u64)
+    bad_magic[0] = 0u8
+    assert parse_slice("matter_ota", bad_magic.view_of(), 0u64) is .None
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert parse_slice("matter_ota", empty.view_of(), 0u64) is .None
+    assert parse_slice("matter_ota", mtt_build(b"", 16u64, 0u64).view_of(), 18446744073709551615u64) is .None
+}
+
+test "matter ota prefix truncations never trap" {
+    let tlv: Vec<u8> = mtt_basic_tlv()
+    let full: Vec<u8> = mtt_build(tlv.view_of(), 16u64 + tlv.len() + 2u64, tlv.len())
+    let n: u64 = 0u64
+    while n <= full.len() {
+        let p: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < n { p.push(full[i]); i = i + 1u64 }
+        let r: Option<Hit> = parse_slice("matter_ota", p.view_of(), 0u64)
+        if n == full.len() {
+            assert r is .Some(_)
+        } else {
+            assert r is .None
+        }
+        n = n + 1u64
+    }
+    assert n == full.len() + 1u64
+}

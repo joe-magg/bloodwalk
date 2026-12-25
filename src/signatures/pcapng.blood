@@ -1,4 +1,4 @@
-/// pcapng: port of binwalk 3.1.0 signatures/pcap.rs (+ structures/pcap.rs and the
+/// pcapng: port of binwalk signatures/pcap.rs (+ structures/pcap.rs and the
 /// dry run of extractors/pcap.rs). A section header block, which also tells the
 /// byte order, and at least one more block; each repeats its size at its end.
 namespace bloodwalk

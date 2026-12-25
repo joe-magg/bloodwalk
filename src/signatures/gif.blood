@@ -1,4 +1,4 @@
-/// GIF: port of binwalk 3.1.0 signatures/gif.rs, structures/gif.rs and the
+/// GIF: port of binwalk signatures/gif.rs, structures/gif.rs and the
 /// validation path of extractors/gif.rs (extract_gif_image dry-run).
 /// Validates the logical screen descriptor and optional global color table,
 /// walks image descriptors/extensions/sub-blocks to the trailer (0x3B) to

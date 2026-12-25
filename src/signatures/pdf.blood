@@ -1,4 +1,4 @@
-/// PDF: port of binwalk 3.1.0 signatures/pdf.rs. After the version digit, only
+/// PDF: port of binwalk signatures/pdf.rs. After the version digit, only
 /// line ends may come before the '%' of the next comment, within 16 bytes.
 namespace bloodwalk
 

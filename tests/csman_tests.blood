@@ -1,0 +1,292 @@
+/// Tests for signatures/csman.blood and extractors/csman.blood
+namespace bloodwalk
+
+priv fn cmt_u16(mut v: Vec<u8>, x: u64, little: bool) {
+    if little {
+        v.push((x & 255u64).to_u8())
+        v.push(((x >> 8u64) & 255u64).to_u8())
+    } else {
+        v.push(((x >> 8u64) & 255u64).to_u8())
+        v.push((x & 255u64).to_u8())
+    }
+}
+
+priv fn cmt_u32(mut v: Vec<u8>, x: u64, little: bool) {
+    cmt_u16(mut v, if little { x & 0xFFFFu64 } else { x >> 16u64 }, little)
+    cmt_u16(mut v, if little { x >> 16u64 } else { x & 0xFFFFu64 }, little)
+}
+
+priv fn cmt_entry(mut v: Vec<u8>, key: u64, little: bool, val: [u8]) {
+    cmt_u32(mut v, key, little)
+    cmt_u16(mut v, val.len(), little)
+    for b in val { v.push(b) }
+}
+
+priv fn cmt_eof(mut v: Vec<u8>) {
+    v.push(0u8)
+    v.push(0u8)
+    v.push(0u8)
+    v.push(0u8)
+}
+
+priv fn cmt_header(little: bool, compressed_size: u64, decompressed_size: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    if little {
+        v.push(0x43u8) // "CS"
+        v.push(0x53u8)
+    } else {
+        v.push(0x53u8) // "SC"
+        v.push(0x43u8)
+    }
+    cmt_u16(mut v, 0u64, little)
+    cmt_u32(mut v, compressed_size, little)
+    cmt_u32(mut v, 0u64, little)
+    cmt_u32(mut v, decompressed_size, little)
+    v
+}
+
+priv fn cmt_raw(little: bool, entries: [u8]) -> Vec<u8> {
+    let v: Vec<u8> = cmt_header(little, entries.len(), entries.len())
+    for b in entries { v.push(b) }
+    v
+}
+
+/// A raw DEFLATE stored block in a two-byte zlib-looking prefix.
+priv fn cmt_compressed(entries: [u8]) -> Vec<u8> {
+    let s: Vec<u8> = Vec.new<u8>()
+    s.push(0x78u8)
+    s.push(0x00u8)
+    s.push(0x01u8)
+    let n: u64 = entries.len()
+    cmt_u16(mut s, n, true)
+    cmt_u16(mut s, n ^ 0xFFFFu64, true)
+    for b in entries { s.push(b) }
+    let v: Vec<u8> = cmt_header(true, s.len(), s.len() + 1u64)
+    for b in s.view_of() { v.push(b) }
+    v
+}
+
+
+/// Multi-block raw DEFLATE stored stream for output longer than 128 KiB.
+priv fn cmt_big_compressed(entries: [u8]) -> Vec<u8> {
+    let s: Vec<u8> = Vec.new<u8>()
+    s.push(0x78u8)
+    s.push(0x00u8)
+    let at: u64 = 0u64
+    let total: u64 = entries.len()
+    while at < total {
+        let n: u64 = if total - at > 65535u64 { 65535u64 } else { total - at }
+        let last: bool = at + n >= total
+        s.push(if last { 0x01u8 } else { 0x00u8 })
+        cmt_u16(mut s, n, true)
+        cmt_u16(mut s, n ^ 0xFFFFu64, true)
+        let i: u64 = 0u64
+        while i < n { s.push(entries[at + i]); i = i + 1u64 }
+        at = at + n
+    }
+    let v: Vec<u8> = cmt_header(true, s.len(), s.len() + 1u64)
+    for b in s.view_of() { v.push(b) }
+    v
+}
+
+priv fn cmt_le_entries() -> Vec<u8> {
+    let e: Vec<u8> = Vec.new<u8>()
+    cmt_entry(mut e, 0x12345678u64, true, b"test")
+    cmt_entry(mut e, 0x0Au64, true, b"hello")
+    cmt_entry(mut e, 0xFFFFFFFFu64, true, b"")
+    cmt_eof(mut e)
+    e
+}
+
+test "csman parses little and big endian raw entries" {
+    let le: Vec<u8> = cmt_le_entries()
+    let full: Vec<u8> = cmt_raw(true, le.view_of())
+    let .Some(h) = parse_slice("csman", full.view_of(), 0u64) else {
+        assert false
+        return
+    }
+    assert h.name == "csman"
+    assert h.size == full.len()
+    assert h.confidence == CONF_HIGH
+    assert h.description == "CSman DAT file, total size: ${full.len()} bytes"
+
+    let be: Vec<u8> = Vec.new<u8>()
+    cmt_entry(mut be, 0x12345678u64, false, b"test")
+    cmt_entry(mut be, 0x0Au64, false, b"hi")
+    cmt_eof(mut be)
+    let bf: Vec<u8> = cmt_raw(false, be.view_of())
+    assert parse_slice("csman", bf.view_of(), 0u64) is .Some(_)
+}
+
+test "csman EOF forms, empty entry and compressed stored block" {
+    // Five-byte EOF: four NULs and one ignored byte.
+    let e5: Vec<u8> = Vec.new<u8>()
+    cmt_entry(mut e5, 1u64, true, b"x")
+    cmt_eof(mut e5)
+    e5.push(0x7Fu8)
+    let f5: Vec<u8> = cmt_raw(true, e5.view_of())
+    assert parse_slice("csman", f5.view_of(), 0u64) is .Some(_)
+
+    // Ten NUL bytes: one zero-key zero-size entry then EOF.
+    let z: Vec<u8> = Vec.zeroed_u8(10u64)
+    let fz: Vec<u8> = cmt_raw(true, z.view_of())
+    let .Some(hz) = parse_slice("csman", fz.view_of(), 0u64) else {
+        assert false
+        return
+    }
+    assert hz.size == 26u64
+
+    // Compressed stored block (header data_size counts the two-byte prefix).
+    let ce: Vec<u8> = Vec.new<u8>()
+    cmt_entry(mut ce, 0x0Au64, true, b"hello")
+    cmt_eof(mut ce)
+    let cf: Vec<u8> = cmt_compressed(ce.view_of())
+    let .Some(hc) = parse_slice("csman", cf.view_of(), 0u64) else {
+        assert false
+        return
+    }
+    assert hc.size == cf.len()
+    assert hc.name == "csman"
+}
+
+test "csman rejects malformed headers and entries" {
+    let le: Vec<u8> = cmt_le_entries()
+    // Missing EOF: drop the four trailing zero bytes.
+    let no_eof: Vec<u8> = cmt_raw(true, le.view_of()[0u64..le.len() - 4u64])
+    assert parse_slice("csman", no_eof.view_of(), 0u64) is .None
+
+    // Six NUL bytes are parsed as a zero-size entry, not EOF.
+    let e6: Vec<u8> = Vec.new<u8>()
+    cmt_entry(mut e6, 1u64, true, b"ab")
+    let six: Vec<u8> = Vec.zeroed_u8(6u64)
+    for b in six { e6.push(b) }
+    let f6: Vec<u8> = cmt_raw(true, e6.view_of())
+    assert parse_slice("csman", f6.view_of(), 0u64) is .None
+
+    // Entry claims five value bytes but only two follow.
+    let tv: Vec<u8> = Vec.new<u8>()
+    cmt_u32(mut tv, 3u64, true)
+    cmt_u16(mut tv, 5u64, true)
+    tv.push(0x61u8)
+    tv.push(0x62u8)
+    let ftv: Vec<u8> = cmt_raw(true, tv.view_of())
+    assert parse_slice("csman", ftv.view_of(), 0u64) is .None
+
+    // Claims a huge entry block in a short file.
+    let huge: Vec<u8> = cmt_header(true, 0xFFFFFFFFu64, 0xFFFFFFFFu64)
+    huge.push(0u8)
+    assert parse_slice("csman", huge.view_of(), 0u64) is .None
+    let huge_c: Vec<u8> = cmt_header(true, 0xFFFFFFFFu64, 0xFFFFFFFEu64)
+    huge_c.push(0x78u8)
+    assert parse_slice("csman", huge_c.view_of(), 0u64) is .None
+
+    // Compressed magic must start with 0x78; one-byte compressed block fails.
+    let bad_magic: Vec<u8> = cmt_header(true, 8u64, 9u64)
+    bad_magic.push(0x79u8)
+    for _i in 0u64..7u64 { bad_magic.push(0u8) }
+    assert parse_slice("csman", bad_magic.view_of(), 0u64) is .None
+    let tiny: Vec<u8> = cmt_header(true, 1u64, 2u64)
+    tiny.push(0x78u8)
+    assert parse_slice("csman", tiny.view_of(), 0u64) is .None
+
+    assert parse_slice("csman", le.view_of(), 0u64) is .None
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert parse_slice("csman", empty.view_of(), 0u64) is .None
+    let junk: Vec<u8> = b"XXgarbage".to_vec()
+    assert parse_slice("csman", junk.view_of(), 0u64) is .None
+}
+
+test "csman prefix truncations and huge offsets never trap" {
+    let le: Vec<u8> = cmt_le_entries()
+    let full: Vec<u8> = cmt_raw(true, le.view_of())
+    let n: u64 = 0u64
+    while n <= full.len() {
+        let p: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < n { p.push(full[i]); i = i + 1u64 }
+        let r: Option<Hit> = parse_slice("csman", p.view_of(), 0u64)
+        if n == full.len() {
+            assert r is .Some(_)
+        } else {
+            assert r is .None
+        }
+        n = n + 1u64
+    }
+    assert parse_slice("csman", full.view_of(), 18446744073709551615u64) is .None
+    assert parse_slice("csman", full.view_of(), 18446744073709551600u64) is .None
+    assert parse_slice("csman", full.view_of(), 4294967296u64) is .None
+    // Compressed stream truncations never trap.
+    let ce: Vec<u8> = Vec.new<u8>()
+    cmt_entry(mut ce, 7u64, true, b"hi")
+    cmt_eof(mut ce)
+    let cf: Vec<u8> = cmt_compressed(ce.view_of())
+    let k: u64 = 0u64
+    while k < cf.len() {
+        let p: Vec<u8> = Vec.new<u8>()
+        let j: u64 = 0u64
+        while j < k { p.push(cf[j]); j = j + 1u64 }
+        assert parse_slice("csman", p.view_of(), 0u64) is .None
+        k = k + 1u64
+    }
+}
+
+test "csman extractor writes duplicate keys with suffixes and streams compressed entries" {
+    provide { std.sys.MemFs } {
+        let e: Vec<u8> = Vec.new<u8>()
+        cmt_entry(mut e, 7u64, true, b"a")
+        cmt_entry(mut e, 7u64, true, b"b")
+        cmt_entry(mut e, 8u64, true, b"")
+        cmt_entry(mut e, 0xFFFFFFFFu64, true, b"z")
+        cmt_eof(mut e)
+        let f: Vec<u8> = cmt_raw(true, e.view_of())
+        let r: ExtrResult = extract_bytes("csman", f.view_of(), 0u64, "/out_csman_dup")
+        assert r.success
+        assert !r.do_not_recurse
+        assert r.size == .Some(f.len())
+        let a: Vec<u8> = std.sys.Fs.read("/out_csman_dup/00000007.dat")?
+        assert a.view_of() == b"a"
+        let b: Vec<u8> = std.sys.Fs.read("/out_csman_dup/00000007.dat_1")?
+        assert b.view_of() == b"b"
+        let c: Vec<u8> = std.sys.Fs.read("/out_csman_dup/00000008.dat")?
+        assert c.len() == 0u64
+        let d: Vec<u8> = std.sys.Fs.read("/out_csman_dup/FFFFFFFF.dat")?
+        assert d.view_of() == b"z"
+
+        let ce: Vec<u8> = Vec.new<u8>()
+        cmt_entry(mut ce, 0x0Au64, true, b"hello")
+        cmt_eof(mut ce)
+        let cf: Vec<u8> = cmt_compressed(ce.view_of())
+        let rc: ExtrResult = extract_bytes("csman", cf.view_of(), 0u64, "/out_csman_comp")
+        assert rc.success
+        assert rc.size == .Some(cf.len())
+        let v: Vec<u8> = std.sys.Fs.read("/out_csman_comp/0000000A.dat")?
+        assert v.view_of() == b"hello"
+    }
+}
+
+test "csman compressed streaming spans output pieces" {
+    provide { std.sys.MemFs } {
+        let a: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < 65535u64 { a.push(0x41u8); i = i + 1u64 }
+        let b: Vec<u8> = Vec.new<u8>()
+        let j: u64 = 0u64
+        while j < 65535u64 { b.push(0x7Au8); j = j + 1u64 }
+        let e: Vec<u8> = Vec.new<u8>()
+        cmt_entry(mut e, 1u64, true, a.view_of())
+        cmt_entry(mut e, 2u64, true, b.view_of())
+        cmt_eof(mut e)
+        let cf: Vec<u8> = cmt_big_compressed(e.view_of())
+        assert e.len() == 131086u64
+        let r: ExtrResult = extract_bytes("csman", cf.view_of(), 0u64, "/out_csman_big")
+        assert r.success
+        assert r.size == .Some(cf.len())
+        let da: Vec<u8> = std.sys.Fs.read("/out_csman_big/00000001.dat")?
+        assert da.len() == 65535u64
+        assert da[0] == 0x41u8 && da[65534] == 0x41u8
+        let db: Vec<u8> = std.sys.Fs.read("/out_csman_big/00000002.dat")?
+        assert db.len() == 65535u64
+        assert db[0] == 0x7Au8 && db[65534] == 0x7Au8
+        assert parse_slice("csman", cf.view_of(), 0u64) is .Some(_)
+    }
+}

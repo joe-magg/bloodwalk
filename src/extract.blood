@@ -4,11 +4,12 @@ namespace bloodwalk
 
 pub fn has_internal_extractor(name: str) -> bool {
     match name {
-        "android_sparse" | "arcadyan" | "autel" | "bmp" | "bzip2" | "dahua_zip" | "dkbs" |
-        "dlink_tlv" | "dlke" | "dms" | "dtb" | "encfw" | "encrpted_img" | "gif" | "gpg_signed" |
-        "gzip" | "jboot_sch2" | "jpeg" | "lzma" | "mbr" | "mh01" | "openssl" | "pcapng" |
-        "pem_certificate" | "pem_private_key" | "pem_public_key" | "png" | "riff" | "romfs" |
-        "shrs" | "svg" | "trx" | "uimage" | "vxworks_symtab" | "wince" | "xz" | "zlib" => true,
+        "android_sparse" | "arcadyan" | "autel" | "bmp" | "bzip2" | "csman" | "dahua_zip" |
+        "dkbs" | "dlink_tlv" | "dlke" | "dms" | "dtb" | "dxbc" | "encfw" | "encrpted_img" |
+        "gif" | "gpg_signed" | "gzip" | "jboot_sch2" | "jpeg" | "lzma" | "matter_ota" | "mbr" |
+        "mh01" | "openssl" | "pcapng" | "pem_certificate" | "pem_private_key" |
+        "pem_public_key" | "png" | "riff" | "romfs" | "shrs" | "svg" | "trx" | "uimage" |
+        "vxworks_symtab" | "wince" | "xz" | "zlib" => true,
         _ => false,
     }
 }
@@ -39,6 +40,9 @@ pub fn extract_sig(name: str, input: std.ReadMap, off: u64, outdir: str) -> Extr
         "zlib" => ext_zlib(input, off, outdir),
         "gpg_signed" => ext_gpg(input, off, outdir),
         "bzip2" => ext_bzip2(input, off, outdir),
+        "csman" => ext_csman(input, off, outdir),
+        "dxbc" => ext_dxbc(input, off, outdir),
+        "matter_ota" => ext_matter_ota(input, off, outdir),
         "dahua_zip" => ext_dahua_zip(input, off, outdir),
         "romfs" => ext_romfs(input, off, outdir),
         "uimage" => ext_uimage(input, off, outdir),

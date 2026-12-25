@@ -160,8 +160,8 @@ pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, j
     // Results of an earlier run must survive a rejected hit.
     let keep: bool = o.extract && !path_taken(base)
     // Parsed ahead of the scan, by offset. `reach` is how many streams to parse at once. It
-    // doubles while all of them get asked for, and starts over when the scan has passed
-    // over some: the blocks of a file system can look like thousands of streams.
+    // doubles while they are real and all get asked for. It starts over when the scan has
+    // passed over some, as the blocks of a file system can look like thousands of streams.
     let ahead: Map<u64, Parsed> = Map.new<u64, Parsed>()
     let reach: u64 = 0
     let hits = scan_parsing(state, data) { name, off =>
@@ -175,6 +175,7 @@ pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, j
         if parsed.done is .Some(r) {
             kept.insert(off, HitExtraction { attempted: true, success: true, output_dir: extraction_output_dir(file_path, off), do_not_recurse: false, extractor: "${name}_built_in", size: r.size })
         }
+        if parsed.hit is .None && slow_to_parse(name) { reach = 0 }
         parsed.hit.clone()
     }
     discard_parsed(file_path, keep, mut ahead)

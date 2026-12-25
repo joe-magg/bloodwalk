@@ -1,0 +1,44 @@
+/// Tests for signatures/md5.blood
+namespace bloodwalk
+
+test "md5 big and little endian magics parse at offsets" {
+    let ms: Vec<Magic> = sig_md5_magics()
+    let buf0: Vec<u8> = b"\x01\x02".to_vec()
+    for b in ms[0].pat.view_of() { buf0.push(b) }
+    let .Some(h0) = sig_md5_parse(buf0.view_of(), 2u64) else {
+        assert false
+        return
+    }
+    assert h0.name == "md5"
+    assert h0.size == 16u64
+    assert h0.confidence == CONF_LOW
+    assert h0.description == "MD5 hash constants, big endian"
+
+    let buf1: Vec<u8> = b"\x03\x04\x05".to_vec()
+    for b in ms[1].pat.view_of() { buf1.push(b) }
+    let .Some(h1) = sig_md5_parse(buf1.view_of(), 3u64) else {
+        assert false
+        return
+    }
+    assert h1.size == 16u64
+    assert h1.description == "MD5 hash constants, little endian"
+}
+
+test "md5 rejects truncations, corruption and huge offsets without trapping" {
+    let pat: [u8] = sig_md5_magics()[0].pat.view_of()
+    let n: u64 = 0u64
+    while n < 16u64 {
+        let p: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < n { p.push(pat[i]); i = i + 1u64 }
+        assert sig_md5_parse(p.view_of(), 0u64) is .None
+        n = n + 1u64
+    }
+    let bad: Vec<u8> = pat.to_vec()
+    bad[15] = bad[15] ^ 1u8
+    assert sig_md5_parse(bad.view_of(), 0u64) is .None
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_md5_parse(empty.view_of(), 0u64) is .None
+    assert sig_md5_parse(pat, 18446744073709551615u64) is .None
+    assert sig_md5_parse(pat, 4294967296u64) is .None
+}

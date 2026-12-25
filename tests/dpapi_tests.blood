@@ -1,0 +1,25 @@
+/// Tests for signatures/dpapi.blood
+namespace bloodwalk
+
+test "dpapi magic never produces a hit" {
+    let ms: Vec<Magic> = sig_dpapi_magics()
+    assert ms.len() == 1u64
+    let pat: [u8] = ms[0].pat.view_of()
+    let buf: Vec<u8> = b"\x00\x01".to_vec()
+    for b in pat { buf.push(b) }
+    for b in b"\x01\x00\x00\x00".to_vec() { buf.push(b) }
+    assert sig_dpapi_parse(buf.view_of(), 0u64) is .None
+    assert sig_dpapi_parse(buf.view_of(), 2u64) is .None
+
+    let n: u64 = 0u64
+    while n <= buf.len() {
+        let p: Vec<u8> = Vec.new<u8>()
+        let i: u64 = 0u64
+        while i < n { p.push(buf[i]); i = i + 1u64 }
+        assert sig_dpapi_parse(p.view_of(), 0u64) is .None
+        n = n + 1u64
+    }
+    let empty: Vec<u8> = Vec.new<u8>()
+    assert sig_dpapi_parse(empty.view_of(), 0u64) is .None
+    assert sig_dpapi_parse(pat, 18446744073709551615u64) is .None
+}

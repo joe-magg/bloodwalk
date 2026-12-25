@@ -1,0 +1,20 @@
+/// Port of binwalk extractors/csman.rs: writes the value of each entry to a file named
+/// after its key.
+namespace bloodwalk
+
+/// Only for files that the parser accepted, as it writes while it reads. The parser does
+/// not do both: a bad file can have millions of entries before the error.
+pub fn ext_csman(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    // How often each key was seen.
+    let seen: Map<u64, u64> = Map.new<u64, u64>()
+    let failed = false
+    let size = csman_entries(input, off) { key, value =>
+        let n = seen.get_cloned(key) ?? 0
+        seen.insert(key, n + 1)
+        let name = "${std.text.fmt_hex_u64_upper(key, 8)}.dat"
+        if n > 0 { name = "${name}_${n}" }
+        failed = !write_file_under(outdir, name, value)
+        !failed
+    }
+    ExtrResult { success: size is .Some(_), size: size, write_failed: failed }
+}

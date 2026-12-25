@@ -1,4 +1,4 @@
-/// Arcadyan obfuscated LZMA: port of binwalk 3.1.0 signatures/arcadyan.rs
+/// Arcadyan obfuscated LZMA: port of binwalk signatures/arcadyan.rs
 /// (+ extractors/arcadyan.rs deobfuscation and lzma dry-run gate).
 ///
 /// The magic 00 D5 08 00 sits at offset 0x68 inside the container; the hit

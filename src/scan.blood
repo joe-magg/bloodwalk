@@ -80,7 +80,7 @@ pub fn upcoming(state: ScanState, input: std.ReadMap, from: u64, limit: u64, wan
     found
 }
 
-priv const LOOK_AHEAD: u64 = 67108864
+priv const LOOK_AHEAD: u64 = 16777216
 
 /// `scan_input` with something else in place of `parse_sig`, except for the signatures
 /// that use the memo.

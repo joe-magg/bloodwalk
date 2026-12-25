@@ -26,10 +26,17 @@ def ossl(prefix, salt8, suffix=b""):
 put("ossl_zero.bin", ossl(b"", bytes(8)))
 put("ossl_ascii.bin", ossl(b"", b"ABCDEFGH"))
 put("ossl_nz.bin", ossl(b"pre", bytes(range(0x80, 0x88)), b"tail"))
+put("ossl_valid_zero.bin", ossl(b"", bytes(range(0x80, 0x88))))
+put("ossl_valid_emb.bin", ossl(b"pre", b"\x00ABC\x00\x7e\x7f\x80", b"tail"))
+put("ossl_salt_one_nz.bin", ossl(b"", b"\x00" * 7 + b"\x01"))
+put("ossl_salt_print_nul.bin", ossl(b"", b"\x0a\x7e\x00A\x7a 09"))
+put("ossl_zero_suffix.bin", ossl(b"", bytes(8), b"\x80\x81\x82"))
+put("ossl_min16.bin", SALT + b"\xcf\xfe\xfd\xfc\xfb\xfa\xf9\xf8")
 put("ossl_min12.bin", SALT + b"\xcf\xfe\xfd\xfc")
 put("ossl_11.bin", b"\x00\x00" + SALT + b"\xaa\xbb")
+put("ossl_15.bin", SALT + b"\xaa\xbb\xcc\xdd\xee\xff\x01")
 put("ossl_8.bin", SALT)
-put("ossl_badmagic.bin", b"Salted_\x00" + bytes(8))
+put("ossl_badmagic.bin", SALT[:6] + b"\x00\x00" + bytes(8))
 
 
 # ---------------------------------------------------------------- pem
@@ -47,12 +54,21 @@ def pem(name, begin, end, body_lines, prefix=b"", suffix=b"",
 
 CERT = b"CERTIFICATE"
 PUB = b"PUBLIC KEY"
+PUBS = [
+    b"PUBLIC KEY",
+    b"RSA PUBLIC KEY",
+    b"DSA PUBLIC KEY",
+    b"ECDSA PUBLIC KEY",
+]
 PRIVS = [
     b"PRIVATE KEY",
     b"EC PRIVATE KEY",
     b"RSA PRIVATE KEY",
     b"DSA PRIVATE KEY",
     b"OPENSSH PRIVATE KEY",
+    b"ANY PRIVATE KEY",
+    b"ENCRYPTED PRIVATE KEY",
+    b"TSS2 PRIVATE KEY",
 ]
 
 # Whole-file and embedded valid blocks (declined vs extracted).
@@ -61,10 +77,22 @@ pem("pem_cert_emb.pem", CERT, CERT, [b"aGVsbG8="],
     prefix=b"\x01\x02\x03", suffix=b"\xee")
 pem("pem_pub_whole.pem", PUB, PUB, [b"AQID"])
 pem("pem_pub_emb.pem", PUB, PUB, [b"AQID"], prefix=b"\x01\x02")
+for i, name in enumerate(PUBS):
+    # The extractor only knows END markers of the original key types.
+    pem(f"pem_pub{i}_whole.pem", name, PUB, [b"AQID"])
+    pem(f"pem_pub{i}_emb.pem", name, PUB, [b"AQID"],
+        prefix=bytes([0x10 + i, 0x30 + i]), suffix=b"\xfe")
 for i, name in enumerate(PRIVS):
-    pem(f"pem_priv{i}_whole.pem", name, name, [b"AQID"])
-    pem(f"pem_priv{i}_emb.pem", name, name, [b"AQID"],
+    end = name if name in (b"PRIVATE KEY", b"EC PRIVATE KEY",
+                           b"RSA PRIVATE KEY", b"DSA PRIVATE KEY",
+                           b"OPENSSH PRIVATE KEY") else b"PRIVATE KEY"
+    pem(f"pem_priv{i}_whole.pem", name, end, [b"AQID"])
+    pem(f"pem_priv{i}_emb.pem", name, end, [b"AQID"],
         prefix=bytes([0x20 + i, 0x40 + i]), suffix=b"\xff")
+# New key types with their own END marker are not recognised by the extractor.
+pem("pem_pub_rsa_ownend.pem", b"RSA PUBLIC KEY", b"RSA PUBLIC KEY", [b"AQID"])
+pem("pem_priv_enc_ownend.pem", b"ENCRYPTED PRIVATE KEY",
+    b"ENCRYPTED PRIVATE KEY", [b"AQID"])
 pem("pem_cert_crlf.pem", CERT, CERT, [b"aGVsbG8="], nl=b"\r\n", trail=b"\r\n")
 pem("pem_cert_mixednl.pem", CERT, CERT, [b"aGVsbG8="], trail=b"\r\n\n\r")
 pem("pem_cert_blank.pem", CERT, CERT, [b"aGVs", b"", b"bG8="])
@@ -116,7 +144,7 @@ for name, body in b64_cases:
 put("pem_bad_utf8.pem",
     b"-----BEGIN CERTIFICATE-----\n\xff\n-----END CERTIFICATE-----\n")
 put("pem_unknown_kind.pem",
-    b"-----BEGIN ENCRYPTED PRIVATE KEY-----\nAQID\n-----END ENCRYPTED PRIVATE KEY-----\n")
+    b"-----BEGIN UNKNOWN KEY-----\nAQID\n-----END UNKNOWN KEY-----\n")
 
 
 # ---------------------------------------------------------------- rsa

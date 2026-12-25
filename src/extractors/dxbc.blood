@@ -1,0 +1,13 @@
+/// Port of binwalk extractors/dxbc.rs: carves the DXBC container as shader.dxbc.
+namespace bloodwalk
+
+pub fn ext_dxbc(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    let r: ExtrResult = extr_result(false, 0u64)
+    r.do_not_recurse = true
+    let data: [u8] = input.view_of()
+    if off > data.len() { return r }
+    let .Some(header) = dxbc_parse_header(data[off..]) else { return r }
+    r.size = .Some(header.size)
+    r.success = carve_input(outdir, "shader.dxbc", input, off, header.size)
+    r
+}
