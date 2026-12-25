@@ -17,6 +17,25 @@ TREE_LOG = "<log>"  # stands for a path: what the log says of each extraction
 MINE_TIMEOUT = 20
 
 
+def no_browser():
+    """-E opens a browser. While testing, put a stand-in first on PATH that only
+    writes down what it was asked to open, in the file $BW_OPENED names."""
+    d = os.path.expanduser("~/.cache/bloodwalk-tests/no-browser")
+    os.makedirs(d, exist_ok=True)
+    for name in ("xdg-open", "open", "x-www-browser", "sensible-browser"):
+        path = os.path.join(d, name)
+        with open(f"{path}.{os.getpid()}", "w") as f:
+            f.write('#!/bin/sh\n[ -n "$BW_OPENED" ] && printf "%s\\n" "$@" >> "$BW_OPENED"\nexit 0\n')
+        os.chmod(f"{path}.{os.getpid()}", 0o755)
+        os.replace(f"{path}.{os.getpid()}", path)
+    os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER"):
+        os.environ.pop(name, None)
+
+
+no_browser()
+
+
 def digest(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
