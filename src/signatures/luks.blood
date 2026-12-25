@@ -16,8 +16,8 @@ pub fn sig_luks_magics() -> Vec<Magic> { [mk_magic("luks", b"LUKS\xba\xbe")] }
 pub fn sig_luks_parse(data: [u8], off: u64) -> Option<Hit> {
     if !starts_with(data, off, b"LUKS\xba\xbe") { return .None }
     if !has_bytes(data, off, 104u64) { return .None }
-    let .Some(version) = get_u16be(data, off + 6u64) else { return .None }
-    let .Some(header_size) = get_u64be(data, off + 8u64) else { return .None }
+    let version = get_u16be(data, off + 6u64)?
+    let header_size = get_u64be(data, off + 8u64)?
 
     let hashfn: str = cstring(data, off + 72u64, 32u64)
     if hashfn.is_empty() { return .None }

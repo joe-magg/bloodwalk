@@ -10,11 +10,7 @@
 /// - Parser additionally checks the HDR0 magic (Rust relies on the scanner).
 namespace bloodwalk
 
-pub fn sig_trx_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("trx", b"HDR0"))
-    t
-}
+pub fn sig_trx_magics() -> Vec<Magic> { [mk_magic("trx", b"HDR0")] }
 
 pub fn sig_trx_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     let data: [u8] = input.view_of()
@@ -22,15 +18,15 @@ pub fn sig_trx_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     // partition offsets 1..4 (4 each) = 32 bytes.
     if !has_bytes(data, off, 32u64) { return .None }
 
-    let .Some(magic) = get_u32le(data, off) else { return .None }
+    let magic = get_u32le(data, off)?
     if magic != 0x30524448u64 { return .None }
-    let .Some(total_size) = get_u32le(data, off + 4u64) else { return .None }
-    let .Some(checksum) = get_u32le(data, off + 8u64) else { return .None }
-    let .Some(version) = get_u16le(data, off + 14u64) else { return .None }
-    let .Some(p1) = get_u32le(data, off + 16u64) else { return .None }
-    let .Some(p2) = get_u32le(data, off + 20u64) else { return .None }
-    let .Some(p3) = get_u32le(data, off + 24u64) else { return .None }
-    let .Some(p4) = get_u32le(data, off + 28u64) else { return .None }
+    let total_size = get_u32le(data, off + 4u64)?
+    let checksum = get_u32le(data, off + 8u64)?
+    let version = get_u16le(data, off + 14u64)?
+    let p1 = get_u32le(data, off + 16u64)?
+    let p2 = get_u32le(data, off + 20u64)?
+    let p3 = get_u32le(data, off + 24u64)?
+    let p4 = get_u32le(data, off + 28u64)?
 
     // Sanity checks in the same order as parse_trx_header.
     if p1 > total_size || p2 > total_size || p3 > total_size { return .None }

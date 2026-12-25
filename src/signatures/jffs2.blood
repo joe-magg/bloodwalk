@@ -59,23 +59,23 @@ priv fn jffs2_parse_node(data: [u8], pos: u64) -> Option<Jffs2Node> {
 
     // Try little endian first, then big endian when the u16 magic is wrong.
     let big: bool = false
-    let .Some(magic_le) = get_u16le(data, pos) else { return .None }
+    let magic_le = get_u16le(data, pos)?
     if magic_le != 0x1985u64 {
         big = true
-        let .Some(magic_be) = get_u16be(data, pos) else { return .None }
+        let magic_be = get_u16be(data, pos)?
         if magic_be != 0x1985u64 { return .None }
     }
 
     let size: u64 = 0u64
     let stored_crc: u64 = 0u64
     if big {
-        let .Some(sz) = get_u32be(data, pos + 4u64) else { return .None }
-        let .Some(crc) = get_u32be(data, pos + 8u64) else { return .None }
+        let sz = get_u32be(data, pos + 4u64)?
+        let crc = get_u32be(data, pos + 8u64)?
         size = sz
         stored_crc = crc
     } else {
-        let .Some(sz) = get_u32le(data, pos + 4u64) else { return .None }
-        let .Some(crc) = get_u32le(data, pos + 8u64) else { return .None }
+        let sz = get_u32le(data, pos + 4u64)?
+        let crc = get_u32le(data, pos + 8u64)?
         size = sz
         stored_crc = crc
     }
@@ -99,7 +99,7 @@ pub fn sig_jffs2_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     if off >= data.len() { return .None }
 
     // Parse the first node header to establish endianness and start offset.
-    let .Some(first) = jffs2_parse_node(data, off) else { return .None }
+    let first = jffs2_parse_node(data, off)?
     let jffs2_eof: u64 = off + jffs2_roundup(first.size)
 
     // Rust: if jffs2_eof < file_data.len()

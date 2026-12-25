@@ -31,13 +31,13 @@ pub fn sig_ntfs_parse(data: [u8], off: u64) -> Option<Hit> {
     if off > data.len() { return .None }
     if !has_bytes(data, off, 48u64) { return .None }
 
-    let .Some(bytes_per_sector) = get_u16le(data, off + 11u64) else { return .None }
-    let .Some(unused1) = get_u16le(data, off + 14u64) else { return .None }
-    let .Some(unused2) = get_u24le(data, off + 16u64) else { return .None }
-    let .Some(unused3) = get_u16le(data, off + 19u64) else { return .None }
-    let .Some(unused4) = get_u16le(data, off + 22u64) else { return .None }
-    let .Some(unused5) = get_u32le(data, off + 32u64) else { return .None }
-    let .Some(sector_count) = get_u64le(data, off + 40u64) else { return .None }
+    let bytes_per_sector = get_u16le(data, off + 11u64)?
+    let unused1 = get_u16le(data, off + 14u64)?
+    let unused2 = get_u24le(data, off + 16u64)?
+    let unused3 = get_u16le(data, off + 19u64)?
+    let unused4 = get_u16le(data, off + 22u64)?
+    let unused5 = get_u32le(data, off + 32u64)?
+    let sector_count = get_u64le(data, off + 40u64)?
 
     if unused1 != 0u64 || unused2 != 0u64 || unused3 != 0u64
         || unused4 != 0u64 || unused5 != 0u64 {

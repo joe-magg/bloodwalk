@@ -4,10 +4,10 @@ namespace bloodwalk
 
 /// Big endian first: `sig_crc32_parse` relies on the order.
 pub fn sig_crc32_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("crc32", b"\x00\x00\x00\x00\x77\x07\x30\x96\xEE\x0E\x61\x2C\x99\x09\x51\xBA".to_vec()))
-    t.push(mk_magic("crc32", b"\x00\x00\x00\x00\x96\x30\x07\x77\x2C\x61\x0E\xEE\xBA\x51\x09\x99".to_vec()))
-    t
+    [
+        mk_magic("crc32", b"\x00\x00\x00\x00\x77\x07\x30\x96\xEE\x0E\x61\x2C\x99\x09\x51\xBA"),
+        mk_magic("crc32", b"\x00\x00\x00\x00\x96\x30\x07\x77\x2C\x61\x0E\xEE\xBA\x51\x09\x99"),
+    ]
 }
 
 pub fn sig_crc32_parse(data: [u8], off: u64) -> Option<Hit> {

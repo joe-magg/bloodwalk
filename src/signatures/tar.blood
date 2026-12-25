@@ -7,10 +7,10 @@ priv const TAR_BLOCK_SIZE: u64 = 512u64
 priv const TAR_MAGIC_OFFSET: u64 = 257u64
 
 pub fn sig_tar_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("tarball", b"ustar\x00".to_vec()))
-    t.push(mk_magic("tarball", b"ustar  \x00".to_vec()))
-    t
+    [
+        mk_magic("tarball", b"ustar\x00"),
+        mk_magic("tarball", b"ustar  \x00"),
+    ]
 }
 
 /// Size of the entry whose header is at `at`, header included.

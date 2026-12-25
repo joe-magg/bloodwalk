@@ -33,21 +33,21 @@ pub fn sig_iso9660_parse(data: [u8], off: u64) -> Option<Hit> {
     let sb: u64 = base + 32840u64
     if !has_bytes(data, sb, 68u64) { return .None }
 
-    let .Some(unused1) = get_u64le(data, sb) else { return .None }
-    let .Some(volume_size_lsb) = get_u32le(data, sb + 8u64) else { return .None }
-    let .Some(volume_size_msb) = get_u32le(data, sb + 12u64) else { return .None }
-    let .Some(unused2) = get_u64le(data, sb + 16u64) else { return .None }
-    let .Some(unused3) = get_u64le(data, sb + 24u64) else { return .None }
-    let .Some(unused4) = get_u64le(data, sb + 32u64) else { return .None }
-    let .Some(unused5) = get_u64le(data, sb + 40u64) else { return .None }
-    let .Some(set_size_lsb) = get_u16le(data, sb + 48u64) else { return .None }
-    let .Some(set_size_msb) = get_u16le(data, sb + 50u64) else { return .None }
-    let .Some(sequence_lsb) = get_u16le(data, sb + 52u64) else { return .None }
-    let .Some(sequence_msb) = get_u16le(data, sb + 54u64) else { return .None }
-    let .Some(block_size_lsb) = get_u16le(data, sb + 56u64) else { return .None }
-    let .Some(block_size_msb) = get_u16le(data, sb + 58u64) else { return .None }
-    let .Some(path_table_size_lsb) = get_u32le(data, sb + 60u64) else { return .None }
-    let .Some(path_table_size_msb) = get_u32le(data, sb + 64u64) else { return .None }
+    let unused1 = get_u64le(data, sb)?
+    let volume_size_lsb = get_u32le(data, sb + 8u64)?
+    let volume_size_msb = get_u32le(data, sb + 12u64)?
+    let unused2 = get_u64le(data, sb + 16u64)?
+    let unused3 = get_u64le(data, sb + 24u64)?
+    let unused4 = get_u64le(data, sb + 32u64)?
+    let unused5 = get_u64le(data, sb + 40u64)?
+    let set_size_lsb = get_u16le(data, sb + 48u64)?
+    let set_size_msb = get_u16le(data, sb + 50u64)?
+    let sequence_lsb = get_u16le(data, sb + 52u64)?
+    let sequence_msb = get_u16le(data, sb + 54u64)?
+    let block_size_lsb = get_u16le(data, sb + 56u64)?
+    let block_size_msb = get_u16le(data, sb + 58u64)?
+    let path_table_size_lsb = get_u32le(data, sb + 60u64)?
+    let path_table_size_msb = get_u32le(data, sb + 64u64)?
 
     if unused1 != 0u64 || unused2 != 0u64 || unused3 != 0u64
         || unused4 != 0u64 || unused5 != 0u64 {

@@ -39,20 +39,20 @@ pub fn sig_ext_parse(data: [u8], off: u64) -> Option<Hit> {
     if !has_bytes(data, base, ext_superblock_offset + ext_superblock_size) { return .None }
 
     let sb: u64 = base + ext_superblock_offset
-    let .Some(inodes_count) = get_u32le(data, sb) else { return .None }
-    let .Some(blocks_count) = get_u32le(data, sb + 4u64) else { return .None }
-    let .Some(reserved_blocks_count) = get_u32le(data, sb + 8u64) else { return .None }
-    let .Some(free_blocks_count) = get_u32le(data, sb + 12u64) else { return .None }
+    let inodes_count = get_u32le(data, sb)?
+    let blocks_count = get_u32le(data, sb + 4u64)?
+    let reserved_blocks_count = get_u32le(data, sb + 8u64)?
+    let free_blocks_count = get_u32le(data, sb + 12u64)?
     // free_inodes_count (+16) parsed but unused.
-    let .Some(first_data_block) = get_u32le(data, sb + 20u64) else { return .None }
-    let .Some(log_block_size) = get_u32le(data, sb + 24u64) else { return .None }
+    let first_data_block = get_u32le(data, sb + 20u64)?
+    let log_block_size = get_u32le(data, sb + 24u64)?
     // log_frag_size (+28), blocks_per_group (+32), frags_per_group (+36),
     // inodes_per_group (+40), modification_time (+44), write_time (+48),
     // mount_count (+52), max_mount_count (+54), magic (+56), state (+58),
     // errors (+60), s_minor_rev_level (+62), last_check (+64),
     // check_interval (+68) parsed but unused.
-    let .Some(creator_os) = get_u32le(data, sb + 72u64) else { return .None }
-    let .Some(s_rev_level) = get_u32le(data, sb + 76u64) else { return .None }
+    let creator_os = get_u32le(data, sb + 72u64)?
+    let s_rev_level = get_u32le(data, sb + 76u64)?
     // resuid (+80), resgid (+82) parsed but unused.
 
     let os: str = if creator_os == 0u64 { "Linux" }

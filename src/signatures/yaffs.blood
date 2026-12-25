@@ -33,9 +33,9 @@ priv fn yaffs_u32(data: [u8], pos: u64, big: bool) -> Option<u64> {
 /// name_checksum u16). Returns the object type when sane.
 priv fn yaffs_obj_type(data: [u8], base: u64, big: bool) -> Option<u64> {
     if !has_bytes(data, base, 10u64) { return .None }
-    let .Some(obj_type) = yaffs_u32(data, base, big) else { return .None }
-    let .Some(parent_id) = yaffs_u32(data, base + 4u64, big) else { return .None }
-    let .Some(name_checksum) = yaffs_u16(data, base + 8u64, big) else { return .None }
+    let obj_type = yaffs_u32(data, base, big)?
+    let parent_id = yaffs_u32(data, base + 4u64, big)?
+    let name_checksum = yaffs_u16(data, base + 8u64, big)?
     if obj_type <= 5u64 && parent_id > 0u64 && name_checksum == 0xffffu64 {
         return .Some(obj_type)
     }
@@ -142,10 +142,10 @@ pub fn sig_yaffs_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     // Rust is_offset_safe: required_min_offset < available_data (strict).
     if avail <= required_min_offset { return .None }
 
-    let .Some(first) = get_u8(data, off) else { return .None }
+    let first = get_u8(data, off)?
     let big: bool = first == 0u8
 
-    let .Some(page_size) = yaffs_page_size(data, off) else { return .None }
+    let page_size = yaffs_page_size(data, off)?
     let .Some(spare_size) = yaffs_spare_size(data, off, avail, page_size, big) else {
         return .None
     }

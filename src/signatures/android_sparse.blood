@@ -36,11 +36,7 @@ namespace bloodwalk
 
 priv const ANDROID_SPARSE_MAGIC: [u8; 4] = b"\x3a\xff\x26\xed"
 
-pub fn sig_android_sparse_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("android_sparse", ANDROID_SPARSE_MAGIC.to_vec()))
-    t
-}
+pub fn sig_android_sparse_magics() -> Vec<Magic> { [mk_magic("android_sparse", ANDROID_SPARSE_MAGIC.to_vec())] }
 
 priv const ANDROID_SPARSE_HEADER_SIZE: u64 = 28u64
 priv const ANDROID_SPARSE_CHUNK_HEADER_SIZE: u64 = 12u64
@@ -55,12 +51,12 @@ pub fn sig_android_sparse_parse(data: [u8], off: u64) -> Option<Hit> {
     if !starts_with(data, off, ANDROID_SPARSE_MAGIC) {
         return .None
     }
-    let .Some(major_version) = get_u16le(data, off + 4u64) else { return .None }
-    let .Some(minor_version) = get_u16le(data, off + 6u64) else { return .None }
-    let .Some(header_size) = get_u16le(data, off + 8u64) else { return .None }
-    let .Some(chunk_header_size) = get_u16le(data, off + 10u64) else { return .None }
-    let .Some(block_size) = get_u32le(data, off + 12u64) else { return .None }
-    let .Some(chunk_count) = get_u32le(data, off + 20u64) else { return .None }
+    let major_version = get_u16le(data, off + 4u64)?
+    let minor_version = get_u16le(data, off + 6u64)?
+    let header_size = get_u16le(data, off + 8u64)?
+    let chunk_header_size = get_u16le(data, off + 10u64)?
+    let block_size = get_u32le(data, off + 12u64)?
+    let chunk_count = get_u32le(data, off + 20u64)?
 
     if major_version != 1u64 || minor_version != 0u64 { return .None }
     if header_size != ANDROID_SPARSE_HEADER_SIZE || chunk_header_size != ANDROID_SPARSE_CHUNK_HEADER_SIZE { return .None }

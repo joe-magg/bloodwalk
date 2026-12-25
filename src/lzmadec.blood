@@ -767,8 +767,8 @@ priv fn lz_alone_picky_dict(dict: u64) -> bool {
 /// A decoder at the start of the LZMA-Alone stream at `off`, if its header is valid.
 priv fn lz_alone_start(data: [u8], off: u64) -> Option<LzDec> {
     if !has_bytes(data, off, LZ_ALONE_HEADER) { return .None }
-    let .Some(dict) = get_u32le(data, off + 1u64) else { return .None }
-    let .Some(size) = get_u64le(data, off + 5u64) else { return .None }
+    let dict = get_u32le(data, off + 1u64)?
+    let size = get_u64le(data, off + 5u64)?
     if dict == 0xFFFFFFFFu64 || !lz_alone_picky_dict(dict) { return .None }
     if size != LZDEC_UNKNOWN && size >= 1u64 << 38u64 { return .None }
     let dec: LzDec = lzdec_new(dict)
@@ -1372,7 +1372,7 @@ priv fn lzx_parse_block_header(data: [u8], at: u64) -> Option<LzBlockHeader> {
     if !has_bytes(data, at, header_size) { return .None }
     let header_end: u64 = at + header_size
     let crc_at: u64 = header_end - 4u64
-    let .Some(stored_hcrc) = get_u32le(data, crc_at) else { return .None }
+    let stored_hcrc = get_u32le(data, crc_at)?
     if crc32(data, at, header_size - 4u64) != stored_hcrc { return .None }
     let bflags: u64 = data[at + 1u64].to_u64()
     if (bflags & 0x3Cu64) != 0u64 { return .None }
@@ -1422,7 +1422,7 @@ priv fn lzx_parse_block_header(data: [u8], at: u64) -> Option<LzBlockHeader> {
             fdist = data[cursor].to_u64() + 1u64
         } else if fid >= 0x04u64 && fid <= 0x0Bu64 {
             if psize == 4u64 {
-                let .Some(so) = get_u32le(data, cursor) else { return .None }
+                let so = get_u32le(data, cursor)?
                 start_off = so
             } else if psize != 0u64 {
                 return .None

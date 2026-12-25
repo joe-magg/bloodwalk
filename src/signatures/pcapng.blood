@@ -3,11 +3,7 @@
 /// byte order, and at least one more block; each repeats its size at its end.
 namespace bloodwalk
 
-pub fn sig_pcapng_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("pcapng", b"\n\r\r\n".to_vec()))
-    t
-}
+pub fn sig_pcapng_magics() -> Vec<Magic> { [mk_magic("pcapng", b"\n\r\r\n")] }
 
 priv fn pcapng_u32(data: [u8], at: u64, big: bool) -> Option<u64> {
     if big { get_u32be(data, at) } else { get_u32le(data, at) }
@@ -15,8 +11,8 @@ priv fn pcapng_u32(data: [u8], at: u64, big: bool) -> Option<u64> {
 
 /// Size of the block at `at`.
 priv fn pcapng_block_size(data: [u8], at: u64, big: bool) -> Option<u64> {
-    let .Some(block_type) = pcapng_u32(data, at, big) else { return .None }
-    let .Some(size) = pcapng_u32(data, at + 4u64, big) else { return .None }
+    let block_type = pcapng_u32(data, at, big)?
+    let size = pcapng_u32(data, at + 4u64, big)?
     // The top bit of the type is reserved.
     if block_type >= 0x80000000u64 || size < 4u64 { return .None }
     if pcapng_u32(data, at + size - 4u64, big) != .Some(size) { return .None }
@@ -30,7 +26,7 @@ pub fn sig_pcapng_parse(data: [u8], off: u64) -> Option<Hit> {
         .Some(0x4D3C2B1Au64) => true,
         _ => return .None,
     }
-    let .Some(section_size) = pcapng_block_size(data, off, big) else { return .None }
+    let section_size = pcapng_block_size(data, off, big)?
     let next: u64 = off + section_size
     let block_count: u64 = 1u64
     // Upstream compares a position in the file with the size of what follows

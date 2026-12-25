@@ -10,16 +10,16 @@
 namespace bloodwalk
 
 pub fn sig_ecos_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("ecos", b"\x00\x68\x1a\x40\x00\x00\x00\x00\x7f\x00\x5a\x33"))
-    t.push(mk_magic("ecos", b"\x00\x68\x1a\x40\x7f\x00\x5a\x33"))
-    t.push(mk_magic("ecos", b"\x40\x1a\x68\x00\x00\x00\x00\x00\x33\x5a\x00\x7f"))
-    t.push(mk_magic("ecos", b"\x40\x1a\x68\x00\x33\x5a\x00\x7f"))
-    t
+    [
+        mk_magic("ecos", b"\x00\x68\x1a\x40\x00\x00\x00\x00\x7f\x00\x5a\x33"),
+        mk_magic("ecos", b"\x00\x68\x1a\x40\x7f\x00\x5a\x33"),
+        mk_magic("ecos", b"\x40\x1a\x68\x00\x00\x00\x00\x00\x33\x5a\x00\x7f"),
+        mk_magic("ecos", b"\x40\x1a\x68\x00\x33\x5a\x00\x7f"),
+    ]
 }
 
 pub fn sig_ecos_parse(data: [u8], off: u64) -> Option<Hit> {
-    let .Some(first) = get_u8(data, off) else { return .None }
+    let first = get_u8(data, off)?
     let endianness: str = if first == 0u8 { "little" } else { "big" }
     let description: str = "eCos kernel exception handler, MIPS ${endianness} endian"
 

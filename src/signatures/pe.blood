@@ -16,10 +16,10 @@
 namespace bloodwalk
 
 pub fn sig_pe_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("pe", b"\x4d\x5a\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00"))
-    t.push(mk_magic("pe", b"\x4d\x5a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"))
-    t
+    [
+        mk_magic("pe", b"\x4d\x5a\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00"),
+        mk_magic("pe", b"\x4d\x5a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"),
+    ]
 }
 
 priv fn pe_machine_name(machine: u64) -> Option<str> {
@@ -73,12 +73,12 @@ pub fn sig_pe_parse(data: [u8], off: u64) -> Option<Hit> {
     if !has_bytes(data, off, 64u64) { return .None }
 
     // "MZ"
-    let .Some(e_magic) = get_u16le(data, off) else { return .None }
+    let e_magic = get_u16le(data, off)?
     if e_magic != 0x5A4Du64 { return .None }
 
     if !pe_reserved_zero(data, off) { return .None }
 
-    let .Some(e_lfanew) = get_u32le(data, off + 60u64) else { return .None }
+    let e_lfanew = get_u32le(data, off + 60u64)?
 
     // Rust slices pe_data[e_lfanew .. e_lfanew + 24] (pe_structure size).
     // Work relative to `off` to avoid u64 overflow on hostile values.
@@ -87,11 +87,11 @@ pub fn sig_pe_parse(data: [u8], off: u64) -> Option<Hit> {
     if 24u64 > avail - e_lfanew { return .None }
     let pe_off: u64 = off + e_lfanew
 
-    let .Some(magic) = get_u32le(data, pe_off) else { return .None }
+    let magic = get_u32le(data, pe_off)?
     if magic != 0x00004550u64 { return .None } // "PE\0\0"
 
-    let .Some(machine) = get_u16le(data, pe_off + 4u64) else { return .None }
-    let .Some(machine_name) = pe_machine_name(machine) else { return .None }
+    let machine = get_u16le(data, pe_off + 4u64)?
+    let machine_name = pe_machine_name(machine)?
 
     .Some(Hit {
         name: "pe",

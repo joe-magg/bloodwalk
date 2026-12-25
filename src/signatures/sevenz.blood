@@ -6,18 +6,14 @@
 /// checks that.
 namespace bloodwalk
 
-pub fn sig_7z_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("7zip", b"7z\xBC\xAF\x27\x1C".to_vec()))
-    t
-}
+pub fn sig_7z_magics() -> Vec<Magic> { [mk_magic("7zip", b"7z\xBC\xAF\x27\x1C")] }
 
 pub fn sig_7z_parse(data: [u8], off: u64) -> Option<Hit> {
     if !has_bytes(data, off, 32u64) { return .None }
-    let .Some(header_crc) = get_u32le(data, off + 8u64) else { return .None }
-    let .Some(next_header_offset) = get_u64le(data, off + 12u64) else { return .None }
-    let .Some(next_header_size) = get_u64le(data, off + 20u64) else { return .None }
-    let .Some(next_header_crc) = get_u32le(data, off + 28u64) else { return .None }
+    let header_crc = get_u32le(data, off + 8u64)?
+    let next_header_offset = get_u64le(data, off + 12u64)?
+    let next_header_size = get_u64le(data, off + 20u64)?
+    let next_header_crc = get_u32le(data, off + 28u64)?
     if crc32(data, off + 12u64, 20u64) != header_crc { return .None }
 
     let next_header: u64 = (off + 32u64).wrapping_add(next_header_offset)

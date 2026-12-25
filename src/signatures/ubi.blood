@@ -61,17 +61,17 @@ priv fn ubi_parse_ec_header(data: [u8], off: u64) -> Option<UbiEcHeader> {
     if !starts_with(data, off, UBI_EC_MAGIC) { return .None }
     if !has_bytes(data, off, 64u64) { return .None }
 
-    let .Some(version) = get_u8(data, off + 4u64) else { return .None }
-    let .Some(pad1a) = get_u8(data, off + 5u64) else { return .None }
-    let .Some(pad1b) = get_u8(data, off + 6u64) else { return .None }
-    let .Some(pad1c) = get_u8(data, off + 7u64) else { return .None }
-    let .Some(volume_offset) = get_u32be(data, off + 16u64) else { return .None }
-    let .Some(data_offset) = get_u32be(data, off + 20u64) else { return .None }
-    let .Some(pad2) = get_u64be(data, off + 28u64) else { return .None }
-    let .Some(pad3) = get_u64be(data, off + 36u64) else { return .None }
-    let .Some(pad4) = get_u64be(data, off + 44u64) else { return .None }
-    let .Some(pad5) = get_u64be(data, off + 52u64) else { return .None }
-    let .Some(stored_crc) = get_u32be(data, off + 60u64) else { return .None }
+    let version = get_u8(data, off + 4u64)?
+    let pad1a = get_u8(data, off + 5u64)?
+    let pad1b = get_u8(data, off + 6u64)?
+    let pad1c = get_u8(data, off + 7u64)?
+    let volume_offset = get_u32be(data, off + 16u64)?
+    let data_offset = get_u32be(data, off + 20u64)?
+    let pad2 = get_u64be(data, off + 28u64)?
+    let pad3 = get_u64be(data, off + 36u64)?
+    let pad4 = get_u64be(data, off + 44u64)?
+    let pad5 = get_u64be(data, off + 52u64)?
+    let stored_crc = get_u32be(data, off + 60u64)?
 
     if pad1a != 0u64 || pad1b != 0u64 || pad1c != 0u64
         || pad2 != 0u64 || pad3 != 0u64 || pad4 != 0u64 || pad5 != 0u64 {
@@ -168,14 +168,14 @@ priv fn ubi_image_size(offsets: [u64], off: u64) -> Option<u64> {
 pub fn sig_ubi_parse(input: std.ReadMap, off: u64, mut volumes: UbiVolumes) -> Option<Hit> {
     let data: [u8] = input.view_of()
     if off >= data.len() { return .None }
-    let .Some(ec) = ubi_parse_ec_header(data, off) else { return .None }
+    let ec = ubi_parse_ec_header(data, off)?
 
     let avail: u64 = data.len() - off
     // Rust: file_data.len() > offset + data_offset (and same for volume).
     if !(ec.data_offset < avail && ec.volume_offset < avail) { return .None }
 
     ubi_find_volumes(input, off, mut volumes)
-    let .Some(image_size) = ubi_image_size(volumes.offsets, off) else { return .None }
+    let image_size = ubi_image_size(volumes.offsets, off)?
     let desc: str = "UBI image, version: ${ec.version}, image size: ${image_size} bytes"
     .Some(Hit {
         name: "ubi",
@@ -193,13 +193,13 @@ pub fn sig_ubifs_parse(data: [u8], off: u64) -> Option<Hit> {
     if !starts_with(data, off, UBIFS_MAGIC) { return .None }
     if !has_bytes(data, off, 128u64) { return .None }
 
-    let .Some(stored_crc) = get_u32le(data, off + 4u64) else { return .None }
-    let .Some(node_type) = get_u8(data, off + 20u64) else { return .None }
-    let .Some(group_type) = get_u8(data, off + 21u64) else { return .None }
-    let .Some(padding1) = get_u32le(data, off + 22u64) else { return .None }
-    let .Some(leb_size) = get_u32le(data, off + 36u64) else { return .None }
-    let .Some(leb_count) = get_u32le(data, off + 40u64) else { return .None }
-    let .Some(padding2) = get_u16le(data, off + 86u64) else { return .None }
+    let stored_crc = get_u32le(data, off + 4u64)?
+    let node_type = get_u8(data, off + 20u64)?
+    let group_type = get_u8(data, off + 21u64)?
+    let padding1 = get_u32le(data, off + 22u64)?
+    let leb_size = get_u32le(data, off + 36u64)?
+    let leb_count = get_u32le(data, off + 40u64)?
+    let padding2 = get_u16le(data, off + 86u64)?
 
     if padding1 != 0u64 || padding2 != 0u64 { return .None }
     if node_type != 6u64 { return .None }

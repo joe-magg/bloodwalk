@@ -8,10 +8,10 @@ namespace bloodwalk
 priv const CPIO_HEADER_SIZE: u64 = 110u64
 
 pub fn sig_cpio_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("cpio", b"070701".to_vec()))
-    t.push(mk_magic("cpio", b"070702".to_vec()))
-    t
+    [
+        mk_magic("cpio", b"070701"),
+        mk_magic("cpio", b"070702"),
+    ]
 }
 
 /// The 8-digit field at `at`. As Rust's `from_str_radix`, allows a leading '+'.
@@ -36,9 +36,9 @@ priv fn cpio_entry(data: [u8], at: u64) -> Option<(u64, bool)> {
     // Upstream wants more than just the header.
     if !has_bytes(data, at, CPIO_HEADER_SIZE + 1u64) { return .None }
     if !starts_with(data, at, b"070701") && !starts_with(data, at, b"070702") { return .None }
-    let .Some(data_size) = cpio_hex(data, at + 54u64) else { return .None }
+    let data_size = cpio_hex(data, at + 54u64)?
     // Includes the terminating NUL.
-    let .Some(name_size) = cpio_hex(data, at + 94u64) else { return .None }
+    let name_size = cpio_hex(data, at + 94u64)?
     let name_start: u64 = at + CPIO_HEADER_SIZE
     if name_size == 0u64 || !has_bytes(data, name_start, name_size - 1u64) { return .None }
     let name: [u8] = data[name_start..name_start + name_size - 1u64]

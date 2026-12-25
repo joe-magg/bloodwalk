@@ -8,10 +8,10 @@
 namespace bloodwalk
 
 pub fn sig_gif_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("gif", b"GIF87a".to_vec()))
-    t.push(mk_magic("gif", b"GIF89a".to_vec()))
-    t
+    [
+        mk_magic("gif", b"GIF87a"),
+        mk_magic("gif", b"GIF89a"),
+    ]
 }
 
 /// Port of parse_gif_flags: returns the actual color table size in bytes.

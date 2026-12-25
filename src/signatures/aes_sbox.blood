@@ -3,10 +3,10 @@
 namespace bloodwalk
 
 pub fn sig_aes_sbox_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("aes_sbox", b"\x63\x7C\x77\x7B\xF2\x6B\x6F\xC5".to_vec()))
-    t.push(mk_magic("aes_sbox", b"\x52\x09\x6A\xD5\x30\x36\xA5\x38".to_vec()))
-    t
+    [
+        mk_magic("aes_sbox", b"\x63\x7C\x77\x7B\xF2\x6B\x6F\xC5"),
+        mk_magic("aes_sbox", b"\x52\x09\x6A\xD5\x30\x36\xA5\x38"),
+    ]
 }
 
 pub fn sig_aes_sbox_parse(data: [u8], off: u64) -> Option<Hit> {

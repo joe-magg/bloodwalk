@@ -19,14 +19,14 @@
 namespace bloodwalk
 
 pub fn sig_vxworks_symtab_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("vxworks_symtab", b"\x00\x00\x05\x00\x00\x00\x00\x00"))
-    t.push(mk_magic("vxworks_symtab", b"\x00\x00\x07\x00\x00\x00\x00\x00"))
-    t.push(mk_magic("vxworks_symtab", b"\x00\x00\x09\x00\x00\x00\x00\x00"))
-    t.push(mk_magic("vxworks_symtab", b"\x00\x05\x00\x00\x00\x00\x00\x00"))
-    t.push(mk_magic("vxworks_symtab", b"\x00\x07\x00\x00\x00\x00\x00\x00"))
-    t.push(mk_magic("vxworks_symtab", b"\x00\x09\x00\x00\x00\x00\x00\x00"))
-    t
+    [
+        mk_magic("vxworks_symtab", b"\x00\x00\x05\x00\x00\x00\x00\x00"),
+        mk_magic("vxworks_symtab", b"\x00\x00\x07\x00\x00\x00\x00\x00"),
+        mk_magic("vxworks_symtab", b"\x00\x00\x09\x00\x00\x00\x00\x00"),
+        mk_magic("vxworks_symtab", b"\x00\x05\x00\x00\x00\x00\x00\x00"),
+        mk_magic("vxworks_symtab", b"\x00\x07\x00\x00\x00\x00\x00\x00"),
+        mk_magic("vxworks_symtab", b"\x00\x09\x00\x00\x00\x00\x00\x00"),
+    ]
 }
 
 priv fn vxworks_symtab_u32(data: [u8], at: u64, big: bool) -> Option<u64> {
@@ -41,7 +41,7 @@ pub fn sig_vxworks_symtab_parse(data: [u8], off: u64) -> Option<Hit> {
     let start: u64 = off - MAGIC_OFFSET
 
     // get_symtab_endianness reads byte 9 of the symbol table data: 0 => big.
-    let .Some(probe) = get_u8(data, start + 9u64) else { return .None }
+    let probe = get_u8(data, start + 9u64)?
     let big_endian: bool = probe == 0u8
 
     let cur: u64 = start

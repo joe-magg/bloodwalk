@@ -4,15 +4,11 @@
 /// the "salt" reported is "ed__" and the first half of the real one.
 namespace bloodwalk
 
-pub fn sig_openssl_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("openssl", b"Salted__".to_vec()))
-    t
-}
+pub fn sig_openssl_magics() -> Vec<Magic> { [mk_magic("openssl", b"Salted__")] }
 
 pub fn sig_openssl_parse(data: [u8], off: u64) -> Option<Hit> {
     if !starts_with(data, off, b"Salted__") { return .None }
-    let .Some(salt) = get_u64be(data, off + 4u64) else { return .None }
+    let salt = get_u64be(data, off + 4u64)?
     .Some(Hit {
         name: "openssl",
         offset: off,

@@ -2,16 +2,12 @@
 /// is accepted, although the description says RIFF.
 namespace bloodwalk
 
-pub fn sig_riff_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("riff", b"RIFF".to_vec()))
-    t
-}
+pub fn sig_riff_magics() -> Vec<Magic> { [mk_magic("riff", b"RIFF")] }
 
 pub fn sig_riff_parse(data: [u8], off: u64) -> Option<Hit> {
     if !has_bytes(data, off, 16u64) { return .None }
     if !starts_with(data, off, b"RIFF") || !starts_with(data, off + 8u64, b"WEBP") { return .None }
-    let .Some(file_size) = get_u32le(data, off + 4u64) else { return .None }
+    let file_size = get_u32le(data, off + 4u64)?
     // Upstream drops the last character of the chunk type: "VP8 ", "VP8L" and
     // "VP8X" are all shown as "VP8".
     let chunk_type: str = try { trim_unicode(std.text.from_utf8_slice(data[off + 12u64..off + 15u64])?) } catch {

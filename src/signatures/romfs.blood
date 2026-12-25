@@ -28,11 +28,11 @@ priv fn romfs_align16(x: u64) -> u64 {
 
 /// Port of structures/romfs.rs parse_romfs_header.
 priv fn romfs_parse_header(data: [u8], off: u64) -> Option<RomfsHeader> {
-    let .Some(magic) = get_u64be(data, off) else { return .None }
+    let magic = get_u64be(data, off)?
     // "-rom1fs-" (redundant after the scan magic match, but keeps the parser
     // self-contained for direct calls).
     if magic != 0x2d726f6d3166732du64 { return .None }
-    let .Some(image_size) = get_u32be(data, off + 8u64) else { return .None }
+    let image_size = get_u32be(data, off + 8u64)?
 
     // Rust: header["image_size"] > header_size (16)
     if image_size <= 16u64 { return .None }
@@ -45,7 +45,7 @@ priv fn romfs_parse_header(data: [u8], off: u64) -> Option<RomfsHeader> {
     let sum: u64 = 0
     let i: u64 = 0
     while i < crc_data_len {
-        let .Some(w) = get_u32be(data, off + i) else { return .None }
+        let w = get_u32be(data, off + i)?
         sum = (sum + w) & 4294967295u64
         i = i + 4u64
     }
@@ -68,9 +68,9 @@ priv fn romfs_parse_entry(data: [u8], base: u64, img_len: u64, rel: u64) -> Opti
     if rel > img_len { return .None }
     if img_len - rel < 16u64 { return .None }
 
-    let .Some(raw_next) = get_u32be(data, base + rel) else { return .None }
-    let .Some(info) = get_u32be(data, base + rel + 4u64) else { return .None }
-    let .Some(size) = get_u32be(data, base + rel + 8u64) else { return .None }
+    let raw_next = get_u32be(data, base + rel)?
+    let info = get_u32be(data, base + rel + 4u64)?
+    let size = get_u32be(data, base + rel + 8u64)?
 
     // File name is a NUL-terminated string immediately after the 16-byte entry header.
     let name_start: u64 = base + rel + 16u64
@@ -138,7 +138,7 @@ priv fn romfs_process_entries(data: [u8], base: u64, img_len: u64, start: u64,
                     if entry.file_type == 1u64 {
                         let children = romfs_process_entries(data, base, img_len,
                             entry.info, depth + 1u64, mut budget)
-                        let .Some(_c) = children else { return .None }
+                        let _c = children?
                     }
                     // Only directories, regular files and symlinks count.
                     if entry.file_type == 1u64 || entry.file_type == 2u64
@@ -158,7 +158,7 @@ priv fn romfs_process_entries(data: [u8], base: u64, img_len: u64, start: u64,
 }
 
 pub fn sig_romfs_parse(data: [u8], off: u64) -> Option<Hit> {
-    let .Some(header) = romfs_parse_header(data, off) else { return .None }
+    let header = romfs_parse_header(data, off)?
 
     // Extraction dry run: the image must fit after `off` and contain at least
     // one root file entry that parses cleanly.
@@ -166,7 +166,7 @@ pub fn sig_romfs_parse(data: [u8], off: u64) -> Option<Hit> {
     let budget: u64 = header.image_size
     let root_entries = romfs_process_entries(data, off, header.image_size,
         header.header_size, 0u64, mut budget)
-    let .Some(n_root) = root_entries else { return .None }
+    let n_root = root_entries?
     if n_root == 0u64 { return .None }
 
     let size: u64 = header.image_size

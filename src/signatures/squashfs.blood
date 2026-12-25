@@ -80,19 +80,19 @@ priv const SQUASHFS_COMPRESSION: [str; 7] = ["unknown", "gzip", "lzma", "lzo", "
 
 pub fn sig_squashfs_parse(data: [u8], off: u64) -> Option<Hit> {
     if !has_bytes(data, off, 121u64) { return .None }
-    let .Some(raw_version) = get_u16le(data, off + 28u64) else { return .None }
+    let raw_version = get_u16le(data, off + 28u64)?
     let little: bool = raw_version >= 1u64 && raw_version <= 4u64
-    let .Some(version) = u16_at(data, off + 28u64, little) else { return .None }
+    let version = u16_at(data, off + 28u64, little)?
     if version == 0u64 || version > 4u64 { return .None }
     let at: SquashfsLayout = if version == 4u64 { SQUASHFS_V4 } else { SQUASHFS_V3 }
 
-    let .Some(inode_count) = u32_at(data, off + 4u64, little) else { return .None }
-    let .Some(minor_version) = u16_at(data, off + 30u64, little) else { return .None }
-    let .Some(modified) = u32_at(data, off + at.modified, little) else { return .None }
-    let .Some(block_size) = u32_at(data, off + at.block_size, little) else { return .None }
-    let .Some(block_log) = u16_at(data, off + at.block_log, little) else { return .None }
-    let .Some(image_size) = u64_at(data, off + at.image_size, little) else { return .None }
-    let .Some(uid_table) = u64_at(data, off + at.uid_table, little) else { return .None }
+    let inode_count = u32_at(data, off + 4u64, little)?
+    let minor_version = u16_at(data, off + 30u64, little)?
+    let modified = u32_at(data, off + at.modified, little)?
+    let block_size = u32_at(data, off + at.block_size, little)?
+    let block_log = u16_at(data, off + at.block_log, little)?
+    let image_size = u64_at(data, off + at.image_size, little)?
+    let uid_table = u64_at(data, off + at.uid_table, little)?
     // Older versions do not say.
     let compression: u64 = if version == 4u64 { u16_at(data, off + 20u64, little) ?? 0u64 } else { 0u64 }
 

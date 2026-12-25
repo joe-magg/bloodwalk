@@ -23,8 +23,8 @@ pub fn sig_autel_parse(data: [u8], off: u64) -> Option<Hit> {
     // magic u64 + data_size u32 + header_size u32 + 16-byte copyright = 32.
     if !has_bytes(data, off, 32u64) { return .None }
 
-    let .Some(data_size) = get_u32le(data, off + 8u64) else { return .None }
-    let .Some(header_size) = get_u32le(data, off + 12u64) else { return .None }
+    let data_size = get_u32le(data, off + 8u64)?
+    let header_size = get_u32le(data, off + 12u64)?
     if header_size != EXPECTED_HEADER_SIZE { return .None }
 
     let copyright: str = cstring(data, off + 16u64, 16u64)

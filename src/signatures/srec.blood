@@ -6,17 +6,9 @@
 /// S7, S8 or S9 record.
 namespace bloodwalk
 
-pub fn sig_srecord_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("srecord", b"S00600004844521B".to_vec()))
-    t
-}
+pub fn sig_srecord_magics() -> Vec<Magic> { [mk_magic("srecord", b"S00600004844521B")] }
 
-pub fn sig_srecord_generic_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_short_magic("srecord_generic", b"S0".to_vec(), 0u64))
-    t
-}
+pub fn sig_srecord_generic_magics() -> Vec<Magic> { [mk_short_magic("srecord_generic", b"S0", 0u64)] }
 
 priv fn srec_find_footer(input: std.ReadMap, off: u64) -> Option<u64> {
     let from: u64 = off
@@ -50,11 +42,11 @@ pub fn sig_srec_parse(input: std.ReadMap, off: u64, mut footer: NextFound) -> Op
 }
 
 pub fn sig_srecord_parse(input: std.ReadMap, off: u64, mut footer: NextFound) -> Option<Hit> {
-    let .Some(hit) = sig_srec_parse(input, off, mut footer) else { return .None }
+    let hit = sig_srec_parse(input, off, mut footer)?
     .Some(Hit { name: "srecord", ..hit })
 }
 
 pub fn sig_srecord_generic_parse(input: std.ReadMap, off: u64, mut footer: NextFound) -> Option<Hit> {
-    let .Some(hit) = sig_srec_parse(input, off, mut footer) else { return .None }
+    let hit = sig_srec_parse(input, off, mut footer)?
     .Some(Hit { name: "srecord_generic", ..hit })
 }

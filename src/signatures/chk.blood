@@ -23,11 +23,7 @@ namespace bloodwalk
 
 priv const CHK_MAGIC: [u8; 4] = b"*#$^"
 
-pub fn sig_chk_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("chk", CHK_MAGIC.to_vec()))
-    t
-}
+pub fn sig_chk_magics() -> Vec<Magic> { [mk_magic("chk", CHK_MAGIC.to_vec())] }
 
 pub fn sig_chk_parse(data: [u8], off: u64) -> Option<Hit> {
     let STRUCT_SIZE: u64 = 40u64
@@ -38,9 +34,9 @@ pub fn sig_chk_parse(data: [u8], off: u64) -> Option<Hit> {
         return .None
     }
 
-    let .Some(header_size) = get_u32be(data, off + 4u64) else { return .None }
-    let .Some(rootfs_size) = get_u32be(data, off + 24u64) else { return .None }
-    let .Some(kernel_size) = get_u32be(data, off + 28u64) else { return .None }
+    let header_size = get_u32be(data, off + 4u64)?
+    let rootfs_size = get_u32be(data, off + 24u64)?
+    let kernel_size = get_u32be(data, off + 28u64)?
 
     // parse_chk_header: header_size must be > struct_size and <= 100.
     if header_size <= STRUCT_SIZE || header_size > MAX_EXPECTED_HEADER_SIZE {

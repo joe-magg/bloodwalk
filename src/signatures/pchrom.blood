@@ -29,11 +29,7 @@
 /// default 0 for this parser).
 namespace bloodwalk
 
-pub fn sig_pchrom_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("pchrom", b"\x5a\xa5\xf0\x0f"))
-    t
-}
+pub fn sig_pchrom_magics() -> Vec<Magic> { [mk_magic("pchrom", b"\x5a\xa5\xf0\x0f")] }
 
 @overflow(wrap)
 priv fn sig_pchrom_sub(a: u64, b: u64) -> u64 {
@@ -50,9 +46,9 @@ pub fn sig_pchrom_parse(data: [u8], off: u64) -> Option<Hit> {
     // this is data[off..off+8].
     if !has_bytes(data, off, 8u64) { return .None }
 
-    let .Some(fcba_b) = get_u8(data, off + 4u64) else { return .None }
-    let .Some(nc_b) = get_u8(data, off + 5u64) else { return .None }
-    let .Some(frba_nr) = get_u16le(data, off + 6u64) else { return .None }
+    let fcba_b = get_u8(data, off + 4u64)?
+    let nc_b = get_u8(data, off + 5u64)?
+    let frba_nr = get_u16le(data, off + 6u64)?
     let fcba: u64 = fcba_b.to_u64()
     let nc: u64 = nc_b.to_u64()
 
@@ -67,7 +63,7 @@ pub fn sig_pchrom_parse(data: [u8], off: u64) -> Option<Hit> {
     let i: u64 = 0u64
     while i < 5u64 {
         let entry_off: u64 = start + region_base_addr + i * 4u64
-        let .Some(region_value) = get_u32le(data, entry_off) else { return .None }
+        let region_value = get_u32le(data, entry_off)?
         let region_base: u64 = (region_value & 0x1FFFu64) << 12u64
         let region_limit: u64 = (((region_value & 0x1FFF0000u64) >> 4u64) | 0xFFFFu64) + 1u64
         let region_size: u64 = sig_pchrom_sub(region_limit, region_base)

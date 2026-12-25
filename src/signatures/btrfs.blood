@@ -33,18 +33,18 @@ pub fn sig_btrfs_parse(data: [u8], off: u64) -> Option<Hit> {
     if !has_bytes(data, start, 0x11000u64) { return .None }
 
     let sb: u64 = start + 0x10000u64
-    let .Some(header_checksum) = get_u32le(data, sb) else { return .None }
+    let header_checksum = get_u32le(data, sb)?
 
     // CRC over btrfs_header_data[0x20..] (0x1000 - 0x20 = 0xFE0 bytes).
     let computed: u32 = std.hash.crc32c(data[sb + 0x20u64..sb + 0x1000u64])
     if header_checksum != computed.to_u64() { return .None }
 
-    let .Some(total_bytes) = get_u64le(data, sb + 0x70u64) else { return .None }
-    let .Some(bytes_used) = get_u64le(data, sb + 0x78u64) else { return .None }
-    let .Some(sector_size) = get_u32le(data, sb + 0x90u64) else { return .None }
-    let .Some(node_size) = get_u32le(data, sb + 0x94u64) else { return .None }
-    let .Some(leaf_size) = get_u32le(data, sb + 0x98u64) else { return .None }
-    let .Some(stripe_size) = get_u32le(data, sb + 0x9cu64) else { return .None }
+    let total_bytes = get_u64le(data, sb + 0x70u64)?
+    let bytes_used = get_u64le(data, sb + 0x78u64)?
+    let sector_size = get_u32le(data, sb + 0x90u64)?
+    let node_size = get_u32le(data, sb + 0x94u64)?
+    let leaf_size = get_u32le(data, sb + 0x98u64)?
+    let stripe_size = get_u32le(data, sb + 0x9cu64)?
 
     let desc: str = "BTRFS file system, node size: ${node_size}, sector size: ${sector_size}, leaf size: ${leaf_size}, stripe size: ${stripe_size}, bytes used: ${bytes_used}, total size: ${total_bytes} bytes"
     .Some(Hit {

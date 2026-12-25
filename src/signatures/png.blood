@@ -5,11 +5,7 @@
 /// Deviation: upstream spins forever when the file ends before IEND; we reject.
 namespace bloodwalk
 
-pub fn sig_png_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("png", b"\x89PNG\r\n\x1A\n\x00\x00\x00\x0DIHDR".to_vec()))
-    t
-}
+pub fn sig_png_magics() -> Vec<Magic> { [mk_magic("png", b"\x89PNG\r\n\x1A\n\x00\x00\x00\x0DIHDR")] }
 
 pub fn sig_png_parse(data: [u8], off: u64) -> Option<Hit> {
     if off > data.len() { return .None }

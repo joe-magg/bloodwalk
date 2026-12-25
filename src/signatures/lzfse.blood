@@ -3,39 +3,39 @@
 namespace bloodwalk
 
 pub fn sig_lzfse_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("lzfse", b"bvx-".to_vec()))
-    t.push(mk_magic("lzfse", b"bvx1".to_vec()))
-    t.push(mk_magic("lzfse", b"bvx2".to_vec()))
-    t.push(mk_magic("lzfse", b"bvxn".to_vec()))
-    t
+    [
+        mk_magic("lzfse", b"bvx-"),
+        mk_magic("lzfse", b"bvx1"),
+        mk_magic("lzfse", b"bvx2"),
+        mk_magic("lzfse", b"bvxn"),
+    ]
 }
 
 /// Size of the block at `at`, header included, unless it is the last.
 priv fn lzfse_block_size(data: [u8], at: u64) -> Option<u64> {
     if starts_with(data, at, b"bvx-") {
         // Not compressed.
-        let .Some(raw_size) = get_u32le(data, at + 4u64) else { return .None }
+        let raw_size = get_u32le(data, at + 4u64)?
         return .Some(8u64 + raw_size)
     }
     if starts_with(data, at, b"bvxn") {
         // LZVN.
-        let .Some(payload_size) = get_u32le(data, at + 8u64) else { return .None }
+        let payload_size = get_u32le(data, at + 8u64)?
         return .Some(12u64 + payload_size)
     }
     if starts_with(data, at, b"bvx1") {
         // Upstream needs only the 50 bytes before the frequency tables.
         if !has_bytes(data, at, 50u64) { return .None }
-        let .Some(literal_size) = get_u32le(data, at + 20u64) else { return .None }
-        let .Some(lmd_size) = get_u32le(data, at + 24u64) else { return .None }
+        let literal_size = get_u32le(data, at + 20u64)?
+        let lmd_size = get_u32le(data, at + 24u64)?
         return .Some(770u64 + literal_size + lmd_size)
     }
     if starts_with(data, at, b"bvx2") {
         // The same sizes, packed into 20-bit fields, and the header's own.
         if !has_bytes(data, at, 32u64) { return .None }
-        let .Some(packed_1) = get_u64le(data, at + 8u64) else { return .None }
-        let .Some(packed_2) = get_u64le(data, at + 16u64) else { return .None }
-        let .Some(header_size) = get_u32le(data, at + 24u64) else { return .None }
+        let packed_1 = get_u64le(data, at + 8u64)?
+        let packed_2 = get_u64le(data, at + 16u64)?
+        let header_size = get_u32le(data, at + 24u64)?
         return .Some(header_size + ((packed_1 >> 20u64) & 0xFFFFFu64) + ((packed_2 >> 40u64) & 0xFFFFFu64))
     }
     .None
@@ -44,7 +44,7 @@ priv fn lzfse_block_size(data: [u8], at: u64) -> Option<u64> {
 pub fn sig_lzfse_parse(data: [u8], off: u64) -> Option<Hit> {
     let at: u64 = off
     while !starts_with(data, at, b"bvx$") {
-        let .Some(block_size) = lzfse_block_size(data, at) else { return .None }
+        let block_size = lzfse_block_size(data, at)?
         if block_size == 0u64 { return .None }
         at = at + block_size
     }

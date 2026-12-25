@@ -26,11 +26,7 @@ priv fn lz4_xxh32_short(data: [u8]) -> u32 requires data.len() < 16u64 {
     h ^ (h >> 16u32)
 }
 
-pub fn sig_lz4_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("lz4", b"\x04\x22\x4D\x18".to_vec()))
-    t
-}
+pub fn sig_lz4_magics() -> Vec<Magic> { [mk_magic("lz4", b"\x04\x22\x4D\x18")] }
 
 pub fn sig_lz4_parse(data: [u8], off: u64) -> Option<Hit> {
     if !has_bytes(data, off, 6u64) || !starts_with(data, off, b"\x04\x22\x4D\x18") { return .None }
@@ -44,7 +40,7 @@ pub fn sig_lz4_parse(data: [u8], off: u64) -> Option<Hit> {
 
     // The header ends with the second byte of the hash of its other fields.
     let hash_at: u64 = off + 6u64 + content_size + dictionary_id
-    let .Some(stored_hash) = get_u8(data, hash_at) else { return .None }
+    let stored_hash = get_u8(data, hash_at)?
     if ((lz4_xxh32_short(data[off + 4u64..hash_at]) >> 8u32) & 0xFFu32) != stored_hash.to_u32() { return .None }
 
     let block: u64 = hash_at + 1u64

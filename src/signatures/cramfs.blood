@@ -21,7 +21,7 @@ priv fn cramfs_parse_header(data: [u8], base: u64) -> Option<CramfsHeader> {
     // 4+4+4+4+8+8+4+4+4+4 = 48 byte superblock structure.
     if !has_bytes(data, base, 48u64) { return .None }
 
-    let .Some(magic_le) = get_u32le(data, base) else { return .None }
+    let magic_le = get_u32le(data, base)?
     let big_endian: bool = false
     if magic_le == 0x28cd3d45u64 {
         big_endian = false
@@ -35,16 +35,16 @@ priv fn cramfs_parse_header(data: [u8], base: u64) -> Option<CramfsHeader> {
     let checksum: u64 = 0
     let file_count: u64 = 0
     if big_endian {
-        let .Some(sz) = get_u32be(data, base + 4u64) else { return .None }
-        let .Some(crc) = get_u32be(data, base + 32u64) else { return .None }
-        let .Some(fc) = get_u32be(data, base + 44u64) else { return .None }
+        let sz = get_u32be(data, base + 4u64)?
+        let crc = get_u32be(data, base + 32u64)?
+        let fc = get_u32be(data, base + 44u64)?
         size = sz
         checksum = crc
         file_count = fc
     } else {
-        let .Some(sz) = get_u32le(data, base + 4u64) else { return .None }
-        let .Some(crc) = get_u32le(data, base + 32u64) else { return .None }
-        let .Some(fc) = get_u32le(data, base + 44u64) else { return .None }
+        let sz = get_u32le(data, base + 4u64)?
+        let crc = get_u32le(data, base + 32u64)?
+        let fc = get_u32le(data, base + 44u64)?
         size = sz
         checksum = crc
         file_count = fc
@@ -84,7 +84,7 @@ pub fn sig_cramfs_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     if off < 16u64 { return .None }
     let base: u64 = off - 16u64
 
-    let .Some(header) = cramfs_parse_header(data, base) else { return .None }
+    let header = cramfs_parse_header(data, base)?
     let size: u64 = header.size
     if !has_bytes(data, base, size) { return .None }
 

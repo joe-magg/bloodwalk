@@ -8,11 +8,7 @@ namespace bloodwalk
 
 priv const WIND_KERNEL_MAGIC: [u8; 13] = b"WIND version "
 
-pub fn sig_wind_kernel_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("wind_kernel", WIND_KERNEL_MAGIC.to_vec()))
-    t
-}
+pub fn sig_wind_kernel_magics() -> Vec<Magic> { [mk_magic("wind_kernel", WIND_KERNEL_MAGIC.to_vec())] }
 
 pub fn sig_wind_kernel_parse(data: [u8], off: u64) -> Option<Hit> {
     let MAGIC_SIZE: u64 = 13u64

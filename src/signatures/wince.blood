@@ -15,18 +15,14 @@ namespace bloodwalk
 
 priv const WINCE_MAGIC: [u8; 7] = b"B000FF\n"
 
-pub fn sig_wince_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("wince", WINCE_MAGIC.to_vec()))
-    t
-}
+pub fn sig_wince_magics() -> Vec<Magic> { [mk_magic("wince", WINCE_MAGIC.to_vec())] }
 
 pub fn sig_wince_parse(data: [u8], off: u64) -> Option<Hit> {
     if !starts_with(data, off, WINCE_MAGIC) { return .None }
     if !has_bytes(data, off, 15u64) { return .None }
 
-    let .Some(base_address) = get_u32le(data, off + 7u64) else { return .None }
-    let .Some(image_size) = get_u32le(data, off + 11u64) else { return .None }
+    let base_address = get_u32le(data, off + 7u64)?
+    let image_size = get_u32le(data, off + 11u64)?
 
     // Extractor dry-run: process_wince_blocks over data immediately after header.
     let blocks_base: u64 = off + 15u64

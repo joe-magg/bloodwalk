@@ -38,12 +38,12 @@ pub fn sig_efigpt_parse(data: [u8], off: u64) -> Option<Hit> {
     let gpt: u64 = base + BLOCK_SIZE
     if !has_bytes(data, gpt, 92u64) { return .None }
 
-    let .Some(revision) = get_u32le(data, gpt + 8u64) else { return .None }
-    let .Some(reserved) = get_u32le(data, gpt + 20u64) else { return .None }
-    let .Some(partition_entry_lba) = get_u64le(data, gpt + 72u64) else { return .None }
-    let .Some(partition_entry_count) = get_u32le(data, gpt + 80u64) else { return .None }
-    let .Some(partition_entry_size) = get_u32le(data, gpt + 84u64) else { return .None }
-    let .Some(partition_entries_crc) = get_u32le(data, gpt + 88u64) else { return .None }
+    let revision = get_u32le(data, gpt + 8u64)?
+    let reserved = get_u32le(data, gpt + 20u64)?
+    let partition_entry_lba = get_u64le(data, gpt + 72u64)?
+    let partition_entry_count = get_u32le(data, gpt + 80u64)?
+    let partition_entry_size = get_u32le(data, gpt + 84u64)?
+    let partition_entries_crc = get_u32le(data, gpt + 88u64)?
 
     if reserved != 0u64 { return .None }
     if revision != 0x00010000u64 { return .None }

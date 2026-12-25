@@ -5,15 +5,15 @@
 namespace bloodwalk
 
 pub fn sig_pem_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("pem_certificate", b"-----BEGIN CERTIFICATE-----".to_vec()))
-    t.push(mk_magic("pem_public_key", b"-----BEGIN PUBLIC KEY-----".to_vec()))
-    t.push(mk_magic("pem_private_key", b"-----BEGIN PRIVATE KEY-----".to_vec()))
-    t.push(mk_magic("pem_private_key", b"-----BEGIN EC PRIVATE KEY-----".to_vec()))
-    t.push(mk_magic("pem_private_key", b"-----BEGIN RSA PRIVATE KEY-----".to_vec()))
-    t.push(mk_magic("pem_private_key", b"-----BEGIN DSA PRIVATE KEY-----".to_vec()))
-    t.push(mk_magic("pem_private_key", b"-----BEGIN OPENSSH PRIVATE KEY-----".to_vec()))
-    t
+    [
+        mk_magic("pem_certificate", b"-----BEGIN CERTIFICATE-----"),
+        mk_magic("pem_public_key", b"-----BEGIN PUBLIC KEY-----"),
+        mk_magic("pem_private_key", b"-----BEGIN PRIVATE KEY-----"),
+        mk_magic("pem_private_key", b"-----BEGIN EC PRIVATE KEY-----"),
+        mk_magic("pem_private_key", b"-----BEGIN RSA PRIVATE KEY-----"),
+        mk_magic("pem_private_key", b"-----BEGIN DSA PRIVATE KEY-----"),
+        mk_magic("pem_private_key", b"-----BEGIN OPENSSH PRIVATE KEY-----"),
+    ]
 }
 
 /// Where the END line at `at` ends, if it is one.
@@ -38,7 +38,7 @@ priv fn pem_find_end(input: std.ReadMap, off: u64) -> Option<u64> {
 priv fn pem_size(input: std.ReadMap, off: u64, mut end_line: NextFound) -> Option<u64> {
     let data: [u8] = input.view_of()
     let .Some(at) = find_next(mut end_line, off) { from => pem_find_end(input, from) } else { return .None }
-    let .Some(end) = pem_end_line(data, at) else { return .None }
+    let end = pem_end_line(data, at)?
     while end < data.len() && (data[end] == 0x0Du8 || data[end] == 0x0Au8) { end = end + 1u64 }
     .Some(end - off)
 }
@@ -88,7 +88,7 @@ priv fn pem_is_valid(block: [u8]) -> bool {
 }
 
 priv fn pem_parse(input: std.ReadMap, off: u64, name: str, description: str, mut end_line: NextFound) -> Option<Hit> {
-    let .Some(size) = pem_size(input, off, mut end_line) else { return .None }
+    let size = pem_size(input, off, mut end_line)?
     if !pem_is_valid(input.view_of()[off..off + size]) { return .None }
     .Some(Hit {
         name: name.clone(),

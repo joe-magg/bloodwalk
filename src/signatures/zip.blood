@@ -4,11 +4,7 @@
 /// signature; without one the archive is rejected.
 namespace bloodwalk
 
-pub fn sig_zip_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("zip", b"PK\x03\x04".to_vec()))
-    t
-}
+pub fn sig_zip_magics() -> Vec<Magic> { [mk_magic("zip", b"PK\x03\x04")] }
 
 /// Whether the local file header has no reserved flag set and a compression
 /// method that upstream knows.
@@ -41,8 +37,8 @@ pub fn sig_zip_parse(input: std.ReadMap, off: u64, mut end: NextFound) -> Option
     let data: [u8] = input.view_of()
     if !zip_header_ok(data, off) { return .None }
     let .Some(eocd) = find_next(mut end, off) { from => zip_find_end(input, from) } else { return .None }
-    let .Some(file_count) = get_u16le(data, eocd + 10u64) else { return .None }
-    let .Some(comment_length) = get_u16le(data, eocd + 20u64) else { return .None }
+    let file_count = get_u16le(data, eocd + 10u64)?
+    let comment_length = get_u16le(data, eocd + 20u64)?
     let size: u64 = eocd + 22u64 + comment_length - off
     .Some(Hit {
         name: "zip",

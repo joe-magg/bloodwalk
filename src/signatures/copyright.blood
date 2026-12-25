@@ -4,11 +4,11 @@
 namespace bloodwalk
 
 pub fn sig_copyright_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("copyright", b"copyright".to_vec()))
-    t.push(mk_magic("copyright", b"Copyright".to_vec()))
-    t.push(mk_magic("copyright", b"COPYRIGHT".to_vec()))
-    t
+    [
+        mk_magic("copyright", b"copyright"),
+        mk_magic("copyright", b"Copyright"),
+        mk_magic("copyright", b"COPYRIGHT"),
+    ]
 }
 
 pub fn sig_copyright_parse(input: std.ReadMap, off: u64, mut last_end: NextFound) -> Option<Hit> {

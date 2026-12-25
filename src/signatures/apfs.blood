@@ -40,13 +40,13 @@ pub fn sig_apfs_parse(data: [u8], off: u64) -> Option<Hit> {
     // nx_xp_max_file_systems at relative 0xB4 (0x98 bytes from the magic).
     if !has_bytes(data, off, 0x98u64) { return .None }
 
-    let .Some(block_size) = get_u32le(data, off + 4u64) else { return .None }
-    let .Some(block_count) = get_u64le(data, off + 8u64) else { return .None }
-    let .Some(nx_features) = get_u64le(data, off + 0x10u64) else { return .None }
-    let .Some(nx_ro_compat) = get_u64le(data, off + 0x18u64) else { return .None }
-    let .Some(nx_incompat) = get_u64le(data, off + 0x20u64) else { return .None }
-    let .Some(nx_xp_test_type) = get_u32le(data, off + 0x90u64) else { return .None }
-    let .Some(max_fs) = get_u32le(data, off + 0x94u64) else { return .None }
+    let block_size = get_u32le(data, off + 4u64)?
+    let block_count = get_u64le(data, off + 8u64)?
+    let nx_features = get_u64le(data, off + 0x10u64)?
+    let nx_ro_compat = get_u64le(data, off + 0x18u64)?
+    let nx_incompat = get_u64le(data, off + 0x20u64)?
+    let nx_xp_test_type = get_u32le(data, off + 0x90u64)?
+    let max_fs = get_u32le(data, off + 0x94u64)?
 
     if block_size == 0u64 || block_count == 0u64 { return .None }
     if nx_features > 3u64 { return .None }

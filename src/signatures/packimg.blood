@@ -23,7 +23,7 @@ pub fn sig_packimg_parse(data: [u8], off: u64) -> Option<Hit> {
     if off > data.len() { return .None }
     // Structure: 5 little-endian u32 fields = 20 bytes; data_size at +16.
     if !has_bytes(data, off, 20u64) { return .None }
-    let .Some(data_size) = get_u32le(data, off + 16u64) else { return .None }
+    let data_size = get_u32le(data, off + 16u64)?
 
     let available_data: u64 = data.len() - off
     // Rust: available_data >= header_size + data_size (both small; no overflow).

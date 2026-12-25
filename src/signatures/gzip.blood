@@ -43,10 +43,10 @@ priv fn parse_gzip_header(data: [u8], off: u64) -> Option<GzipInfo> {
     let avail: u64 = data.len() - off
     if avail < 10u64 { return .None }
 
-    let .Some(method_b) = get_u8(data, off + 2u64) else { return .None }
-    let .Some(flags_b) = get_u8(data, off + 3u64) else { return .None }
-    let .Some(timestamp) = get_u32le(data, off + 4u64) else { return .None }
-    let .Some(osid_b) = get_u8(data, off + 9u64) else { return .None }
+    let method_b = get_u8(data, off + 2u64)?
+    let flags_b = get_u8(data, off + 3u64)?
+    let timestamp = get_u32le(data, off + 4u64)?
+    let osid_b = get_u8(data, off + 9u64)?
     let method: u64 = method_b.to_u64()
     let flags: u64 = flags_b.to_u64()
     let osid: u64 = osid_b.to_u64()
@@ -61,7 +61,7 @@ priv fn parse_gzip_header(data: [u8], off: u64) -> Option<GzipInfo> {
     // Optional extra field: 4-byte header (id u16, extra_data_len u16) + extra data.
     if (flags & 4u64) != 0u64 {
         if pos + 4u64 > avail { return .None }
-        let .Some(extra_len) = get_u16le(data, off + pos + 2u64) else { return .None }
+        let extra_len = get_u16le(data, off + pos + 2u64)?
         if extra_len > avail - pos - 4u64 { return .None }
         pos = pos + 4u64 + extra_len
     }
@@ -93,11 +93,7 @@ priv fn parse_gzip_header(data: [u8], off: u64) -> Option<GzipInfo> {
     .Some(GzipInfo { size: pos, timestamp: timestamp, os: os, original_name: original_name })
 }
 
-pub fn sig_gzip_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_magic("gzip", b"\x1F\x8B\x08".to_vec()))
-    t
-}
+pub fn sig_gzip_magics() -> Vec<Magic> { [mk_magic("gzip", b"\x1F\x8B\x08")] }
 
 pub fn sig_gzip_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     let data: [u8] = input.view_of()
@@ -115,7 +111,7 @@ pub fn sig_gzip_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
 
 /// The hit for a stream already known to be valid, of `deflate_data_size` bytes.
 pub fn sig_gzip_hit(data: [u8], off: u64, deflate_data_size: u64) -> Option<Hit> {
-    let .Some(hdr) = parse_gzip_header(data, off) else { return .None }
+    let hdr = parse_gzip_header(data, off)?
     let total_size: u64 = hdr.size + deflate_data_size + 4u64 + 4u64
 
     let original_file_name_text: str = ""

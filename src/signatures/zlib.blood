@@ -4,11 +4,11 @@
 namespace bloodwalk
 
 pub fn sig_zlib_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    t.push(mk_short_magic("zlib", b"\x78\x9C".to_vec(), 0u64))
-    t.push(mk_short_magic("zlib", b"\x78\xDA".to_vec(), 0u64))
-    t.push(mk_short_magic("zlib", b"\x78\x5E".to_vec(), 0u64))
-    t
+    [
+        mk_short_magic("zlib", b"\x78\x9C", 0u64),
+        mk_short_magic("zlib", b"\x78\xDA", 0u64),
+        mk_short_magic("zlib", b"\x78\x5E", 0u64),
+    ]
 }
 
 pub fn sig_zlib_parse(input: std.ReadMap, off: u64) -> Option<Hit> {

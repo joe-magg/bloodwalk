@@ -21,19 +21,19 @@ pub fn sig_fat_parse(data: [u8], off: u64) -> Option<Hit> {
     // 36-byte boot sector prefix parsed by Rust.
     if !has_bytes(data, base, 36u64) { return .None }
 
-    let .Some(opcode1) = get_u8(data, base) else { return .None }
+    let opcode1 = get_u8(data, base)?
     // opcode2 (+1), opcode3 (+2) and oem_name (+3..11) are parsed but unused.
-    let .Some(bytes_per_sector) = get_u16le(data, base + 11u64) else { return .None }
-    let .Some(sectors_per_cluster) = get_u8(data, base + 13u64) else { return .None }
-    let .Some(reserved_sectors) = get_u16le(data, base + 14u64) else { return .None }
-    let .Some(fat_count) = get_u8(data, base + 16u64) else { return .None }
+    let bytes_per_sector = get_u16le(data, base + 11u64)?
+    let sectors_per_cluster = get_u8(data, base + 13u64)?
+    let reserved_sectors = get_u16le(data, base + 14u64)?
+    let fat_count = get_u8(data, base + 16u64)?
     // root_entries_count_16 (+17) parsed but unused.
-    let .Some(total_sectors_16) = get_u16le(data, base + 19u64) else { return .None }
-    let .Some(media_type) = get_u8(data, base + 21u64) else { return .None }
-    let .Some(fat_size_16) = get_u16le(data, base + 22u64) else { return .None }
+    let total_sectors_16 = get_u16le(data, base + 19u64)?
+    let media_type = get_u8(data, base + 21u64)?
+    let fat_size_16 = get_u16le(data, base + 22u64)?
     // sectors_per_track (+24), number_of_heads (+26), hidden_sectors (+28)
     // are parsed but unused.
-    let .Some(total_sectors_32) = get_u32le(data, base + 32u64) else { return .None }
+    let total_sectors_32 = get_u32le(data, base + 32u64)?
 
     if opcode1 != 0xebu8 && opcode1 != 0xe9u8 { return .None }
 

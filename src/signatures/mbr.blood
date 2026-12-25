@@ -54,10 +54,10 @@ pub fn sig_mbr_parse(data: [u8], off: u64) -> Option<Hit> {
     let i: u64 = 0u64
     while i < partition_count {
         let entry: u64 = base + partition_table_offset + i * partition_entry_size
-        let .Some(status) = get_u8(data, entry) else { return .None }
-        let .Some(os_type) = get_u8(data, entry + 4u64) else { return .None }
-        let .Some(lba_start) = get_u32le(data, entry + 8u64) else { return .None }
-        let .Some(lba_size) = get_u32le(data, entry + 12u64) else { return .None }
+        let status = get_u8(data, entry)?
+        let os_type = get_u8(data, entry + 4u64)?
+        let lba_start = get_u32le(data, entry + 8u64)?
+        let lba_size = get_u32le(data, entry + 12u64)?
 
         // OS type of zero or LBA size of 0 can be ignored.
         if os_type != 0u8 || lba_size != 0u64 {

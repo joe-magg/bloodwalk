@@ -36,10 +36,10 @@ pub fn sig_rsa_parse(data: [u8], off: u64) -> Option<Hit> {
         if !has_bytes(data, off, size) || data[off + k.terminator_offset] != 0xD2u8 { return .None }
 
         let at: u64 = off + k.magic_len
-        let .Some(key_id) = get_u64be(data, at) else { return .None }
+        let key_id = get_u64be(data, at)?
         let usage: u8 = data[at + 8u64]
         if usage != 1u8 && usage != 2u8 { return .None }
-        let .Some(length) = get_u16be(data, at + 9u64) else { return .None }
+        let length = get_u16be(data, at + 9u64)?
         if length > k.bits || length + 7u64 < k.bits { return .None }
 
         let key_id_hex: std.bytes.Bytes = std.bytes.Bytes.new()
