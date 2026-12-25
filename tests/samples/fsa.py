@@ -112,12 +112,44 @@ def make_squashfs():
     write("sq_v4_le_embed.bin", sq_v4(prefix=37))
     write("sq_v4_be_embed.bin", sq_v4(little=False, magic=b"sqsh", prefix=23))
 
-    # Versions 1..4 in both byte orders (v1..v3 use the v3 layout).
+    # Versions 1..4 in both byte orders. Versions 1 and 2 take their image
+    # size and UID table offset from the *_2 fields, not the v3 layout fields.
     for major in (1, 2, 3):
         write(f"sq_v{major}_le.bin", sq_v4(major=major, little=True,
                                           magic=b"hsqs", block_size=65536, block_log=16))
         write(f"sq_v{major}_be.bin", sq_v4(major=major, little=False,
                                           magic=b"sqsh", block_size=65536, block_log=16))
+    for major in (1, 2):
+        for little, tag, magic in ((True, "le", b"hsqs"), (False, "be", b"sqsh")):
+            good = bytearray(sq_v4(major=major, little=little, magic=magic,
+                                   block_size=65536, block_log=16,
+                                   uid_entry=0, uid_entry_width=4))
+            # Bogus v3-layout image_size (+63) and uid_start (+71) are ignored.
+            put(good, 63, p64(1, little))
+            put(good, 71, p64(2, little))
+            write(f"sq_v{major}_{tag}_fields2_ok.bin", bytes(good))
+            # *_2 image_size at +8 wins over a sane v3-layout size.
+            badsize = bytearray(sq_v4(major=major, little=little, magic=magic,
+                                      block_size=65536, block_log=16,
+                                      uid_entry=0, uid_entry_width=4))
+            put(badsize, 8, p32(120, little))
+            write(f"sq_v{major}_{tag}_bytes_used_120.bin", bytes(badsize))
+            past = bytearray(sq_v4(major=major, little=little, magic=magic,
+                                   block_size=65536, block_log=16,
+                                   uid_entry=0, uid_entry_width=4))
+            put(past, 8, p32(301, little))
+            write(f"sq_v{major}_{tag}_bytes_used_past_eof.bin", bytes(past))
+            # *_2 uid_start at +12 wins; 119 is not past the 119-byte header.
+            baduid = bytearray(sq_v4(major=major, little=little, magic=magic,
+                                     block_size=65536, block_log=16,
+                                     uid_entry=0, uid_entry_width=4))
+            put(baduid, 12, p32(119, little))
+            write(f"sq_v{major}_{tag}_uid_start_119.bin", bytes(baduid))
+            # First UID entry is a u32 for v1/v2; out of range rejects.
+            badentry = bytearray(sq_v4(major=major, little=little, magic=magic,
+                                       block_size=65536, block_log=16,
+                                       uid_entry=301, uid_entry_width=4))
+            write(f"sq_v{major}_{tag}_uid_entry_301.bin", bytes(badentry))
     write("sq_v4_le.bin", sq_v4())
     write("sq_v4_be.bin", sq_v4(little=False, magic=b"sqsh"))
 

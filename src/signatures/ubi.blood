@@ -1,46 +1,13 @@
-/// UBI and UBIFS: port of binwalk signatures/ubi.rs + structures/ubi.rs.
-/// Both parsers are registered from upstream's signatures/ubi.rs module:
-///   - "ubi":   magic "UBI#\x01\x00\x00\x00" (8 bytes), EC header, description
-///              "UBI image";
-///   - "ubifs": magic 31 18 10 06 (4 bytes), superblock, description
-///              "UBIFS image" (UBI_FS_DESCRIPTION).
-///
-/// Validation mirrors the Rust parsers:
-///   - UBIFS superblock is a little-endian 128-byte structure (+3968 bytes of
-///     padding included in the CRC span, total 4096). Requires padding1 (+22
-///     u32) == 0, padding2 (+86 u16) == 0, node_type (+20 u8) == 6,
-///     group_type (+21 u8) <= 2, and the u32 header_crc (+4) to equal
-///     ubi_crc(bytes [8..4096]); ubi_crc is
-///     (!standard_crc32) & 0xFFFFFFFF, i.e. crc32 ^ 0xFFFFFFFF.
-///     Size = leb_count (+40 u32) * leb_size (+36 u32). Confidence HIGH.
-///   - UBI erase-count header is a big-endian 64-byte structure; requires all
-///     padding fields zero, data_offset (+20 u32) >= 64,
-///     volume_id_header_offset (+16 u32) >= 64, both absolute offsets < file
-///     length (strict), and header_crc (+60) equal to ubi_crc(bytes [0..60]).
-///   - UBI image size scans the slice starting at the EC header for every
-///     overlapping occurrence of "UBI!\x01", parses a 64-byte big-endian
-///     volume header at each, requiring padding1 (+16 u32), padding2 (+36
-///     u32), padding3 (+48 u64) and padding4 (+56 u32) all zero and
-///     header_crc (+60) == ubi_crc(bytes [0..60]). Each valid volume header
-///     increments block_count; the distance between consecutive valid volume
-///     headers is tallied, the most frequent distance is leb_size, and
-///     image_size = block_count * leb_size (requires both nonzero).
-///     Description: "UBI image, version: <version>, image size: <n> bytes".
-///     Confidence HIGH.
-///
-/// Deviations:
-///   - Ties for most-common LEB distance are broken deterministically by
-///     first-seen order; Rust iterates a HashMap (arbitrary tie order).
-///   - The EC/volume/superblock structure parsers in Rust rely on the scanner
-///     magic match; this port redundantly checks the registered magic bytes
-///     at the match offset, which cannot reject any scan-reachable input.
+/// UBI and UBIFS: the UBI erase-counter and volume headers in big-endian UBI
+/// nodes, and the little-endian UBIFS superblock, all CRC-checked. UBI compares
+/// big-endian CRC32 complement over the header before its CRC field.
 namespace bloodwalk
 
 priv const UBI_VOL_MAGIC: [u8; 5] = b"UBI!\x01"
-priv const UBI_EC_MAGIC: [u8; 8] = b"UBI#\x01\x00\x00\x00"
+priv const UBI_EC_MAGIC: [u8; 5] = b"UBI#\x01"
 priv const UBIFS_MAGIC: [u8; 4] = b"\x31\x18\x10\x06"
 
-pub fn sig_ubi_magics() -> Vec<Magic> { [mk_magic("ubi", b"UBI#\x01\x00\x00\x00")] }
+pub fn sig_ubi_magics() -> Vec<Magic> { [mk_magic("ubi", b"UBI#\x01")] }
 
 pub fn sig_ubifs_magics() -> Vec<Magic> { [mk_magic("ubifs", b"\x31\x18\x10\x06")] }
 
@@ -62,21 +29,9 @@ priv fn ubi_parse_ec_header(data: [u8], off: u64) -> Option<UbiEcHeader> {
     if !has_bytes(data, off, 64u64) { return .None }
 
     let version = get_u8(data, off + 4u64)?
-    let pad1a = get_u8(data, off + 5u64)?
-    let pad1b = get_u8(data, off + 6u64)?
-    let pad1c = get_u8(data, off + 7u64)?
     let volume_offset = get_u32be(data, off + 16u64)?
     let data_offset = get_u32be(data, off + 20u64)?
-    let pad2 = get_u64be(data, off + 28u64)?
-    let pad3 = get_u64be(data, off + 36u64)?
-    let pad4 = get_u64be(data, off + 44u64)?
-    let pad5 = get_u64be(data, off + 52u64)?
     let stored_crc = get_u32be(data, off + 60u64)?
-
-    if pad1a != 0u64 || pad1b != 0u64 || pad1c != 0u64
-        || pad2 != 0u64 || pad3 != 0u64 || pad4 != 0u64 || pad5 != 0u64 {
-        return .None
-    }
 
     // Offsets must lie beyond the 64-byte EC header.
     if data_offset < 64u64 || volume_offset < 64u64 { return .None }
