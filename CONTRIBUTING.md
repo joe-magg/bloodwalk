@@ -32,7 +32,8 @@ takes about 10% more instructions.
     blood test .
     tests/t zip        # the formats you changed, compared with Binwalk
 
-`tests/README.md` lists what these need.
+`tests/t` needs Binwalk itself: see `tests/README.md`. If you do not have it, say so
+in the pull request.
 
 Do not extract files inside the repository: `blood` refuses to run while
 `extractions/` contains a symbolic link.
@@ -73,9 +74,11 @@ Then register it:
 
 - `src/registry.blood`: add it to the list of signatures, in the same place as in
   Binwalk's `magic.rs`, and to the functions that return its magic bytes and parse it.
+- `tests/known.txt`: a small file that has one and a damaged one that must be
+  rejected, with what Binwalk finds in them. `blood test .` tries many damaged
+  copies of them as well.
 - `tests/formats.toml`: name its samples. A script in `tests/samples/` should
-  generate some, including damaged ones that must be rejected.
-- `tests/foobar_tests.blood`: its unit tests.
+  generate one for each decision in the parser, on both sides of each limit.
 
 About parsers:
 
