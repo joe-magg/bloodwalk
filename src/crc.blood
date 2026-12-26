@@ -5,15 +5,15 @@ namespace bloodwalk
 
 @overflow(wrap)
 priv fn crc64_table() -> [u64; 2048] {
-    let t: [u64; 2048] = [0u64; 2048]
-    for i in 0u64..2048u64 {
-        if i < 256u64 {
-            let c: u64 = i
-            for _k in 0u64..8u64 { c = (c >> 1u64) ^ (0xC96C5795D7870F42u64 & (0u64 - (c & 1u64))) }
+    let t = [0u64; 2048]
+    for i in 0..2048 {
+        if i < 256 {
+            let c = i
+            for _ in 0..8 { c = (c >> 1) ^ (0xC96C5795D7870F42 & (0 - (c & 1))) }
             t[i] = c
         } else {
-            let p: u64 = t[i - 256u64]
-            t[i] = (p >> 8u64) ^ t[p & 0xFFu64]
+            let p = t[i - 256]
+            t[i] = (p >> 8) ^ t[p & 0xFF]
         }
     }
     t
@@ -23,7 +23,7 @@ priv const CRC64_TAB: [u64; 2048] = crc64_table()
 
 /// Feed `data[off .. off + n]` into a raw CRC-32 state (no inversions).
 pub fn crc32_update(crc: u32, data: [u8], off: u64, n: u64) -> u32 {
-    std.hash.crc32_from(crc ^ 0xFFFFFFFFu32, data[off..off + n]) ^ 0xFFFFFFFFu32
+    std.hash.crc32_from(crc ^ 0xFFFFFFFF, data[off..off + n]) ^ 0xFFFFFFFF
 }
 
 /// The same, followed by 24 more zero bytes: what a word contributes to the one that is
@@ -31,8 +31,8 @@ pub fn crc32_update(crc: u32, data: [u8], off: u64, n: u64) -> u32 {
 @overflow(wrap)
 priv fn crc64_far_table() -> [u64; 2048] {
     let t = CRC64_TAB
-    for i in 0u64..2048 {
-        for _k in 0u64..24 { t[i] = (t[i] >> 8) ^ CRC64_TAB[t[i] & 0xFF] }
+    for i in 0..2048 {
+        for _ in 0..24 { t[i] = (t[i] >> 8) ^ CRC64_TAB[t[i] & 0xFF] }
     }
     t
 }
@@ -50,7 +50,7 @@ priv fn crc64_word(tab: [u64; 2048], x: u64) -> u64 {
 @overflow(wrap)
 pub fn crc64_update(start: u64, data: [u8]) -> u64 {
     let crc = start
-    let at: u64 = 0
+    let at = 0u64
     if data.len() >= 64 {
         let (a, b, c, d) = (crc, 0u64, 0u64, 0u64)
         crc = 0
@@ -81,6 +81,6 @@ pub fn crc64_update(start: u64, data: [u8]) -> u64 {
 /// Standard zlib CRC-32, which is what upstream's `common::crc32` computes;
 /// 0 when the range is out of bounds.
 pub fn crc32(data: [u8], off: u64, n: u64) -> u64 {
-    if !has_bytes(data, off, n) { return 0u64 }
+    if !has_bytes(data, off, n) { return 0 }
     std.hash.crc32(data[off..off + n]).to_u64()
 }

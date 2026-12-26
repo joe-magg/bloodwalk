@@ -11,21 +11,21 @@ pub fn ascii_lower(s: str) -> str { std.text.ascii_lower_str(s) }
 
 /// The rows as listed: by description, ignoring case.
 pub fn sorted_signatures() -> Vec<Signature> {
-    let entries: Vec<Signature> = [s.clone() for s in SIGNATURES]
+    let entries = [s.clone() for s in SIGNATURES]
     entries.sort_by_key() { e => ascii_lower(e.description) }
     entries
 }
 
 pub fn signature_list_text(width: u64, color: bool) -> str {
-    let delim: str = text_line(line_delimiter_for(width), ANSI_HEADER, color)
-    let header: str = "${pad_to_length("Signature Description", COLUMN1_WIDTH)}${pad_to_length("Signature Name", COLUMN2_WIDTH)}Extraction Utility"
-    let out: str = "${delim}${text_line(header, ANSI_HEADER, color)}${delim}"
-    let entries: Vec<Signature> = sorted_signatures()
-    let extractable: u64 = 0u64
+    let delim = text_line(line_delimiter_for(width), ANSI_HEADER, color)
+    let header = "${pad_to_length("Signature Description", COLUMN1_WIDTH)}${pad_to_length("Signature Name", COLUMN2_WIDTH)}Extraction Utility"
+    let out = "${delim}${text_line(header, ANSI_HEADER, color)}${delim}"
+    let entries = sorted_signatures()
+    let extractable = 0u64
     for e in entries {
-        let utility: str = extractor_utility(e.name)
-        if utility != "None" { extractable = extractable + 1u64 }
-        let line: str = "${pad_to_length(e.description, COLUMN1_WIDTH)}${pad_to_length(e.name, COLUMN2_WIDTH)}${utility}"
+        let utility = extractor_utility(e.name)
+        if utility != "None" { extractable = extractable + 1 }
+        let line = "${pad_to_length(e.description, COLUMN1_WIDTH)}${pad_to_length(e.name, COLUMN2_WIDTH)}${utility}"
         out.push(text_line(line, if e.short { ANSI_YELLOW } else { ANSI_GREEN }, color))
     }
     out.push("${delim}\nTotal signatures: ${entries.len()}\nExtractable signatures: ${extractable}\n")

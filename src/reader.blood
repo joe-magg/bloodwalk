@@ -15,37 +15,37 @@ pub fn get_u8(data: [u8], off: u64) -> Option<u8> {
 
 @inline
 pub fn get_u16le(data: [u8], off: u64) -> Option<u64> {
-    if has_bytes(data, off, 2u64) { .Some(std.bytes.load_u16_le(data, off).to_u64()) } else { .None }
+    if has_bytes(data, off, 2) { .Some(std.bytes.load_u16_le(data, off).to_u64()) } else { .None }
 }
 
 @inline
 pub fn get_u16be(data: [u8], off: u64) -> Option<u64> {
-    if has_bytes(data, off, 2u64) { .Some(std.bytes.load_u16_be(data, off).to_u64()) } else { .None }
+    if has_bytes(data, off, 2) { .Some(std.bytes.load_u16_be(data, off).to_u64()) } else { .None }
 }
 
 @inline
 pub fn get_u24le(data: [u8], off: u64) -> Option<u64> {
-    if has_bytes(data, off, 3u64) { .Some(std.bytes.load_u24_le(data, off).to_u64()) } else { .None }
+    if has_bytes(data, off, 3) { .Some(std.bytes.load_u24_le(data, off).to_u64()) } else { .None }
 }
 
 @inline
 pub fn get_u32le(data: [u8], off: u64) -> Option<u64> {
-    if has_bytes(data, off, 4u64) { .Some(std.bytes.load_u32_le(data, off).to_u64()) } else { .None }
+    if has_bytes(data, off, 4) { .Some(std.bytes.load_u32_le(data, off).to_u64()) } else { .None }
 }
 
 @inline
 pub fn get_u32be(data: [u8], off: u64) -> Option<u64> {
-    if has_bytes(data, off, 4u64) { .Some(std.bytes.load_u32_be(data, off).to_u64()) } else { .None }
+    if has_bytes(data, off, 4) { .Some(std.bytes.load_u32_be(data, off).to_u64()) } else { .None }
 }
 
 @inline
 pub fn get_u64le(data: [u8], off: u64) -> Option<u64> {
-    if has_bytes(data, off, 8u64) { .Some(std.bytes.load_u64_le(data, off)) } else { .None }
+    if has_bytes(data, off, 8) { .Some(std.bytes.load_u64_le(data, off)) } else { .None }
 }
 
 @inline
 pub fn get_u64be(data: [u8], off: u64) -> Option<u64> {
-    if has_bytes(data, off, 8u64) { .Some(std.bytes.load_u64_be(data, off)) } else { .None }
+    if has_bytes(data, off, 8) { .Some(std.bytes.load_u64_be(data, off)) } else { .None }
 }
 
 /// True if `pat` occurs at `off` (and fits entirely).
@@ -57,26 +57,26 @@ pub fn starts_with(data: [u8], off: u64, pat: [u8]) -> bool {
 /// must use this: rejected candidates repeat the search, so a byte-by-byte
 /// loop makes scanning a file full of them very slow.
 pub fn find_from(data: [u8], from: u64, pat: [u8]) -> Option<u64> {
-    if from >= data.len() || pat.len() == 0u64 || pat.len() > data.len() - from { return .None }
-    let at: u64 = std.bytes.find(data, from, data.len(), pat)
+    if from >= data.len() || pat.len() == 0 || pat.len() > data.len() - from { return .None }
+    let at = std.bytes.find(data, from, data.len(), pat)
     if at == data.len() { .None } else { .Some(at) }
 }
 
 /// The first NUL or byte of malformed UTF-8 in `data[from .. to]`, or `to`. Goes by blocks,
 /// because parsers often look for text in binary data without a NUL nearby.
 pub fn text_end(data: [u8], from: u64, to: u64) -> u64 {
-    let at: u64 = from
+    let at = from
     while at < to {
-        let stop: u64 = if to - at > 4096u64 { at + 4096u64 } else { to }
+        let stop = if to - at > 4096 { at + 4096 } else { to }
         // Do not split a character. More than 3 continuation bytes are malformed.
-        for _k in 0u64..3u64 { if stop < to && (data[stop] & 0xC0u8) == 0x80u8 { stop = stop - 1u64 } }
-        let end: u64 = std.bytes.find_byte(data, at, stop, 0u8)
+        for _ in 0..3 { if stop < to && (data[stop] & 0xC0) == 0x80 { stop = stop - 1 } }
+        let end = std.bytes.find_byte(data, at, stop, 0)
         try { std.bytes.validate_utf8(data[at..end])? } catch {
             std.Malformed { at: bad } => {
                 // A character cut short is reported at what follows it, which can
                 // be the NUL or the start of valid text.
-                let cut_short: bool = at + bad == end || data[at + bad] < 0x80u8
-                return if cut_short { at + bad - 1u64 } else { at + bad }
+                let cut_short = at + bad == end || data[at + bad] < 0x80
+                return if cut_short { at + bad - 1 } else { at + bad }
             }
         }
         if end < stop { return end }
@@ -86,14 +86,14 @@ pub fn text_end(data: [u8], from: u64, to: u64) -> u64 {
 }
 
 /// Whether the text before `end`, found by `text_end`, is complete.
-pub fn ends_text(data: [u8], end: u64) -> bool { end >= data.len() || data[end] == 0u8 }
+pub fn ends_text(data: [u8], end: u64) -> bool { end >= data.len() || data[end] == 0 }
 
 /// Port of `common::get_cstring` on up to `max` bytes at `off`: the text before
 /// the first NUL, or "" if that is not valid UTF-8.
 pub fn cstring(data: [u8], off: u64, max: u64) -> str {
     if off >= data.len() { return "" }
-    let stop: u64 = if max < data.len() - off { off + max } else { data.len() }
-    let end: u64 = text_end(data, off, stop)
+    let stop = if max < data.len() - off { off + max } else { data.len() }
+    let end = text_end(data, off, stop)
     if end < stop && !ends_text(data, end) { return "" }
     try { std.text.from_utf8_slice(data[off..end])? } catch { std.Malformed { .. } => "" }
 }
@@ -101,54 +101,54 @@ pub fn cstring(data: [u8], off: u64, max: u64) -> str {
 /// Format an epoch timestamp the way Binwalk's `epoch_to_string` does:
 /// `%Y-%m-%d %H:%M:%S` in UTC; empty string if out of representable range.
 pub fn epoch_str(epoch: u64) -> str {
-    if epoch > 253402300799u64 { return "" }
-    let days: u64 = epoch / 86400u64
-    let secs: u64 = epoch % 86400u64
+    if epoch > 253402300799 { return "" }
+    let days = epoch / 86400
+    let secs = epoch % 86400
     let (y, m, d) = civil_from_days(days)
-    let hh: u64 = secs / 3600u64
-    let mm: u64 = (secs % 3600u64) / 60u64
-    let ss: u64 = secs % 60u64
+    let hh = secs / 3600
+    let mm = (secs % 3600) / 60
+    let ss = secs % 60
     "${pad4(y)}-${pad2(m)}-${pad2(d)} ${pad2(hh)}:${pad2(mm)}:${pad2(ss)}"
 }
 
 priv fn civil_from_days(z_in: u64) -> (u64, u64, u64) {
     // Howard Hinnant's civil_from_days, shifted so day 0 = 1970-01-01.
-    let z: i64 = z_in.to_i64() + 719468i64
-    let era: i64 = if z >= 0i64 { z } else { z - 146096i64 } / 146097i64
-    let doe: i64 = z - era * 146097i64
-    let yoe: i64 = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
-    let y: i64 = yoe + era * 400i64
-    let doy: i64 = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
-    let mp: i64 = (5i64 * doy + 2i64) / 153i64
-    let d: i64 = doy - (153i64 * mp + 2i64) / 5i64 + 1i64
-    let m: i64 = if mp < 10i64 { mp + 3i64 } else { mp - 9i64 }
-    let y_adj: i64 = if m <= 2i64 { y + 1i64 } else { y }
+    let z = z_in.to_i64() + 719468
+    let era = if z >= 0 { z } else { z - 146096 } / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let y = yoe + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let y_adj = if m <= 2 { y + 1 } else { y }
     (y_adj.to_u64(), m.to_u64(), d.to_u64())
 }
 
 priv fn pad2(v: u64) -> str {
-    if v < 10u64 { "0${v}" } else { "${v}" }
+    if v < 10 { "0${v}" } else { "${v}" }
 }
 
 priv fn pad4(v: u64) -> str {
-    if v < 10u64 { "000${v}" }
-    else if v < 100u64 { "00${v}" }
-    else if v < 1000u64 { "0${v}" }
+    if v < 10 { "000${v}" }
+    else if v < 100 { "00${v}" }
+    else if v < 1000 { "0${v}" }
     else { "${v}" }
 }
 
 /// Rust `str::trim`: strips Unicode whitespace, where Blood's `.trim()` only
 /// strips ASCII.
 pub fn trim_unicode(s: str) -> str {
-    let start: u64 = 0u64
+    let start = 0u64
     while start < s.len() {
         let d = std.text.decode_char(s, start)
         if !std.text.is_whitespace(d.c) { break }
         start = start + d.len
     }
-    let end: u64 = s.len()
+    let end = s.len()
     while end > start {
-        let at: u64 = std.text.char_start_before(s, end)
+        let at = std.text.char_start_before(s, end)
         if !std.text.is_whitespace(std.text.decode_char(s, at).c) { break }
         end = at
     }
