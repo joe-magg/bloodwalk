@@ -4,7 +4,6 @@
 namespace bloodwalk
 
 pub fn sig_pjl_parse(data: [u8], off: u64) -> Option<Found> {
-    if !starts_with(data, off, b"\x1B%-12345X@PJL") { return .None }
     let start = off + 9
     // Empty if it is not UTF-8.
     let pjl_text = cstring(data, start, data.len() - start)
@@ -12,7 +11,6 @@ pub fn sig_pjl_parse(data: [u8], off: u64) -> Option<Found> {
 
     let display_text = pjl_text.replace("\r", " ").replace("\n", "")
     .Some(Found {
-        offset: off,
         size: pjl_text.len(),
         description: "HP Printer Job Language data: \"${display_text}\"",
         confidence: CONF_LOW,

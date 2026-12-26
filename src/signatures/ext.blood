@@ -1,25 +1,16 @@
-/// ext: port of binwalk signatures/ext.rs (+ structures/ext.rs)
-///
-/// Six non-short magics 0x53 0xEF plus state, errors and minor revision 0. The
-/// magic is at +1080 of the image, so the hit offset is `off - 1080`. At least
-/// 2048 bytes from there are required; the 84-byte superblock prefix at +1024
-/// selects the OS, revision, first data block and block size (log_block_size <= 2),
-/// and the total size is block_size * blocks_count.
-///
+/// EXT filesystem: the superblock is 1024 bytes in, and must be there in full.
+/// 
 /// The description labels are shifted relative to the fields, as in Binwalk:
 /// "block count" has free_blocks_count, "free blocks" reserved_blocks_count.
 namespace bloodwalk
 
-priv const EXT_MAGIC_OFFSET: u64 = 1080
 priv const EXT_SUPERBLOCK_OFFSET: u64 = 1024
 priv const EXT_SUPERBLOCK_SIZE: u64 = 1024
 
 pub fn sig_ext_parse(data: [u8], off: u64) -> Option<Found> {
-    if off < EXT_MAGIC_OFFSET { return .None }
-    let base = off - EXT_MAGIC_OFFSET
-    if !has_bytes(data, base, EXT_SUPERBLOCK_OFFSET + EXT_SUPERBLOCK_SIZE) { return .None }
+    if !has_bytes(data, off, EXT_SUPERBLOCK_OFFSET + EXT_SUPERBLOCK_SIZE) { return .None }
 
-    let sb = base + EXT_SUPERBLOCK_OFFSET
+    let sb = off + EXT_SUPERBLOCK_OFFSET
     let inodes_count = get_u32le(data, sb)?
     let blocks_count = get_u32le(data, sb + 4)?
     let reserved_blocks_count = get_u32le(data, sb + 8)?
@@ -50,7 +41,6 @@ pub fn sig_ext_parse(data: [u8], off: u64) -> Option<Found> {
 
     let desc = "EXT filesystem for ${os}, inodes: ${inodes_count}, block size: ${block_size}, block count: ${free_blocks_count}, free blocks: ${reserved_blocks_count}, reserved blocks: ${blocks_count}, total size: ${image_size} bytes"
     .Some(Found {
-        offset: base,
         size: image_size,
         description: desc,
         confidence: CONF_MED,

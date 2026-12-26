@@ -10,9 +10,7 @@ pub fn openssl_description(data: [u8], off: u64) -> Option<str> {
 }
 
 pub fn sig_openssl_parse(data: [u8], off: u64) -> Option<Found> {
-    if !starts_with(data, off, b"Salted__") { return .None }
     .Some(Found {
-        offset: off,
         size: 0,
         description: openssl_description(data, off)?,
         confidence: if off == 0 { CONF_MED } else { CONF_LOW },

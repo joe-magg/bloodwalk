@@ -1,34 +1,22 @@
-/// Linux ARM boot executable zImage: port of binwalk signatures/linux.rs
-/// (linux_arm_zimage_magic/parser) and structures/linux.rs
-/// (parse_linux_arm_zimage_header).
-///
-/// Magic is at header offset 36, in either byte order of 0x016F2818. The header
-/// starts 36 bytes earlier with eight identical little-endian u32 NOPs:
-/// 0xE1A00000 means little endian, 0x0000A0E1 big endian. Size stays 0.
+/// Linux ARM boot executable zImage: begins with eight identical instructions that do
+/// nothing, whose byte order is that of the kernel.
 namespace bloodwalk
 
-priv const LINUX_ARM_ZIMAGE_MAGIC_OFFSET: u64 = 36
 priv const LINUX_ARM_ZIMAGE_NOP_LE: u64 = 0xE1A00000
 priv const LINUX_ARM_ZIMAGE_NOP_BE: u64 = 0x0000A0E1
 
 pub fn sig_linux_arm_zimage_parse(data: [u8], off: u64) -> Option<Found> {
-    if off < LINUX_ARM_ZIMAGE_MAGIC_OFFSET { return .None }
-    if !starts_with(data, off, b"\x18\x28\x6f\x01")
-        && !starts_with(data, off, b"\x01\x6f\x28\x18") { return .None }
+    if !has_bytes(data, off, 32) { return .None }
 
-    let start = off - LINUX_ARM_ZIMAGE_MAGIC_OFFSET
-    if !has_bytes(data, start, 32) { return .None }
-
-    let nop1 = get_u32le(data, start)?
+    let nop1 = get_u32le(data, off)?
     for i in 1..8 {
-        if get_u32le(data, start + i * 4)? != nop1 { return .None }
+        if get_u32le(data, off + i * 4)? != nop1 { return .None }
     }
     let endianness = if nop1 == LINUX_ARM_ZIMAGE_NOP_LE { "little" }
         else if nop1 == LINUX_ARM_ZIMAGE_NOP_BE { "big" }
         else { return .None }
 
     .Some(Found {
-        offset: start,
         size: 0,
         description: "Linux ARM boot executable zImage, ${endianness} endian",
         confidence: CONF_MED,

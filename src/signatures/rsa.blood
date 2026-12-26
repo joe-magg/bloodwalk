@@ -43,7 +43,6 @@ pub fn sig_rsa_parse(data: [u8], off: u64) -> Option<Found> {
         let key_id_hex = std.bytes.Bytes.new()
         key_id_hex.push_hex(key_id, 16, .Upper)
         return .Some(Found {
-            offset: off,
             size: size,
             description: "RSA encrypted session key, ${k.bits} bits, can sign: ${usage == 1}, can encrypt: true, key ID: 0x${std.text.from_utf8_lossy(key_id_hex.view_of())}",
             confidence: CONF_MED,

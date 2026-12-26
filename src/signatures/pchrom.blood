@@ -1,10 +1,4 @@
-/// Intel PCH ROM (pchrom): port of binwalk signatures/pchrom.rs
-/// (+ structures/pchrom.rs).
-///
-/// Magic "5a a5 f0 0f" lives at +16 of the image, so the hit is at `off - 16`.
-/// The 8-byte header at the magic must have fcba 3, frba_nr 4 and nc in {0,1}.
-/// Five 32-bit region entries at +0, +4, +8, +12, +16 are read (entry 4 overlaps
-/// the magic); the largest finite limit sets the size, plus the 16-byte header.
+/// Intel PCH ROM. The largest end of the first five regions, plus 16 bytes, is the size.
 namespace bloodwalk
 
 @overflow(wrap)
@@ -13,13 +7,11 @@ priv fn sig_pchrom_sub(a: u64, b: u64) -> u64 {
 }
 
 pub fn sig_pchrom_parse(data: [u8], off: u64) -> Option<Found> {
-    if off < 16 || off > data.len() { return .None }
-    let start = off - 16
-    if !has_bytes(data, off, 8) { return .None }
+    if !has_bytes(data, off, 24) { return .None }
 
-    let fcba = get_u8(data, off + 4)?.to_u64()
-    let nc = get_u8(data, off + 5)?.to_u64()
-    let frba_nr = get_u16le(data, off + 6)?
+    let fcba = get_u8(data, off + 20)?.to_u64()
+    let nc = get_u8(data, off + 21)?.to_u64()
+    let frba_nr = get_u16le(data, off + 22)?
     if fcba != 3 || frba_nr != 4 { return .None }
     if nc != 0 && nc != 1 { return .None }
 
@@ -28,7 +20,7 @@ pub fn sig_pchrom_parse(data: [u8], off: u64) -> Option<Found> {
 
     let image_size = 0u64
     for i in 0..5 {
-        let entry_off = start + region_base_addr + i * 4
+        let entry_off = off + region_base_addr + i * 4
         let region_value = get_u32le(data, entry_off)?
         let region_base = (region_value & 0x1FFF) << 12
         let region_limit = (((region_value & 0x1FFF0000) >> 4) | 0xFFFF) + 1
@@ -42,7 +34,6 @@ pub fn sig_pchrom_parse(data: [u8], off: u64) -> Option<Found> {
     let header_size = 16
     let size = header_size + image_size
     .Some(Found {
-        offset: start,
         size: size,
         description: "Intel serial flash for PCH ROM",
         confidence: CONF_LOW,

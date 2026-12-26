@@ -1,15 +1,8 @@
-/// EFI GPT: port of binwalk signatures/efigpt.rs (+ structures/efigpt.rs).
-///
-/// The magic "EFI PART" follows the MBR's 55 AA at +510, so the reported image
-/// starts at `off - 510`. The 92-byte GPT header at +512 must be revision 1.0
-/// with reserved zero; the entry array (wrapping LBA arithmetic) must fit, match
-/// partition_entries_crc, and contain a non-empty partition. Size is the farthest
-/// ending LBA clamped to the input. Binwalk does not check header_size,
-/// header_crc, my_lba or alternate_lba.
+/// EFI GPT. The 92-byte header follows the 512 bytes of an MBR. The partition entries must
+/// match their checksum and contain a non-empty partition; the size is the farthest end of
+/// one, or what the file has. Binwalk checks neither the header's own checksum nor its size.
 namespace bloodwalk
 
-priv const EFIGPT_MAGIC: [u8; 10] = b"\x55\xaaEFI PART"
-priv const EFIGPT_MAGIC_OFFSET: u64 = 510
 priv const EFIGPT_BLOCK_SIZE: u64 = 512
 
 @overflow(wrap)
@@ -23,9 +16,7 @@ priv fn efigpt_entries_end(start: u64, count: u64, size: u64) -> u64 {
 }
 
 pub fn sig_efigpt_parse(data: [u8], off: u64) -> Option<Found> {
-    if !starts_with(data, off, EFIGPT_MAGIC) || off < EFIGPT_MAGIC_OFFSET { return .None }
-    let base = off - EFIGPT_MAGIC_OFFSET
-    let gpt = base + EFIGPT_BLOCK_SIZE
+    let gpt = off + EFIGPT_BLOCK_SIZE
     if !has_bytes(data, gpt, 92) { return .None }
 
     let revision = get_u32le(data, gpt + 8)?
@@ -41,11 +32,11 @@ pub fn sig_efigpt_parse(data: [u8], off: u64) -> Option<Found> {
     // and then uses slice.get(start..end), which requires start <= end <= len.
     let part_start = efigpt_lba_to_offset(partition_entry_lba)
     let part_end = efigpt_entries_end(part_start, partition_entry_count, partition_entry_size)
-    let efi_len = data.len() - base
+    let efi_len = data.len() - off
     if part_start > part_end || part_end > efi_len { return .None }
 
     let entries_len = part_end - part_start
-    let entries_base = base + part_start
+    let entries_base = off + part_start
     if crc32(data, entries_base, entries_len) != partition_entries_crc { return .None }
 
     // Upstream ignores an entry with less than 56 bytes left for it. An entry
@@ -69,11 +60,9 @@ pub fn sig_efigpt_parse(data: [u8], off: u64) -> Option<Found> {
     }
     if total_size == 0 { return .None }
 
-    // Rust's available_data is measured from the magic match offset.
-    let available_data = data.len() - off
-    let size = std.num.min(total_size, available_data)
+    // Binwalk counts what is left of the file from the magic bytes.
+    let size = std.num.min(total_size, data.len() - off - 510)
     .Some(Found {
-        offset: base,
         size: size,
         description: "EFI Global Partition Table, total size: ${size}",
         confidence: CONF_HIGH,

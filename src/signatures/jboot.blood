@@ -3,8 +3,7 @@
 /// header CRC and the kernel CRC are checked, matching Binwalk).
 ///
 /// Three variants share this module:
-///   - jboot_arm:  18-byte magic (16 NULs + "BH") found 48 bytes into an
-///                 80-byte header; reserved2..8 zero, lpvs 1, mbz 0,
+///   - jboot_arm:  80-byte header; reserved2..8 zero, lpvs 1, mbz 0,
 ///                 header_id 0x4842, header_version <= 4; confidence MEDIUM.
 ///   - jboot_stag: 4-byte magic + 16-byte header; image_size > 16, factory
 ///                 (cmark 0xFF) or system-upgrade (cmark == id), and the total
@@ -14,8 +13,6 @@
 ///                 plus kernel data CRC32; confidence HIGH.
 namespace bloodwalk
 
-priv const JBOOT_ARM_MAGIC: [u8; 18] = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00BH"
-priv const JBOOT_ARM_MAGIC_OFFSET: u64 = 48
 priv const JBOOT_ARM_STRUCTURE_OFFSET: u64 = 12
 priv const JBOOT_ARM_STRUCTURE_SIZE: u64 = 68
 priv const JBOOT_ARM_HEADER_SIZE: u64 = JBOOT_ARM_STRUCTURE_SIZE + JBOOT_ARM_STRUCTURE_OFFSET
@@ -23,12 +20,10 @@ priv const JBOOT_STAG_HEADER_SIZE: u64 = 16
 priv const JBOOT_SCH2_HEADER_SIZE: u64 = 40
 
 pub fn sig_jboot_arm_parse(data: [u8], off: u64) -> Option<Found> {
-    if off < JBOOT_ARM_MAGIC_OFFSET || !starts_with(data, off, JBOOT_ARM_MAGIC) { return .None }
-    let hs = off - JBOOT_ARM_MAGIC_OFFSET
-    if !has_bytes(data, hs, JBOOT_ARM_HEADER_SIZE) { return .None }
+    if !has_bytes(data, off, JBOOT_ARM_HEADER_SIZE) { return .None }
 
-    let rom_id = cstring(data, hs, JBOOT_ARM_STRUCTURE_OFFSET)
-    let b = hs + JBOOT_ARM_STRUCTURE_OFFSET
+    let rom_id = cstring(data, off, JBOOT_ARM_STRUCTURE_OFFSET)
+    let b = off + JBOOT_ARM_STRUCTURE_OFFSET
     let reserved2 = get_u32le(data, b + 8)?
     let reserved3 = get_u16le(data, b + 12)?
     let lpvs = get_u8(data, b + 14)?
@@ -50,7 +45,6 @@ pub fn sig_jboot_arm_parse(data: [u8], off: u64) -> Option<Found> {
     if lpvs != 1 || mbz != 0 || header_id != 0x4842 || header_version > 4 { return .None }
 
     .Some(Found {
-        offset: hs,
         size: JBOOT_ARM_HEADER_SIZE,
         description: "JBOOT firmware header, header size: ${JBOOT_ARM_HEADER_SIZE} bytes, ROM ID: ${rom_id}, erase offset: 0x${hex_upper(erase_start)}, erase size: 0x${hex_upper(erase_size)}, data flash offset: 0x${hex_upper(data_start)}, data size: 0x${hex_upper(data_size)}",
         confidence: CONF_MED,
@@ -58,8 +52,6 @@ pub fn sig_jboot_arm_parse(data: [u8], off: u64) -> Option<Found> {
 }
 
 pub fn sig_jboot_stag_parse(data: [u8], off: u64) -> Option<Found> {
-    // The first byte (cmark) is checked below.
-    if !starts_with(data, off + 1, b"\x04\x24\x2b") { return .None }
     if !has_bytes(data, off, JBOOT_STAG_HEADER_SIZE) { return .None }
 
     let cmark = get_u8(data, off)?
@@ -76,7 +68,6 @@ pub fn sig_jboot_stag_parse(data: [u8], off: u64) -> Option<Found> {
     if end >= data.len() { return .None }
     let image_type = if is_sysupgrade { "system upgrade image" } else { "factory image" }
     .Some(Found {
-        offset: off,
         size: JBOOT_STAG_HEADER_SIZE,
         description: "JBOOT STAG header, ${image_type}, header size: ${JBOOT_STAG_HEADER_SIZE} bytes, kernel data size: ${image_size} bytes",
         confidence: CONF_LOW,
@@ -84,8 +75,6 @@ pub fn sig_jboot_stag_parse(data: [u8], off: u64) -> Option<Found> {
 }
 
 pub fn sig_jboot_sch2_parse(data: [u8], off: u64) -> Option<Found> {
-    // Compression type and version, the rest of the magic, are checked below.
-    if !starts_with(data, off, b"\x24\x21") { return .None }
     if !has_bytes(data, off, JBOOT_SCH2_HEADER_SIZE) { return .None }
 
     let compression_type = get_u8(data, off + 2)?
@@ -117,7 +106,6 @@ pub fn sig_jboot_sch2_parse(data: [u8], off: u64) -> Option<Found> {
 
     let total_size = JBOOT_SCH2_HEADER_SIZE + kernel_image_size
     .Some(Found {
-        offset: off,
         size: total_size,
         description: "JBOOT SCH2 header, header size: ${JBOOT_SCH2_HEADER_SIZE} bytes, kernel size: ${kernel_image_size} bytes, kernel compression: ${compression}, kernel entry point: 0x${hex_upper(ram_entry_address)}",
         confidence: CONF_HIGH,

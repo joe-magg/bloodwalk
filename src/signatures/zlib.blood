@@ -5,5 +5,5 @@ namespace bloodwalk
 
 pub fn sig_zlib_parse(input: std.ReadMap, off: u64, piece: |[u8]| -> bool from { piece }) -> Option<Found> {
     let size = zlib_decode(input, off, piece)?
-    .Some(Found { offset: off, size, description: "Zlib compressed file, total size: ${size} bytes", confidence: CONF_HIGH })
+    .Some(Found { size, description: "Zlib compressed file, total size: ${size} bytes", confidence: CONF_HIGH })
 }

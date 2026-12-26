@@ -1,11 +1,6 @@
-/// iso9660: port of binwalk signatures/iso9660.rs (+ structures/iso9660.rs)
-///
-/// Magic "\x01CD001\x01\x00" sits at +32768 of the image. The 68-byte partial
-/// volume descriptor at +32840 must have five unused u64 fields zero and each
-/// little/big-endian pair agree. Size is volume_size_lsb * block_size_lsb.
+/// ISO9660. The fields of the volume descriptor that exist in both byte orders must agree.
 namespace bloodwalk
 
-priv const ISO_MAGIC_OFFSET: u64 = 32768
 priv const ISO_DESCRIPTOR_OFFSET: u64 = 32840
 
 priv fn iso_swap16(v: u64) -> u64 {
@@ -20,10 +15,8 @@ priv fn iso_swap32(v: u64) -> u64 {
 }
 
 pub fn sig_iso9660_parse(data: [u8], off: u64) -> Option<Found> {
-    if off < ISO_MAGIC_OFFSET { return .None }
-    let base = off - ISO_MAGIC_OFFSET
     // 8+4+4+4*8+2*6+4*2 = 68 bytes.
-    let sb = base + ISO_DESCRIPTOR_OFFSET
+    let sb = off + ISO_DESCRIPTOR_OFFSET
     if !has_bytes(data, sb, 68) { return .None }
 
     let unused1 = get_u64le(data, sb)?
@@ -53,7 +46,6 @@ pub fn sig_iso9660_parse(data: [u8], off: u64) -> Option<Found> {
 
     let image_size = volume_size_lsb * block_size_lsb
     .Some(Found {
-        offset: base,
         size: image_size,
         description: "ISO9660 primary volume, total size: ${image_size} bytes",
         confidence: CONF_HIGH,

@@ -41,7 +41,6 @@ pub fn sig_lzfse_parse(data: [u8], off: u64) -> Option<Found> {
     }
     let size = at + 4 - off
     .Some(Found {
-        offset: off,
         size: size,
         description: "LZFSE compressed data, total size: ${size} bytes",
         confidence: CONF_HIGH,

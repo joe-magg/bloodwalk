@@ -10,7 +10,6 @@ pub fn sig_crc32_parse(data: [u8], off: u64) -> Option<Found> {
         else if starts_with(data, off, CRC32_LE) { "little" }
         else { return .None }
     .Some(Found {
-        offset: off,
         size: 16,
         description: "CRC32 polynomial table, ${endian} endian",
         confidence: CONF_LOW,

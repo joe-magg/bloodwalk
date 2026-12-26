@@ -28,7 +28,7 @@ pub fn signature_list_text(width: u64, color: bool) -> str {
         let s = signature(sig)
         let utility = extractor_utility(s.extractor)
         if utility != "None" { extractable = extractable + 1 }
-        out.push(text_line(columns(s.description, sig.name(), utility), if s.only_at is .Some(_) { ANSI_YELLOW } else { ANSI_GREEN }, color))
+        out.push(text_line(columns(s.description, sig.name(), utility), if s.only_at_start { ANSI_YELLOW } else { ANSI_GREEN }, color))
     }
     out.push("${delim}\nTotal signatures: ${sigs.len()}\nExtractable signatures: ${extractable}\n")
     out

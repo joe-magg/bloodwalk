@@ -7,9 +7,7 @@ priv const EXTVX_FLUSH: u64 = 1048576
 pub fn ext_vxworks_symtab(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
     let data = input.view_of()
     let r = extr_result(false, 0)
-    // The parser wants the position of the type field of the first entry.
-    if off > data.len() { return r }
-    let .Some(hit) = sig_vxworks_symtab_parse(data, off + 8) else { return r }
+    let .Some(hit) = sig_vxworks_symtab_parse(data, off) else { return r }
     r.size = .Some(hit.size)
     if !write_file_under(outdir, "symtab.json", std.bytes.of_str("[")) { return r }
 

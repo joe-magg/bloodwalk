@@ -17,7 +17,6 @@ pub fn sig_rtk_parse(data: [u8], off: u64) -> Option<Found> {
     if image_size != data.len() - off { return .None }
 
     .Some(Found {
-        offset: off,
         size: header_size,
         description: "RTK firmware header, header size: ${header_size} bytes, image size: ${image_size}",
         confidence: CONF_MED,

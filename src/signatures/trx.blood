@@ -10,7 +10,7 @@ pub fn sig_trx_parse(input: std.ReadMap, off: u64) -> Option<Found> {
     let data = input.view_of()
     // Fixed header: magic(4) total_size(4) crc32(4) flags(2) version(2)
     // partition offsets 1..4 (4 each) = 32 bytes.
-    if !has_bytes(data, off, 32) || !starts_with(data, off, b"HDR0") { return .None }
+    if !has_bytes(data, off, 32) { return .None }
 
     let total_size = get_u32le(data, off + 4)?
     let checksum = get_u32le(data, off + 8)?
@@ -38,7 +38,6 @@ pub fn sig_trx_parse(input: std.ReadMap, off: u64) -> Option<Found> {
     } for i in 0..starts.len()]
 
     .Some(Found {
-        offset: off,
         size: total_size,
         description: "TRX firmware image, version ${version}, partition count: ${parts.len()}, header size: ${header_size} bytes, total size: ${total_size} bytes",
         confidence: CONF_HIGH,

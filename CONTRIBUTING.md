@@ -56,7 +56,6 @@ pub fn sig_foobar_parse(data: [u8], off: u64) -> Option<Found> {
     let size = FOOBAR_HEADER_SIZE + data_size
     if data_size == 0 || !has_bytes(data, off, size) { return .None }
     .Some(Found {
-        offset: off,
         size: size,
         description: "FooBar file, total size: ${size} bytes",
         confidence: CONF_MED,
@@ -85,14 +84,14 @@ Then add tests:
 
 About parsers:
 
-- `off` is where the magic bytes are, which may not be where the file starts.
-  Return the start in `Found.offset`.
+- `off` is where the format starts. If the magic bytes are further in, say how far with
+  `magic_at` in the registry. That they are there needs no check.
 - Input is untrusted. Read it with the functions in `src/reader.blood`, which
   check bounds. Arithmetic that overflows stops the program.
 - After a hit of `CONF_MED` or more, the scan continues at its end, so a wrong
   size hides what follows. Use `size: 0` if the size is unknown.
 - Magic bytes must be at least 2 bytes. If they are too short to search for everywhere,
-  add `only_at: .Some(0)`: they are then only compared at that offset, unless `-a` is given.
+  add `only_at_start: true`: they are then only tried at the start of a file, unless `-a` is given.
 - A parser that reads through a lot of data should take `input: std.ReadMap`, release
   what it has read (see `src/pages.blood`), and be registered as `.Input`. One that would
   search the same data again for each match is a `.Memo`; see `src/scan_memo.blood`.

@@ -1,15 +1,6 @@
-/// vxworks_symtab: port of binwalk signatures/vxworks.rs
-/// (symbol_table_magic + symbol_table_parser), structures/vxworks.rs and the
-/// dry-run path of extractors/vxworks.rs.
-///
-/// The magic is 8 bytes into the first 16-byte symbol entry, so the hit starts
-/// at `off - 8`. Endianness comes from byte 9 of the data (0 => big). Entries
-/// are consumed while 16 bytes remain and type is 0x500, 0x700 or 0x900 with
-/// non-zero name and value pointers; the group is not checked. At least 250
-/// entries are required; size is entries * 16.
+/// VxWorks symbol table: at least 250 entries of 16 bytes, up to the first that is not one.
 namespace bloodwalk
 
-priv const VXWORKS_MAGIC_OFFSET: u64 = 8
 priv const VXWORKS_MIN_ENTRIES: u64 = 250
 
 priv fn vxworks_symtab_u32(data: [u8], at: u64, big: bool) -> Option<u64> {
@@ -17,11 +8,9 @@ priv fn vxworks_symtab_u32(data: [u8], at: u64, big: bool) -> Option<u64> {
 }
 
 pub fn sig_vxworks_symtab_parse(data: [u8], off: u64) -> Option<Found> {
-    if off < VXWORKS_MAGIC_OFFSET { return .None }
-    let start = off - VXWORKS_MAGIC_OFFSET
-    let big_endian = get_u8(data, start + 9)? == 0
+    let big_endian = get_u8(data, off + 9)? == 0
 
-    let cur = start
+    let cur = off
     let count = 0u64
     while cur < data.len() && data.len() - cur >= 16 {
         let name_ptr = vxworks_symtab_u32(data, cur, big_endian)?
@@ -38,9 +27,8 @@ pub fn sig_vxworks_symtab_parse(data: [u8], off: u64) -> Option<Found> {
     }
 
     if count < VXWORKS_MIN_ENTRIES { return .None }
-    let size = cur - start
+    let size = cur - off
     .Some(Found {
-        offset: start,
         size: size,
         description: "VxWorks symbol table, total size: ${size} bytes",
         confidence: CONF_HIGH,

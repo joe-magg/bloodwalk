@@ -3,7 +3,6 @@
 /// chunk's payload size. The reported size is the walked chunk span.
 namespace bloodwalk
 
-priv const ANDROID_SPARSE_MAGIC: [u8; 4] = b"\x3a\xff\x26\xed"
 priv const ANDROID_SPARSE_HEADER_SIZE: u64 = 28
 priv const ANDROID_SPARSE_CHUNK_HEADER_SIZE: u64 = 12
 priv const ANDROID_SPARSE_CHUNK_TYPE_RAW: u64 = 0xCAC1
@@ -14,7 +13,7 @@ priv const ANDROID_SPARSE_MAX_UNSPARSED: u64 = 17179869184
 
 pub fn sig_android_sparse_parse(data: [u8], off: u64) -> Option<Found> {
     // parse_android_sparse_header: 28-byte fixed header.
-    if !has_bytes(data, off, ANDROID_SPARSE_HEADER_SIZE) || !starts_with(data, off, ANDROID_SPARSE_MAGIC) { return .None }
+    if !has_bytes(data, off, ANDROID_SPARSE_HEADER_SIZE) { return .None }
     let major_version = get_u16le(data, off + 4)?
     let minor_version = get_u16le(data, off + 6)?
     let header_size = get_u16le(data, off + 8)?
@@ -82,7 +81,6 @@ pub fn sig_android_sparse_parse(data: [u8], off: u64) -> Option<Found> {
 
     let total_size = next_chunk_offset - off
     .Some(Found {
-        offset: off,
         size: total_size,
         description: "Android sparse image, version ${major_version}.${minor_version}, header size: ${header_size}, block size: ${block_size}, chunk count: ${chunk_count}, total size: ${total_size} bytes",
         confidence: CONF_HIGH,

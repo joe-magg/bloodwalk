@@ -32,7 +32,6 @@ pub fn sig_svg_parse(input: std.ReadMap, off: u64) -> Option<Found> {
         if found_head && unclosed == 0 {
             let size = tag - off + 6
             return .Some(Found {
-                offset: off,
                 size: size,
                 description: "SVG image, total size: ${size} bytes",
                 confidence: CONF_MED,

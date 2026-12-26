@@ -13,7 +13,6 @@ pub fn sig_shrs_parse(data: [u8], off: u64) -> Option<Found> {
     for i in 0..16 { iv[i] = data[off + 12 + i] }
     let size = 0x6DC + data_size
     .Some(Found {
-        offset: off,
         size: size,
         description: "SHRS encrypted firmware, header size: 1756 bytes, encrypted data size: ${data_size} bytes, IV: ${std.enc.hex_str(iv)}",
         confidence: if off == 0 { CONF_MED } else { CONF_LOW },

@@ -14,7 +14,6 @@ pub fn sig_png_parse(data: [u8], off: u64) -> Option<Found> {
         if is_last {
             let size = chunk - off
             return .Some(Found {
-                offset: off,
                 size: size,
                 description: "PNG image, total size: ${size} bytes",
                 confidence: CONF_HIGH,

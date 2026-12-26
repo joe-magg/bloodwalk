@@ -17,7 +17,6 @@ pub fn sig_pkcs_der_hash_parse(data: [u8], off: u64) -> Option<Found> {
         else if starts_with(data, off, PKCS_DER_SHA512) { ("SHA512", 18) }
         else { return .None }
     .Some(Found {
-        offset: off,
         size: size,
         description: "PKCS DER hash, ${name}",
         confidence: CONF_MED,

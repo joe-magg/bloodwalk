@@ -4,7 +4,6 @@ namespace bloodwalk
 
 pub fn sig_compressd_parse(_data: [u8], off: u64) -> Option<Found> {
     .Some(Found {
-        offset: off,
         size: 0,
         description: "compress'd data",
         confidence: if off == 0 { CONF_MED } else { CONF_LOW },

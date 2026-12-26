@@ -36,7 +36,6 @@ pub fn sig_dlke_parse(data: [u8], off: u64) -> Option<Found> {
     let encrypted_size = sig_dlke_jboot_arm(data, second)?
     let size = 80 + signature_size + 80 + encrypted_size
     .Some(Found {
-        offset: off,
         size: size,
         description: "DLK encrypted firmware, signature size: ${signature_size} bytes, encrypted data size: ${encrypted_size} bytes",
         confidence: CONF_HIGH,

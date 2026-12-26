@@ -105,7 +105,6 @@ pub fn sig_gif_parse(data: [u8], off: u64) -> Option<Found> {
     let gif_data_payload_size = gif_data_size(data, off + header_size)?
     let total_size = header_size + gif_data_payload_size
     .Some(Found {
-        offset: off,
         size: total_size,
         description: "GIF image, ${image_width}x${image_height} pixels, total size: ${total_size} bytes",
         confidence: CONF_HIGH,

@@ -17,7 +17,6 @@ pub fn sig_rar_parse(input: std.ReadMap, off: u64, mut memo: ScanMemo) -> Option
     let size = match eof { .Some(at) => at - off + version + 3, .None => 0 }
     let note = if eof is .None { " (failed to locate RAR EOF)" } else { "" }
     .Some(Found {
-        offset: off,
         size: size,
         description: "RAR archive, version: ${version}, total size: ${size} bytes${note}",
         confidence: if eof is .None { CONF_LOW } else { CONF_MED },

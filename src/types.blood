@@ -16,11 +16,11 @@ pub struct Part {
 /// What a parser found. `size == 0` means "unknown; extends to the next medium+ hit or
 /// EOF" (filled in by the scan post-pass), matching Binwalk semantics.
 pub struct Found {
-    /// Where it starts, which can be before the magic bytes.
-    offset: u64
     size: u64
     description: str
     confidence: u64
+    /// Where it starts, if not where the parser was told to look.
+    start: Option<u64> = .None
     /// Port of `extraction_declined`: the parser opts this hit out of `-e`
     /// (typically because the hit *is* the whole file, so extracting it
     /// would only produce a copy and recurse forever).
@@ -62,9 +62,10 @@ pub struct Hit {
     extraction: Option<HitExtraction> = .None
 }
 
-pub fn Hit.of(sig: Sig, move found: Found) -> Hit {
-    let Found { offset, size, description, confidence, declined, prefer, parts, extractor_size, saved } = move found
-    Hit { sig, offset, size, description, confidence, declined, prefer, parts, extractor_size, saved }
+/// `off` is where the parser was told to look.
+pub fn Hit.of(sig: Sig, off: u64, move found: Found) -> Hit {
+    let Found { size, description, confidence, start, declined, prefer, parts, extractor_size, saved } = move found
+    Hit { sig, offset: start ?? off, size, description, confidence, declined, prefer, parts, extractor_size, saved }
 }
 
 /// What a built-in extractor did.

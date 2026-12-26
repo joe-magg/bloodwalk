@@ -30,7 +30,6 @@ pub fn sig_srec_parse(input: std.ReadMap, off: u64, mut footer: NextFound) -> Op
     let size = end + 1 - off
     let os = if windows { "Windows" } else { "Unix" }
     .Some(Found {
-        offset: off,
         size: size,
         description: "Motorola S-record, origin OS: ${os}, total size: ${size} bytes",
         confidence: CONF_HIGH,

@@ -80,7 +80,6 @@ pub fn sig_jffs2_parse(input: std.ReadMap, off: u64) -> Option<Found> {
     let size = eof - off
     let endianness = if first.big { "big" } else { "little" }
     .Some(Found {
-        offset: off,
         size: size,
         description: "JFFS2 filesystem, ${endianness} endian, nodes: ${node_count}, total size: ${size} bytes",
         confidence: CONF_HIGH,

@@ -112,7 +112,6 @@ pub fn sig_yaffs_parse(input: std.ReadMap, off: u64) -> Option<Found> {
     let endianness = if big { "big" } else { "little" }
     let desc = "YAFFSv2 filesystem, ${endianness} endian, page size: ${page_size}, spare size: ${spare_size}, image size: ${image_size} bytes"
     .Some(Found {
-        offset: off,
         size: image_size,
         description: desc,
         confidence: CONF_MED,

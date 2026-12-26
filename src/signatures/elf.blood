@@ -257,7 +257,6 @@ pub fn sig_elf_parse(data: [u8], off: u64) -> Option<Found> {
     // e_ident (16 bytes) + type/machine/version (8 bytes, endian-dependent).
     if !has_bytes(data, off, 24) { return .None }
 
-    let _ = get_u32le(data, off)?;
     let cls_v = get_u8(data, off + 4)?
     let endian_v = get_u8(data, off + 5)?
     let ident_ver = get_u8(data, off + 6)?
@@ -282,7 +281,6 @@ pub fn sig_elf_parse(data: [u8], off: u64) -> Option<Found> {
     let type_s = elf_lookup(ELF_TYPES, ty)?
     let machine_s = elf_lookup(ELF_MACHINES, machine) ?? "Unknown"
     .Some(Found {
-        offset: off,
         size: 0,
         description: "ELF binary, ${class_s}-bit ${type_s}, ${machine_s} for ${osabi_s}, ${endian_s} endian",
         confidence: CONF_MED,

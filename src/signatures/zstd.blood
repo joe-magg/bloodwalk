@@ -3,7 +3,6 @@
 namespace bloodwalk
 
 pub fn sig_zstd_parse(data: [u8], off: u64) -> Option<Found> {
-    if !starts_with(data, off, b"\x28\xB5\x2F\xFD") { return .None }
     let descriptor = get_u8(data, off + 4)?
     if (descriptor & 0x18) != 0 { return .None }
     let has_checksum = (descriptor & 0x04) != 0
@@ -36,7 +35,6 @@ pub fn sig_zstd_parse(data: [u8], off: u64) -> Option<Found> {
             if block_count < 2 { return .None }
             let size = block - off + if has_checksum { 4 } else { 0 }
             return .Some(Found {
-                offset: off,
                 size: size,
                 description: "ZSTD compressed data, total size: ${size} bytes",
                 confidence: CONF_HIGH,

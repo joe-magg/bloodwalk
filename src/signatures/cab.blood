@@ -33,7 +33,6 @@ pub fn sig_cab_parse(data: [u8], off: u64) -> Option<Found> {
     if total_size > data.len() - off { return .None }
 
     .Some(Found {
-        offset: off,
         size: total_size,
         description: "Microsoft Cabinet archive, file count: ${file_count}, folder count: ${folder_count}, header size: ${header_size}, total size: ${total_size} bytes",
         confidence: CONF_MED,

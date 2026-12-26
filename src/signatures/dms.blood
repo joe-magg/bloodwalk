@@ -1,34 +1,12 @@
-/// DMS firmware image: port of binwalk signatures/dms.rs (+ structures/dms.rs).
-/// The magic `0><1` sits four bytes into a header whose 16-bit words are swapped.
-/// The first 0x100 bytes are swapped and the big-endian fields magic_p1 (0x4D47),
-/// magic_p2 (0x3C31303E) and image_size are read from the result; image_size is
-/// reported unchecked.
+/// DMS firmware image. In all of it, each pair of 16-bit words is swapped.
 namespace bloodwalk
 
-priv const DMS_MAGIC_OFFSET: u64 = 4
-priv const DMS_MIN_SIZE: u64 = 0x100
-
 pub fn sig_dms_parse(data: [u8], off: u64) -> Option<Found> {
-    if off < DMS_MAGIC_OFFSET { return .None }
-    let base = off - DMS_MAGIC_OFFSET
-    if base > data.len() || !has_bytes(data, base, DMS_MIN_SIZE) { return .None }
-    let swapped = [0u8; 256]
-    for i in 0..64 {
-        let p = base + 4 * i
-        let q = 4 * i
-        swapped[q] = data[p + 2]
-        swapped[q + 1] = data[p + 3]
-        swapped[q + 2] = data[p]
-        swapped[q + 3] = data[p + 1]
-    }
-    let magic_p1 = get_u16be(swapped, 2)?
-    let magic_p2 = get_u32be(swapped, 4)?
-    if magic_p1 != 0x4D47 || magic_p2 != 0x3C31303E { return .None }
-    let image_size = get_u32be(swapped, 12)?
+    if !has_bytes(data, off, 0x100) || !starts_with(data, off, b"MG") { return .None }
+    let size = get_u16be(data, off + 14)? * 65536 + get_u16be(data, off + 12)?
     .Some(Found {
-        offset: base,
-        size: image_size,
-        description: "DMS firmware image, total size: ${image_size} bytes",
+        size: size,
+        description: "DMS firmware image, total size: ${size} bytes",
         confidence: CONF_MED,
     })
 }

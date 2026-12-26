@@ -1,8 +1,7 @@
 /// UEFI PI firmware volume and UEFI capsule image: port of binwalk
 /// signatures/uefi.rs (+ structures/uefi.rs).
 ///
-/// UEFI PI volume: magic "_FVH" is matched 40 bytes after the reported volume
-/// start. The 24-byte big-endian header at that start has volume_size, header_size,
+/// UEFI PI volume: the 24-byte header has volume_size, header_size,
 /// header_crc, reserved and revision; header_size < volume_size, reserved 0,
 /// revision 1 or 2, and the volume fits. The CRC is not verified, as in Binwalk.
 ///
@@ -11,30 +10,20 @@
 /// available_data` is replicated faithfully.
 namespace bloodwalk
 
-priv const UEFI_PI_MAGIC_OFFSET: u64 = 40
-priv const UEFI_CAPSULE_GUIDS: [[u8; 16]; 3] = [
-    b"\xbd\x86\x66\x3b\x76\x0d\x30\x40\xb7\x0e\xb5\x51\x9e\x2f\xc5\xa0",
-    b"\x8b\xa6\x3c\x4a\x23\x77\xfb\x48\x80\x3d\x57\x8c\xc1\xfe\xc4\x4d",
-    b"\xb9\x82\x91\x53\xb5\xab\x91\x43\xb6\x9a\xe3\xa9\x43\xf7\x2f\xcc",
-]
-
 pub fn sig_uefi_pi_volume_parse(data: [u8], off: u64) -> Option<Found> {
-    if !starts_with(data, off, b"_FVH") || off < UEFI_PI_MAGIC_OFFSET { return .None }
-    let base = off - UEFI_PI_MAGIC_OFFSET
-    if !has_bytes(data, base, 24) { return .None }
+    if !has_bytes(data, off, 24) { return .None }
 
-    let volume_size = get_u64le(data, base)?
-    let header_size = get_u16le(data, base + 16)?
-    let header_crc = get_u16le(data, base + 18)?
-    let reserved = get_u8(data, base + 22)?
-    let revision = get_u8(data, base + 23)?
+    let volume_size = get_u64le(data, off)?
+    let header_size = get_u16le(data, off + 16)?
+    let header_crc = get_u16le(data, off + 18)?
+    let reserved = get_u8(data, off + 22)?
+    let revision = get_u8(data, off + 23)?
 
     if header_size >= volume_size || reserved != 0 { return .None }
     if revision != 1 && revision != 2 { return .None }
-    if volume_size > data.len() - base { return .None }
+    if volume_size > data.len() - off { return .None }
 
     .Some(Found {
-        offset: base,
         size: volume_size,
         description: "UEFI PI firmware volume, header CRC: 0x${hex_upper(header_crc)}, header size: ${header_size} bytes, total size: ${volume_size} bytes",
         confidence: CONF_MED,
@@ -42,8 +31,6 @@ pub fn sig_uefi_pi_volume_parse(data: [u8], off: u64) -> Option<Found> {
 }
 
 pub fn sig_uefi_capsule_parse(data: [u8], off: u64) -> Option<Found> {
-    let known_guid = UEFI_CAPSULE_GUIDS.any({ g => starts_with(data, off, g) })
-    if !known_guid { return .None }
     if !has_bytes(data, off, 28) { return .None }
 
     let header_size = get_u32le(data, off + 16)?
@@ -56,7 +43,6 @@ pub fn sig_uefi_capsule_parse(data: [u8], off: u64) -> Option<Found> {
     if total_size < available_data { return .None }
 
     .Some(Found {
-        offset: off,
         size: total_size,
         description: "UEFI capsule image, header size: ${header_size} bytes, total size: ${total_size} bytes",
         confidence: CONF_MED,

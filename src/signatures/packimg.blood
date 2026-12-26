@@ -15,7 +15,6 @@ pub fn sig_packimg_parse(data: [u8], off: u64) -> Option<Found> {
     if available_data < PACKIMG_HEADER_SIZE + data_size { return .None }
 
     .Some(Found {
-        offset: off,
         size: PACKIMG_HEADER_SIZE,
         description: "PackImg firmware header, header size: ${PACKIMG_HEADER_SIZE} bytes, data size: ${data_size} bytes",
         confidence: CONF_LOW,

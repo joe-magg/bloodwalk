@@ -1,30 +1,21 @@
-/// Arcadyan obfuscated LZMA: port of binwalk signatures/arcadyan.rs
-/// (+ extractors/arcadyan.rs deobfuscation and lzma dry-run gate).
-///
-/// The magic 00 D5 08 00 sits at offset 0x68 inside the container, so the hit is
-/// at `off - 0x68`. The container is deobfuscated and its LZMA stream at 4 must
-/// decode to something; the hit size stays 0.
+/// Arcadyan obfuscated LZMA: once deobfuscated, an LZMA stream 4 bytes in must decode to
+/// something.
 namespace bloodwalk
 
-priv const ARCADYAN_MAGIC_OFFSET: u64 = 0x68
 priv const ARCADYAN_MIN_SIZE: u64 = 0x100
 priv const ARCADYAN_MAX_SIZE: u64 = 0x1B0000
 
 pub fn sig_arcadyan_parse(data: [u8], off: u64) -> Option<Found> {
-    if off < ARCADYAN_MAGIC_OFFSET { return .None }
-    let start = off - ARCADYAN_MAGIC_OFFSET
-    if start > data.len() { return .None }
-    let available = data.len() - start
+    let available = data.len() - off
     if available <= ARCADYAN_MIN_SIZE || available > ARCADYAN_MAX_SIZE { return .None }
 
-    let deobf = extarcadyan_deobfuscate(data, start, available)
+    let deobf = extarcadyan_deobfuscate(data, off, available)
     if deobf.len() <= 4 { return .None }
     let plain = std.ReadMap.from_bytes(std.bytes.Bytes.from_vec(move deobf))
     defer close_input(move plain)
     if lzma_decode(plain, 4, { _p => true }) is .None { return .None }
 
     .Some(Found {
-        offset: start,
         size: 0,
         description: "Arcadyan obfuscated LZMA",
         confidence: CONF_HIGH,

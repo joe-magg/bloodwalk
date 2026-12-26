@@ -40,11 +40,10 @@ priv fn parse_gzip_header(data: [u8], off: u64) -> Option<GzipInfo> {
     let avail = data.len() - off
     if avail < 10 { return .None }
 
-    let method = get_u8(data, off + 2)?.to_u64()
     let flags = get_u8(data, off + 3)?.to_u64()
     let timestamp = get_u32le(data, off + 4)?
     let osid = get_u8(data, off + 9)?.to_u64()
-    if method != 8 || (flags & 224) != 0 { return .None }
+    if (flags & 224) != 0 { return .None }
     let os = gzip_os_name(osid)?
 
     let pos = 10u64
@@ -88,7 +87,6 @@ pub fn sig_gzip_parse(input: std.ReadMap, off: u64, piece: |[u8]| -> bool from {
     let size = hdr.size + deflate_size + 8
     let original_name = if hdr.original_name.len() > 0 { " original file name: \"${hdr.original_name}\"," } else { "" }
     .Some(Found {
-        offset: off,
         size,
         description: "gzip compressed data,${original_name} operating system: ${hdr.os}, timestamp: ${epoch_str(hdr.timestamp)}, total size: ${size} bytes",
         confidence: CONF_HIGH,

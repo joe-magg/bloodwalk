@@ -98,7 +98,6 @@ pub fn sig_zip_parse(input: std.ReadMap, off: u64, base: str, mut end: NextFound
             }
             if result_size > 0 {
                 return .Some(Found {
-                    offset: off,
                     size: result_size,
                     description: "${base}, version: ${header.version_major}.${header.version_minor}, missing end-of-central-directory header, total size: ${result_size} bytes",
                     confidence: CONF_HIGH,
@@ -112,7 +111,6 @@ pub fn sig_zip_parse(input: std.ReadMap, off: u64, base: str, mut end: NextFound
     let comment_length = get_u16le(data, eocd + 20)?
     let size = eocd + 22 + comment_length - off
     .Some(Found {
-        offset: off,
         size: size,
         description: "${base}, version: ${header.version_major}.${header.version_minor}, file count: ${file_count}, total size: ${size} bytes",
         confidence: CONF_HIGH,

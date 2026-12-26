@@ -74,7 +74,6 @@ pub fn csman_entries(input: std.ReadMap, off: u64, entry: |u64, [u8]| -> bool fr
 pub fn sig_csman_parse(input: std.ReadMap, off: u64) -> Option<Found> {
     let size = csman_entries(input, off, { _key, _value => true })?
     .Some(Found {
-        offset: off,
         size: size,
         description: "CSman DAT file, total size: ${size} bytes",
         confidence: CONF_HIGH,

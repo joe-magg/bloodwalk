@@ -8,7 +8,6 @@ priv const AES_INV_SBOX_FIRST: [u8; 8] = b"\x52\x09\x6A\xD5\x30\x36\xA5\x38"
 pub fn sig_aes_sbox_parse(data: [u8], off: u64) -> Option<Found> {
     if !starts_with(data, off, AES_SBOX_FIRST) && !starts_with(data, off, AES_INV_SBOX_FIRST) { return .None }
     .Some(Found {
-        offset: off,
         size: 0,
         description: "AES S-Box",
         confidence: CONF_LOW,

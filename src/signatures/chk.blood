@@ -5,12 +5,11 @@
 /// input covers the header plus kernel and rootfs. Checksum fields are not verified.
 namespace bloodwalk
 
-priv const CHK_MAGIC: [u8; 4] = b"*#$^"
 priv const CHK_STRUCT_SIZE: u64 = 40
 priv const CHK_MAX_HEADER_SIZE: u64 = 100
 
 pub fn sig_chk_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, CHK_STRUCT_SIZE) || !starts_with(data, off, CHK_MAGIC) { return .None }
+    if !has_bytes(data, off, CHK_STRUCT_SIZE) { return .None }
 
     let header_size = get_u32be(data, off + 4)?
     let rootfs_size = get_u32be(data, off + 24)?
@@ -28,7 +27,6 @@ pub fn sig_chk_parse(data: [u8], off: u64) -> Option<Found> {
 
     let desc = "CHK firmware header, board ID: ${board_id}, header size: ${header_size} bytes, data size: ${data_size} bytes"
     .Some(Found {
-        offset: off,
         size: header_size,
         description: desc,
         confidence: CONF_MED,

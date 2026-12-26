@@ -10,16 +10,14 @@
 /// stays 0 as in Binwalk; confidence MEDIUM.
 namespace bloodwalk
 
-priv const TPLINK_MAGIC: [u8; 36] = b"\x01\x00\x00\x00TP-LINK Technologies\x00\x00\x00\x00ver. 1.0"
 priv const TPLINK_HEADER_SIZE: u64 = 0x200
 priv const TPLINK_STRUCTURE_OFFSET: u64 = 0x40
-priv const TPLINK_RTOS_MAGIC: [u8; 4] = b"\x00\x14\x2f\xc0"
 priv const TPLINK_RTOS_HEADER_SIZE: u64 = 0x94
 priv const TPLINK_RTOS_TOTAL_OFFSET: u64 = 20
 priv const TPLINK_RTOS_MAGIC2: u64 = 0x494d4730
 
 pub fn sig_tplink_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, TPLINK_HEADER_SIZE) || !starts_with(data, off, TPLINK_MAGIC) { return .None }
+    if !has_bytes(data, off, TPLINK_HEADER_SIZE) { return .None }
 
     let base = off + TPLINK_STRUCTURE_OFFSET
     let reserved1 = get_u32le(data, base + 8)?
@@ -32,7 +30,6 @@ pub fn sig_tplink_parse(data: [u8], off: u64) -> Option<Found> {
     let kernel_entry_point = get_u32le(data, base + 56)?
     let desc = "TP-Link firmware header, kernel load address: 0x${hex_upper(kernel_load_address)}, kernel entry point: 0x${hex_upper(kernel_entry_point)}, header size: ${TPLINK_HEADER_SIZE} bytes"
     .Some(Found {
-        offset: off,
         size: TPLINK_HEADER_SIZE,
         description: desc,
         confidence: CONF_MED,
@@ -40,7 +37,7 @@ pub fn sig_tplink_parse(data: [u8], off: u64) -> Option<Found> {
 }
 
 pub fn sig_tplink_rtos_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 32) || !starts_with(data, off, TPLINK_RTOS_MAGIC) { return .None }
+    if !has_bytes(data, off, 32) { return .None }
 
     let magic2 = get_u32be(data, off + 20)?
     if magic2 != TPLINK_RTOS_MAGIC2 { return .None }
@@ -52,7 +49,6 @@ pub fn sig_tplink_rtos_parse(data: [u8], off: u64) -> Option<Found> {
     let total_size = data_size + TPLINK_RTOS_TOTAL_OFFSET
     let desc = "TP-Link RTOS firmware, model number: ${hex_upper(model_number)}, hardware version: ${hex_upper(hw_rev_major.to_u64())}.${hex_upper(hw_rev_minor.to_u64())}, header size: ${TPLINK_RTOS_HEADER_SIZE} bytes, total size: ${total_size} bytes"
     .Some(Found {
-        offset: off,
         size: 0,
         description: desc,
         confidence: CONF_MED,

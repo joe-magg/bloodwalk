@@ -29,13 +29,11 @@ priv fn dxbc_parse_header(data: [u8]) -> Option<DxbcHeader> {
 }
 
 pub fn sig_dxbc_parse(data: [u8], off: u64) -> Option<Found> {
-    if !starts_with(data, off, b"DXBC") || off >= data.len() { return .None }
     let header = dxbc_parse_header(data[off..])?
     let shader_model = if header.chunk_ids.any({ c => c == b"SHDR" }) { "Shader Model 4" }
         else if header.chunk_ids.any({ c => c == b"SHEX" }) { "Shader Model 5" }
         else { "Unknown Shader Model" }
     .Some(Found {
-        offset: off,
         size: header.size,
         description: "DirectX shader bytecode, ${shader_model}",
         confidence: CONF_HIGH,
