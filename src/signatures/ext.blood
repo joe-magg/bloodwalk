@@ -1,21 +1,18 @@
 /// ext: port of binwalk signatures/ext.rs (+ structures/ext.rs)
 ///
-/// Registration: six non-short magics, each 8 bytes: 0x53 0xEF followed by
-/// all combinations of state (u16le 1..2), errors (u16le 1..3) and minor
-/// revision 0 (u16le 0). Magic lives at offset 1080 in the image; the parser
-/// recovers image start as `off - 1080` (guarded against underflow).
-/// Validation requires at least 2048 bytes from image start (1024-byte
-/// superblock offset + 1024-byte superblock), then parses the 84-byte
-/// superblock prefix at +1024: creator_os in 0..4 (Linux, GNU HURD, MASIX,
-/// FreeBSD, Lites), s_rev_level in {0,1}, first_data_block in {0,1},
-/// log_block_size <= 2. block_size = 1024 << log_block_size;
-/// image_size = block_size * blocks_count.
+/// Six non-short magics 0x53 0xEF plus state, errors and minor revision 0. The
+/// magic is at +1080 of the image, so the hit offset is `off - 1080`. At least
+/// 2048 bytes from there are required; the 84-byte superblock prefix at +1024
+/// selects the OS, revision, first data block and block size (log_block_size <= 2),
+/// and the total size is block_size * blocks_count.
 ///
-/// Description field quirk preserved from Rust: the labels "block count",
-/// "free blocks" and "reserved blocks" are filled with free_blocks_count,
-/// reserved_blocks_count and blocks_count respectively (Rust passes the
-/// arguments in that order).
+/// The description labels are shifted relative to the fields, as in Binwalk:
+/// "block count" has free_blocks_count, "free blocks" reserved_blocks_count.
 namespace bloodwalk
+
+priv const EXT_MAGIC_OFFSET: u64 = 1080
+priv const EXT_SUPERBLOCK_OFFSET: u64 = 1024
+priv const EXT_SUPERBLOCK_SIZE: u64 = 1024
 
 pub fn sig_ext_magics() -> Vec<Magic> {
     [
@@ -29,51 +26,40 @@ pub fn sig_ext_magics() -> Vec<Magic> {
 }
 
 pub fn sig_ext_parse(data: [u8], off: u64) -> Option<Hit> {
-    let ext_magic_offset: u64 = 1080u64
-    let ext_superblock_offset: u64 = 1024u64
-    let ext_superblock_size: u64 = 1024u64
-    if off < ext_magic_offset { return .None }
-    let base: u64 = off - ext_magic_offset
+    if off < EXT_MAGIC_OFFSET { return .None }
+    let base = off - EXT_MAGIC_OFFSET
+    if !has_bytes(data, base, EXT_SUPERBLOCK_OFFSET + EXT_SUPERBLOCK_SIZE) { return .None }
 
-    // Rust requires ext_data.len() >= 1024 + 1024.
-    if !has_bytes(data, base, ext_superblock_offset + ext_superblock_size) { return .None }
-
-    let sb: u64 = base + ext_superblock_offset
+    let sb = base + EXT_SUPERBLOCK_OFFSET
     let inodes_count = get_u32le(data, sb)?
-    let blocks_count = get_u32le(data, sb + 4u64)?
-    let reserved_blocks_count = get_u32le(data, sb + 8u64)?
-    let free_blocks_count = get_u32le(data, sb + 12u64)?
-    // free_inodes_count (+16) parsed but unused.
-    let first_data_block = get_u32le(data, sb + 20u64)?
-    let log_block_size = get_u32le(data, sb + 24u64)?
-    // log_frag_size (+28), blocks_per_group (+32), frags_per_group (+36),
-    // inodes_per_group (+40), modification_time (+44), write_time (+48),
-    // mount_count (+52), max_mount_count (+54), magic (+56), state (+58),
-    // errors (+60), s_minor_rev_level (+62), last_check (+64),
-    // check_interval (+68) parsed but unused.
-    let creator_os = get_u32le(data, sb + 72u64)?
-    let s_rev_level = get_u32le(data, sb + 76u64)?
-    // resuid (+80), resgid (+82) parsed but unused.
+    let blocks_count = get_u32le(data, sb + 4)?
+    let reserved_blocks_count = get_u32le(data, sb + 8)?
+    let free_blocks_count = get_u32le(data, sb + 12)?
+    let first_data_block = get_u32le(data, sb + 20)?
+    let log_block_size = get_u32le(data, sb + 24)?
+    let creator_os = get_u32le(data, sb + 72)?
+    let s_rev_level = get_u32le(data, sb + 76)?
 
-    let os: str = if creator_os == 0u64 { "Linux" }
-        else if creator_os == 1u64 { "GNU HURD" }
-        else if creator_os == 2u64 { "MASIX" }
-        else if creator_os == 3u64 { "FreeBSD" }
-        else if creator_os == 4u64 { "Lites" }
-        else { return .None }
+    let os = match creator_os {
+        0 => "Linux",
+        1 => "GNU HURD",
+        2 => "MASIX",
+        3 => "FreeBSD",
+        4 => "Lites",
+        _ => return .None,
+    }
+    if s_rev_level != 0 && s_rev_level != 1 { return .None }
+    if first_data_block != 0 && first_data_block != 1 { return .None }
+    if log_block_size > 2 { return .None }
 
-    if s_rev_level != 0u64 && s_rev_level != 1u64 { return .None }
-    if first_data_block != 0u64 && first_data_block != 1u64 { return .None }
-    if log_block_size > 2u64 { return .None }
+    let block_size = match log_block_size {
+        0 => 1024,
+        1 => 2048,
+        _ => 4096,
+    }
+    let image_size = block_size * blocks_count
 
-    let block_size: u64 = if log_block_size == 0u64 { 1024u64 }
-        else if log_block_size == 1u64 { 2048u64 }
-        else { 4096u64 }
-    let image_size: u64 = block_size * blocks_count
-
-    // Exact Rust argument order (labels appear shifted relative to fields).
-    let desc: str = "EXT filesystem for ${os}, inodes: ${inodes_count}, block size: ${block_size}, block count: ${free_blocks_count}, free blocks: ${reserved_blocks_count}, reserved blocks: ${blocks_count}, total size: ${image_size} bytes"
-
+    let desc = "EXT filesystem for ${os}, inodes: ${inodes_count}, block size: ${block_size}, block count: ${free_blocks_count}, free blocks: ${reserved_blocks_count}, reserved blocks: ${blocks_count}, total size: ${image_size} bytes"
     .Some(Hit {
         name: "ext",
         offset: base,

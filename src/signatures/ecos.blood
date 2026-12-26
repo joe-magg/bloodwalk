@@ -2,11 +2,7 @@
 ///
 /// eCos kernel exception handler (MIPS). Little- and big-endian instruction
 /// sequences, with and without the NOP. The parser only derives endianness
-/// from the first magic byte (0 => little, otherwise big), builds the
-/// description, and reports size 0 / confidence LOW.
-///
-/// The scanner has matched one of the four patterns already; nothing else can
-/// be checked.
+/// from the first magic byte (0 => little, otherwise big) and reports size 0.
 namespace bloodwalk
 
 pub fn sig_ecos_magics() -> Vec<Magic> {
@@ -19,15 +15,12 @@ pub fn sig_ecos_magics() -> Vec<Magic> {
 }
 
 pub fn sig_ecos_parse(data: [u8], off: u64) -> Option<Hit> {
-    let first = get_u8(data, off)?
-    let endianness: str = if first == 0u8 { "little" } else { "big" }
-    let description: str = "eCos kernel exception handler, MIPS ${endianness} endian"
-
+    let endianness = if get_u8(data, off)? == 0 { "little" } else { "big" }
     .Some(Hit {
         name: "ecos",
         offset: off,
-        size: 0u64,
-        description: description,
+        size: 0,
+        description: "eCos kernel exception handler, MIPS ${endianness} endian",
         confidence: CONF_LOW,
     })
 }

@@ -1,67 +1,59 @@
 /// iso9660: port of binwalk signatures/iso9660.rs (+ structures/iso9660.rs)
 ///
-/// Registration: non-short magic "\x01CD001\x01\x00" (8 bytes) with
-/// magic_offset 0, matching Rust's registration (short=false, magic_offset=0).
-/// The magic lives at offset 32768 in an ISO image, so the parser recovers
-/// the image start as `magic_offset - 32768` (requires magic offset >=
-/// 32768). Validation parses the 68-byte partial volume descriptor at
-/// image_start + 32840: all five "unused" u64 fields must be zero and every
-/// LSB/MSB byte-swapped pair (volume size, set size, sequence number, block
-/// size, path table size) must agree. Size = volume_size_lsb * block_size_lsb.
+/// Magic "\x01CD001\x01\x00" sits at +32768 of the image. The 68-byte partial
+/// volume descriptor at +32840 must have five unused u64 fields zero and each
+/// little/big-endian pair agree. Size is volume_size_lsb * block_size_lsb.
 namespace bloodwalk
+
+priv const ISO_MAGIC_OFFSET: u64 = 32768
+priv const ISO_DESCRIPTOR_OFFSET: u64 = 32840
 
 pub fn sig_iso9660_magics() -> Vec<Magic> { [mk_magic("iso9660", b"\x01CD001\x01\x00")] }
 
 priv fn iso_swap16(v: u64) -> u64 {
-    (v % 256u64) * 256u64 + (v / 256u64) % 256u64
+    (v % 256) * 256 + (v / 256) % 256
 }
 
 priv fn iso_swap32(v: u64) -> u64 {
-    (v % 256u64) * 16777216u64
-        + ((v / 256u64) % 256u64) * 65536u64
-        + ((v / 65536u64) % 256u64) * 256u64
-        + (v / 16777216u64) % 256u64
+    (v % 256) * 16777216
+        + ((v / 256) % 256) * 65536
+        + ((v / 65536) % 256) * 256
+        + (v / 16777216) % 256
 }
 
 pub fn sig_iso9660_parse(data: [u8], off: u64) -> Option<Hit> {
-    let iso_magic_offset: u64 = 32768u64
-    if off < iso_magic_offset { return .None }
-    let base: u64 = off - iso_magic_offset
-
-    // Partial ISO header structure starts at 32840 from image start and is
+    if off < ISO_MAGIC_OFFSET { return .None }
+    let base = off - ISO_MAGIC_OFFSET
     // 8+4+4+4*8+2*6+4*2 = 68 bytes.
-    let sb: u64 = base + 32840u64
-    if !has_bytes(data, sb, 68u64) { return .None }
+    let sb = base + ISO_DESCRIPTOR_OFFSET
+    if !has_bytes(data, sb, 68) { return .None }
 
     let unused1 = get_u64le(data, sb)?
-    let volume_size_lsb = get_u32le(data, sb + 8u64)?
-    let volume_size_msb = get_u32le(data, sb + 12u64)?
-    let unused2 = get_u64le(data, sb + 16u64)?
-    let unused3 = get_u64le(data, sb + 24u64)?
-    let unused4 = get_u64le(data, sb + 32u64)?
-    let unused5 = get_u64le(data, sb + 40u64)?
-    let set_size_lsb = get_u16le(data, sb + 48u64)?
-    let set_size_msb = get_u16le(data, sb + 50u64)?
-    let sequence_lsb = get_u16le(data, sb + 52u64)?
-    let sequence_msb = get_u16le(data, sb + 54u64)?
-    let block_size_lsb = get_u16le(data, sb + 56u64)?
-    let block_size_msb = get_u16le(data, sb + 58u64)?
-    let path_table_size_lsb = get_u32le(data, sb + 60u64)?
-    let path_table_size_msb = get_u32le(data, sb + 64u64)?
+    let volume_size_lsb = get_u32le(data, sb + 8)?
+    let volume_size_msb = get_u32le(data, sb + 12)?
+    let unused2 = get_u64le(data, sb + 16)?
+    let unused3 = get_u64le(data, sb + 24)?
+    let unused4 = get_u64le(data, sb + 32)?
+    let unused5 = get_u64le(data, sb + 40)?
+    let set_size_lsb = get_u16le(data, sb + 48)?
+    let set_size_msb = get_u16le(data, sb + 50)?
+    let sequence_lsb = get_u16le(data, sb + 52)?
+    let sequence_msb = get_u16le(data, sb + 54)?
+    let block_size_lsb = get_u16le(data, sb + 56)?
+    let block_size_msb = get_u16le(data, sb + 58)?
+    let path_table_size_lsb = get_u32le(data, sb + 60)?
+    let path_table_size_msb = get_u32le(data, sb + 64)?
 
-    if unused1 != 0u64 || unused2 != 0u64 || unused3 != 0u64
-        || unused4 != 0u64 || unused5 != 0u64 {
+    if unused1 != 0 || unused2 != 0 || unused3 != 0 || unused4 != 0 || unused5 != 0 { return .None }
+    if set_size_lsb != iso_swap16(set_size_msb)
+        || block_size_lsb != iso_swap16(block_size_msb)
+        || volume_size_lsb != iso_swap32(volume_size_msb)
+        || sequence_lsb != iso_swap16(sequence_msb)
+        || path_table_size_lsb != iso_swap32(path_table_size_msb) {
         return .None
     }
 
-    if set_size_lsb != iso_swap16(set_size_msb) { return .None }
-    if block_size_lsb != iso_swap16(block_size_msb) { return .None }
-    if volume_size_lsb != iso_swap32(volume_size_msb) { return .None }
-    if sequence_lsb != iso_swap16(sequence_msb) { return .None }
-    if path_table_size_lsb != iso_swap32(path_table_size_msb) { return .None }
-
-    let image_size: u64 = volume_size_lsb * block_size_lsb
-
+    let image_size = volume_size_lsb * block_size_lsb
     .Some(Hit {
         name: "iso9660",
         offset: base,
