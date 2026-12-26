@@ -7,18 +7,18 @@ namespace bloodwalk
 /// and a leading `//` (not `///`), which POSIX lets have meanings of their own.
 pub fn absolute_display_path_for(cwd: str, path: str) -> str {
     // What comes before the first slash added below.
-    let out: str = if path.starts_with("//") && !path.starts_with("///") { "/" } else if path.starts_with("/") || cwd == "/" { "" } else { cwd.clone() }
+    let out = if path.starts_with("//") && !path.starts_with("///") { "/" } else if path.starts_with("/") || cwd == "/" { "" } else { cwd.clone() }
     for part in path.split("/") {
-        if part.len() == 0u64 || part == "." { continue }
+        if part.len() == 0 || part == "." { continue }
         out.push("/")
         out.push(part)
     }
-    if path.ends_with("/") || out.len() == 0u64 { out.push("/") }
+    if path.ends_with("/") || out.len() == 0 { out.push("/") }
     out
 }
 
 pub fn display_file_path(path: str) -> str needs { std.os.Libc } {
-    let cwd: str = try {
+    let cwd = try {
         provide { std.sys.FsSys } { std.sys.cwd()? }
     } catch {
         std.sys.IoError { .. } => "."
@@ -29,17 +29,17 @@ pub fn display_file_path(path: str) -> str needs { std.os.Libc } {
 /// Rust `Path::file_name`, for absolute paths: the last component, not counting
 /// trailing slashes.
 pub fn path_basename(path: str) -> str {
-    let end: u64 = path.len()
-    while end > 0u64 && path.byte(end - 1u64) == '/' { end = end - 1u64 }
-    let start: u64 = end
-    while start > 0u64 && path.byte(start - 1u64) != '/' { start = start - 1u64 }
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) == '/' { end = end - 1 }
+    let start = end
+    while start > 0 && path.byte(start - 1) != '/' { start = start - 1 }
     path[start..end].clone()
 }
 
 /// Join a directory and one leaf component with a single '/'.
 pub fn join_path_component(dir: str, name: str) -> str {
-    if dir.len() == 0u64 { return name.clone() }
-    if dir.byte(dir.len() - 1u64) == 47u8 { return "${dir}${name}" }
+    if dir.len() == 0 { return name.clone() }
+    if dir.byte(dir.len() - 1) == 47 { return "${dir}${name}" }
     "${dir}/${name}"
 }
 
@@ -75,27 +75,27 @@ pub fn init_extraction_directory(extraction_dir: str, target_file: str) -> Optio
 /// cannot be opened again by that name. `Fs` cannot list directories with such
 /// names, so those are put in `odd_dirs`. `visit` returns false to stop.
 priv fn walk_tree(directory: str, mut odd_dirs: Vec<std.path.OsPath>, visit: |str, std.sys.Stat| -> bool from { visit }) needs { std.sys.Fs } {
-    let dirs: Vec<str> = Vec.new<str>()
+    let dirs = Vec.new<str>()
     dirs.push(directory.clone())
-    let di: u64 = 0u64
+    let di = 0
     while di < dirs.len() {
-        let d: str = dirs[di].clone()
-        di = di + 1u64
-        let listing: std.os.DirListing = try { std.sys.Fs.list_lossless(d)? } catch {
+        let d = dirs[di].clone()
+        di = di + 1
+        let listing = try { std.sys.Fs.list_lossless(d)? } catch {
             std.sys.IoError { .. } => continue,
         }
         listing.entries.sort_by_key() { e => e.name.clone() }
         for e in listing.entries.view_of() {
-            let p: str = join_path_component(d, e.name)
-            let st: std.sys.Stat = try { std.sys.Fs.stat(p)? } catch {
+            let p = join_path_component(d, e.name)
+            let st = try { std.sys.Fs.stat(p)? } catch {
                 std.sys.IoError { .. } => continue,
             }
             if st.kind is std.sys.FileKind.Dir { dirs.push(p.clone()) }
             if !visit(p, st) { return }
         }
         for raw in listing.invalid.view_of() {
-            let p: std.path.OsPath = std.path.OsPath.from_str(d).join(raw.view_of())
-            let st: std.sys.Stat = try { std.sys.Fs.stat_os(p)? } catch {
+            let p = std.path.OsPath.from_str(d).join(raw.view_of())
+            let st = try { std.sys.Fs.stat_os(p)? } catch {
                 std.sys.IoError { .. } => continue,
             }
             if !visit(p.to_str_lossy(), st) { return }
@@ -107,10 +107,10 @@ priv fn walk_tree(directory: str, mut odd_dirs: Vec<std.path.OsPath>, visit: |st
 /// Port of `was_something_extracted`: any entry of non-zero length counts,
 /// including directories and symlinks.
 pub fn dir_has_any_entry(directory: str) -> bool needs { std.sys.Fs } {
-    let odd_dirs: Vec<std.path.OsPath> = Vec.new<std.path.OsPath>()
-    let any: bool = false
+    let odd_dirs = Vec.new<std.path.OsPath>()
+    let any = false
     walk_tree(directory, mut odd_dirs) { _path, st =>
-        any = st.len > 0u64
+        any = st.len > 0
         !any
     }
     any
@@ -134,13 +134,13 @@ pub fn remove_tree_quiet(path: str) needs { std.sys.Fs } {
 
 /// The names in a directory whose path need not be UTF-8; empty if unreadable.
 priv fn list_raw(path: std.path.OsPath) -> Vec<Vec<u8>> needs { std.os.Libc } {
-    let names: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    let names = Vec.new<Vec<u8>>()
     try {
-        let dir: std.os.DirFd = std.os.DirFd.open_dir_nofollow_bytes(path.view_of())?
+        let dir = std.os.DirFd.open_dir_nofollow_bytes(path.view_of())?
         defer std.os.DirFd.close_quiet(move dir)
-        let cursor: std.os.DirCursor = std.os.DirCursor.new()
-        let buf: std.bytes.Bytes = std.bytes.Bytes.new()
-        while cursor.next(dir, mut buf, 32768u64)? is .Some(e) {
+        let cursor = std.os.DirCursor.new()
+        let buf = std.bytes.Bytes.new()
+        while cursor.next(dir, mut buf, 32768)? is .Some(e) {
             names.push(buf.view_of()[e.name_off..e.name_off + e.name_len].to_vec())
         }
     } catch { std.os.Errno { .. } => {} }
@@ -149,22 +149,22 @@ priv fn list_raw(path: std.path.OsPath) -> Vec<Vec<u8>> needs { std.os.Libc } {
 
 /// Non-empty regular files below an extraction directory, to scan next.
 pub fn get_extracted_files(directory: str) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
-    let files: Vec<str> = Vec.new<str>()
-    let odd_dirs: Vec<std.path.OsPath> = Vec.new<std.path.OsPath>()
+    let files = Vec.new<str>()
+    let odd_dirs = Vec.new<std.path.OsPath>()
     walk_tree(directory, mut odd_dirs) { path, st =>
-        if st.kind is std.sys.FileKind.File && st.len > 0u64 { files.push(path.clone()) }
+        if st.kind is std.sys.FileKind.File && st.len > 0 { files.push(path.clone()) }
         true
     }
     // Files in here cannot be opened by name either, but the attempt reports them.
-    let i: u64 = 0u64
+    let i = 0
     while i < odd_dirs.len() {
-        let dir: std.path.OsPath = odd_dirs[i].clone()
-        i = i + 1u64
+        let dir = odd_dirs[i].clone()
+        i = i + 1
         for name in list_raw(dir).view_of() {
-            let p: std.path.OsPath = dir.join(name.view_of())
-            let st: std.sys.Stat = try { std.sys.Fs.stat_os(p)? } catch { std.sys.IoError { .. } => continue }
+            let p = dir.join(name.view_of())
+            let st = try { std.sys.Fs.stat_os(p)? } catch { std.sys.IoError { .. } => continue }
             if st.kind is std.sys.FileKind.Dir { odd_dirs.push(p) }
-            else if st.kind is std.sys.FileKind.File && st.len > 0u64 { files.push(p.to_str_lossy()) }
+            else if st.kind is std.sys.FileKind.File && st.len > 0 { files.push(p.to_str_lossy()) }
         }
     }
     files

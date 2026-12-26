@@ -10,20 +10,20 @@ priv fn read_input(path: str) -> Option<std.ReadMap> needs { std.sys.Fs } {
 /// One attempt at extracting `size` bytes at the hit (extractors/common.rs
 /// `execute`). The output directory is removed again on failure.
 priv fn attempt_extraction(input: std.ReadMap, file_path: str, hit: Hit, size: u64) -> HitExtraction needs { std.sys.Fs, std.sys.Process } {
-    let outdir: str = extraction_output_dir(file_path, hit.offset)
-    let result: HitExtraction = HitExtraction { attempted: true, success: false, output_dir: outdir.clone(), do_not_recurse: false }
+    let outdir = extraction_output_dir(file_path, hit.offset)
+    let result = HitExtraction { attempted: true, success: false, output_dir: outdir.clone(), do_not_recurse: false }
     // As upstream, results of an earlier run make way.
     if is_link("${file_path}.extracted") || !clear_path(outdir) || !make_dir_under(outdir, "") { return result }
-    match external_tool(if hit.prefer.len() > 0u64 { hit.prefer } else { hit.name }) {
+    match external_tool(if hit.prefer.len() > 0 { hit.prefer } else { hit.name }) {
         .Some(tool) => {
-            let outcome: ToolOutcome = run_external(tool, hit.name, input, file_path, hit.offset, size, outdir)
+            let outcome = run_external(tool, hit.name, input, file_path, hit.offset, size, outdir)
             result.success = outcome.ok
             result.not_run = outcome.not_run.clone()
             result.extractor = outcome.ran.clone()
             result.do_not_recurse = tool.do_not_recurse
         },
         .None => {
-            let r: ExtrResult = extract_sig(hit.name, input, hit.offset, outdir)
+            let r = extract_sig(hit.name, input, hit.offset, outdir)
             result.success = r.success
             result.extractor = "${hit.name}_built_in"
             result.do_not_recurse = r.do_not_recurse
@@ -41,8 +41,8 @@ pub fn extract_hit(input: std.ReadMap, hit: Hit, file_path: str) -> HitExtractio
     if hit.declined || !has_extractor(hit.name) {
         return HitExtraction { attempted: false, success: false, output_dir: "", do_not_recurse: false }
     }
-    let first: HitExtraction = attempt_extraction(input, file_path, hit, hit.size)
-    let remaining: u64 = input.len() - hit.offset
+    let first = attempt_extraction(input, file_path, hit, hit.size)
+    let remaining = input.len() - hit.offset
     if first.success || hit.size >= remaining { return first }
     attempt_extraction(input, file_path, hit, remaining)
 }
@@ -51,9 +51,9 @@ pub fn extract_hit(input: std.ReadMap, hit: Hit, file_path: str) -> HitExtractio
 priv fn carve_hits(input: std.ReadMap, file_path: str, hits: [Hit]) needs { std.sys.Fs, std.sys.Stdio } {
     if hits.len() == 0 { return }
     let name = path_basename(file_path)
-    let folder: str = file_path[0..file_path.len() - name.len()].clone()
+    let folder = file_path[0..file_path.len() - name.len()].clone()
     let pieces: Vec<(str, u64, u64)> = []
-    let end: u64 = 0
+    let end = 0
     for h in hits {
         if h.offset > end { pieces.push(("unknown", end, h.offset - end)) }
         pieces.push((h.name.clone(), h.offset, h.size))
@@ -68,7 +68,7 @@ priv fn carve_hits(input: std.ReadMap, file_path: str, hits: [Hit]) needs { std.
 
 /// What `extract_hit` returns when it fails, without trying.
 priv fn refused_extraction(hit: Hit, file_path: str) -> HitExtraction {
-    let attempted: bool = !hit.declined && has_extractor(hit.name)
+    let attempted = !hit.declined && has_extractor(hit.name)
     HitExtraction { attempted: attempted, success: false, output_dir: if attempted { extraction_output_dir(file_path, hit.offset) } else { "" }, do_not_recurse: false }
 }
 
@@ -93,8 +93,8 @@ pub enum Event {
 // counter until none are left, so a slow item does not hold up the rest.
 
 pub fn workers(count: u64, limit: u64) -> Vec<u64> {
-    let out: Vec<u64> = Vec.new<u64>()
-    for w in 0u64..(if count < limit { count } else { limit }) { out.push(w) }
+    let out = Vec.new<u64>()
+    for w in 0..(if count < limit { count } else { limit }) { out.push(w) }
     out
 }
 
@@ -123,7 +123,7 @@ priv fn parse_for(name: str, input: std.ReadMap, off: u64, file_path: str, extra
 /// Parse all of `next` with up to `jobs` threads. The scan will most likely ask for
 /// them one by one, and nothing depends on whether it does.
 priv fn parse_ahead(input: std.ReadMap, file_path: str, extracting: bool, next: [(str, u64)], jobs: u64, mut ahead: Map<u64, Parsed>) needs { std.sys.Fs, std.tasks.Tasks } {
-    let taken = std.sync.Atomic.new(0u64)
+    let taken = std.sync.Atomic.new(0)
     let parts = std.tasks.par_map(workers(next.len(), jobs)) { _w =>
         let mine: Vec<(u64, Parsed)> = []
         loop {
@@ -151,19 +151,19 @@ pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, j
     let .Some(data) = read_input(source) else {
         return Analysis { source: source.clone(), readable: false, hits: Vec.new<Hit>(), statuses: Vec.new<HitExtraction>() }
     }
-    let base: str = "${file_path}.extracted"
+    let base = "${file_path}.extracted"
     // For a file that came out of an archive (all but the first, which is read
     // through another path), nothing should be there yet.
-    let taken: bool = o.extract && source == file_path && path_taken(base)
+    let taken = o.extract && source == file_path && path_taken(base)
     // Extractions the scan has already done, by offset.
-    let kept: Map<u64, HitExtraction> = Map.new<u64, HitExtraction>()
+    let kept = Map.new<u64, HitExtraction>()
     // Results of an earlier run must survive a rejected hit.
-    let keep: bool = o.extract && !path_taken(base)
+    let keep = o.extract && !path_taken(base)
     // Parsed ahead of the scan, by offset. `reach` is how many streams to parse at once. It
     // doubles while they are real and all get asked for. It starts over when the scan has
     // passed over some, as the blocks of a file system can look like thousands of streams.
-    let ahead: Map<u64, Parsed> = Map.new<u64, Parsed>()
-    let reach: u64 = 0
+    let ahead = Map.new<u64, Parsed>()
+    let reach = 0
     let hits = scan_parsing(state, data) { name, off =>
         if kept.contains(off) { return parse_sig(name, data, off) }
         if jobs > 1 && slow_to_parse(name) && !ahead.contains(off) {
@@ -181,18 +181,18 @@ pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, j
     discard_parsed(file_path, keep, mut ahead)
     release_pages(data)
     // The scan can still reject a hit after its parser accepted it.
-    let used: Set<u64> = Set.new<u64>()
+    let used = Set.new<u64>()
     for h in hits { if earlier_extraction(kept, h) is .Some(_) { used.insert(h.offset) } }
     for off in kept.keys_view() { if !used.contains(off) { remove_tree_quiet(extraction_output_dir(file_path, off)) } }
-    if keep && used.len() == 0u64 && (std.sys.Fs.exists(base) ?? true) { remove_tree_quiet(base) }
-    let count: u64 = if o.extract { hits.len() } else { 0u64 }
-    let next: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
-    let parts: Vec<Vec<(u64, HitExtraction)>> = std.tasks.par_map(workers(count, jobs).view_of()) { _w =>
-        let done: Vec<(u64, HitExtraction)> = Vec.new<(u64, HitExtraction)>()
+    if keep && used.len() == 0 && (std.sys.Fs.exists(base) ?? true) { remove_tree_quiet(base) }
+    let count = if o.extract { hits.len() } else { 0 }
+    let next = std.sync.Atomic.new(0)
+    let parts = std.tasks.par_map(workers(count, jobs).view_of()) { _w =>
+        let done = Vec.new<(u64, HitExtraction)>()
         loop {
-            let i: u64 = next.fetch_add(1u64, std.sync.Ordering.Relaxed)
+            let i = next.fetch_add(1, std.sync.Ordering.Relaxed)
             if i >= count { break }
-            let st: HitExtraction = earlier_extraction(kept, hits[i]) ?? (if taken { refused_extraction(hits[i], file_path) } else { extract_hit(data, hits[i], file_path) })
+            let st = earlier_extraction(kept, hits[i]) ?? (if taken { refused_extraction(hits[i], file_path) } else { extract_hit(data, hits[i], file_path) })
             if o.matryoshka && st.success && !st.do_not_recurse {
                 let _ = events.send(Event.Extracted { file: file, hit: i, found: get_extracted_files(st.output_dir) })
             }
@@ -200,10 +200,10 @@ pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, j
         }
         done
     }
-    let all: Vec<(u64, HitExtraction)> = Vec.with_capacity<(u64, HitExtraction)>(count)
+    let all = Vec.with_capacity<(u64, HitExtraction)>(count)
     for part in move parts { for item in move part { all.push(item) } }
     all.sort_by_key() { x => x.0 }
-    let statuses: Vec<HitExtraction> = Vec.with_capacity<HitExtraction>(count)
+    let statuses = Vec.with_capacity<HitExtraction>(count)
     for (_, st) in move all { statuses.push(st) }
     if o.carve { carve_hits(data, file_path, hits) }
     close_input(move data)
