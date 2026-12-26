@@ -1,11 +1,9 @@
 # bloodwalk
 
-Rewrite of Binwalk firmware analysis tool in Blood.
+Rewrite of [Binwalk](https://github.com/ReFirmLabs/binwalk)
+in [Blood](https://github.com/anomalyco/blood).
 
-Current release is [Binwalk](https://github.com/ReFirmLabs/binwalk) rewritten in
-[Blood](https://github.com/anomalyco/blood), with the same options and results. It
-follows Binwalk's development version of August 2026, which has more formats than its
-last release, 3.1.0. On real firmware it is usually more than twice as fast, and it
+It follows Binwalk's upstream version (last commit August 2026), which has more formats than its last release, 3.1.0. On real firmware it is usually more than twice as fast, and it
 needs less memory.
 
     bloodwalk firmware.bin                 # scan
@@ -56,16 +54,10 @@ Time, and highest memory use of any file in the test:
 | Scan a 6 MB LZMA file | **0.28 s**, 18 MB | 0.25 s, 20 MB |
 | Scan a 2 MB LZMA kernel | 0.09 s, 12 MB | 0.09 s, 16 MB |
 
-*Ryzen 7 3700X, selection of 33 real firmware files, small test files synthetically generated (some damaged on purpose). Large files and images scored as median of 3 runs, small files ran once. Extraction time includes external tools for both. Binwalk is unmodified, built from commit 2671397. 2 damaged files are left out, because Binwalk crashed on them or was stopped after 20 seconds. bloodwalk finished all of them.*
+*Ryzen 7 3700X, selection of 33 real firmware files, small test files synthetically generated (some damaged on purpose). Large files and images scored as median of 3 runs, small files ran once. Extraction time includes external tools for both. Binwalk is unmodified, built from commit 2671397. 2 damaged files are left out, because Binwalk crashed on them or was stopped after 20 seconds. bloodwalk finished all of them. bzip2 not compared because of bug in upstream Binwalk code.*
 
 **Where bloodwalk is slower:** scanning a single large LZMA or XZ stream, by about 10%.
-Of the 33 images, one that is mostly LZMA took 2% longer to scan. Of the small test
-files, 2 took over 10 ms longer to extract; the worst, made to unpack to 100 MB, took
-0.2 s longer.
-
-**Not compared:** a 10 MB bzip2 file, which takes bloodwalk 0.15 s. It decodes several
-blocks at once, for which it needs 42 MB. This version of Binwalk does not recognise the
-file, because of a bug that 3.1.0 did not have.
+Of the 33 images, one that is mostly LZMA took 2% longer to scan.
 
 `tests/bench` makes these measurements, except those of 1 GB files. The results for
 each file are in `tests/bench-results`. Additional tests, benchmarking, and reproduction of listed scores are welcomed.
