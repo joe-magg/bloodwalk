@@ -8,20 +8,20 @@ pub fn sig_png_magics() -> Vec<Magic> { [mk_magic("png", b"\x89PNG\r\n\x1A\n\x00
 
 pub fn sig_png_parse(data: [u8], off: u64) -> Option<Hit> {
     if off > data.len() { return .None }
-    let chunk: u64 = off + 8u64
+    let chunk = off + 8
     // A chunk is a length, a type, that many bytes, and a CRC.
     while get_u32be(data, chunk) is .Some(length) {
-        let is_last: bool = starts_with(data, chunk + 4u64, b"IEND")
-        chunk = chunk + 8u64 + length + 4u64
+        let is_last = starts_with(data, chunk + 4, b"IEND")
+        chunk = chunk + 8 + length + 4
         if is_last {
-            let size: u64 = chunk - off
+            let size = chunk - off
             return .Some(Hit {
                 name: "png",
                 offset: off,
                 size: size,
                 description: "PNG image, total size: ${size} bytes",
                 confidence: CONF_HIGH,
-                declined: off == 0u64,
+                declined: off == 0,
             })
         }
     }

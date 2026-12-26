@@ -7,12 +7,12 @@ pub fn sig_pjl_magics() -> Vec<Magic> { [mk_magic("pjl", b"\x1B%-12345X@PJL")] }
 
 pub fn sig_pjl_parse(data: [u8], off: u64) -> Option<Hit> {
     if !starts_with(data, off, b"\x1B%-12345X@PJL") { return .None }
-    let start: u64 = off + 9u64
+    let start = off + 9
     // Empty if it is not UTF-8.
-    let pjl_text: str = cstring(data, start, data.len() - start)
-    if pjl_text.len() == 0u64 { return .None }
+    let pjl_text = cstring(data, start, data.len() - start)
+    if pjl_text.len() == 0 { return .None }
 
-    let display_text: str = pjl_text.replace("\r", " ").replace("\n", "")
+    let display_text = pjl_text.replace("\r", " ").replace("\n", "")
     .Some(Hit {
         name: "pjl",
         offset: off,
