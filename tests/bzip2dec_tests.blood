@@ -406,3 +406,14 @@ test "bzip2_decompress derandomises the last byte of a block" {
     assert r.consumed == 90u64
     assert crc32(r.out.view_of(), 0u64, r.out.len()) == 77948938u64
 }
+
+test "moving any entry to the front keeps the order of the others" {
+    for at in 0..256 {
+        let list = [0u8; 256]
+        for i in 0..256 { list[i] = (i * 7 % 256).to_u8() }
+        let old = list
+        assert bz_to_front(mut list, at) == old[at]
+        assert list[0] == old[at]
+        for i in 0..256 { if i != 0 { assert list[i] == (if i <= at { old[i - 1] } else { old[i] }) } }
+    }
+}

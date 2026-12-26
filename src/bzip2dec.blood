@@ -206,22 +206,35 @@ priv fn bz_long_symbol(mut b: BzBits, c: BzCode) -> u64 {
     0
 }
 
-/// Take entry `at` out of the move-to-front list and put it first.
+/// 32 bytes with all bits set, then as many without.
+priv fn bz_take_table() -> [u8; 64] {
+    let t = [0u8; 64]
+    for i in 0..32 { t[i] = 0xFF }
+    t
+}
+
+priv const BZ_TAKE: [u8; 64] = bz_take_table()
+
+/// Take entry `at` out of the move-to-front list and put it first. In steps of 32 entries,
+/// because compilers turn a plain loop into calls of `memmove`, of which this would make
+/// millions, and which is slow in some C libraries.
 @inline(always)
 @overflow(wrap)
 priv fn bz_to_front(mut list: [u8; 256], at: u64) -> u8 {
     let v = list[at]
-    let e = at
-    while e >= 8 {
-        let chunk = std.bytes.load_u64_le(list, e - 8)
-        std.bytes.store_u64_le_slice(mut list, e - 7, chunk)
-        e = e - 8
+    let before = v
+    let i = 0u64
+    while i + 32 <= at {
+        let old = std.simd.u8x32.load(list, i)
+        std.simd.u8x32.store(std.simd.u8x32.alignr(std.simd.u8x32.splat(before), old, 31), mut list, i)
+        before = std.simd.u8x32.lane(old, 31)
+        i = i + 32
     }
-    while e > 0 {
-        list[e] = list[e - 1]
-        e = e - 1
-    }
-    list[0] = v
+    let old = std.simd.u8x32.load(list, i)
+    let moved = std.simd.u8x32.alignr(std.simd.u8x32.splat(before), old, 31)
+    // The entries after `at` stay.
+    let taken = std.simd.u8x32.load(BZ_TAKE, 31 - (at - i))
+    std.simd.u8x32.store(old ^ ((old ^ moved) & taken), mut list, i)
     v
 }
 

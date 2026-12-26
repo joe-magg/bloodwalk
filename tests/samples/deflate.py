@@ -267,7 +267,7 @@ def main():
     write(outdir, "bzip2_bad_eof.bz2", bytes(bad_eof))
     fake, _ = bzip2_with_fake_start()
     write(outdir, "bzip2_fake_block_start.bz2", fake)
-    many = bz2.compress(random.Random(2).randbytes(200000) + bytes(2000000), 1)
+    many = bz2.compress(random.Random(2).randbytes(200000) + b"some text, " * 9000, 1)
     write(outdir, "bzip2_many_blocks.bz2", many)
     write(outdir, "bzip2_many_blocks_cut.bz2", many[:150000])
     write(outdir, "bzip2_garbage.bin", b"\x42\x5a\x68\x39\x31\x41\x59\x26\x53\x59" + bytes(range(40)))
