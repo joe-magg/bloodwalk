@@ -33,8 +33,8 @@ def zip_local(name, payload, magic=b"PK\x03\x04", version=20, flags=0, comp=0,
         csize = len(payload)
     if usize is None:
         usize = len(payload)
-    return (struct.pack("<IHHHHHIIIHH", 0x04034B50, version, flags, comp,
-                        0, 0, 0, csize, usize, len(name), 0)
+    return (magic + struct.pack("<HHHHHIIIHH", version, flags, comp,
+                                0, 0, 0, csize, usize, len(name), 0)
             + name + payload)
 
 
