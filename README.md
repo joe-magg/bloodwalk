@@ -44,27 +44,28 @@ Time, and highest memory use of any file in the test:
 
 | | bloodwalk 0.2.0 | Binwalk, August 2026 |
 |---|---|---|
-| Scan 33 firmware images | 0.86 s, 32 MB | 1.91 s, 70 MB |
-| Extract them (`-eM`) | 29.4 s, 38 MB | 88.9 s, 116 MB |
-| Scan 3,010 small test files | 11.6 s, 20 MB | 15.8 s, 106 MB |
-| Extract them (`-eM`) | 22.6 s, 21 MB | 36.0 s, 615 MB |
-| Entropy graphs of the 3 largest images | 0.06 s, 6 MB | 0.14 s, 45 MB |
-| Scan 1 GB of random data | 0.68 s, 8 MB | 6.1 s, 983 MB |
-| Scan 1 GB of zeros | 0.08 s, 8 MB | 3.9 s, 983 MB |
-| Scan a 10 MB gzip file | 0.06 s, 8 MB | 0.10 s, 16 MB |
-| Scan a 6 MB XZ file | **0.31 s**, 20 MB | 0.25 s, 20 MB |
-| Scan a 6 MB LZMA file | **0.30 s**, 20 MB | 0.25 s, 20 MB |
-| Scan a 2 MB LZMA kernel | **0.10 s**, 13 MB | 0.09 s, 16 MB |
+| Scan 33 firmware images | 0.70 s, 31 MB | 1.91 s, 70 MB |
+| Extract them (`-eM`) | 28.1 s, 36 MB | 85.0 s, 118 MB |
+| Scan 3,013 small test files | 6.3 s, 19 MB | 15.5 s, 106 MB |
+| Extract them (`-eM`) | 16.4 s, 24 MB | 34.8 s, 615 MB |
+| Entropy graphs of the 3 largest images | 0.05 s, 6 MB | 0.13 s, 45 MB |
+| Scan 1 GB of random data | 0.66 s, 6 MB | 6.1 s, 983 MB |
+| Scan 1 GB of zeros | 0.07 s, 6 MB | 3.9 s, 983 MB |
+| Scan a 10 MB gzip file | 0.06 s, 6 MB | 0.10 s, 16 MB |
+| Scan a 6 MB XZ file | **0.29 s**, 18 MB | 0.26 s, 20 MB |
+| Scan a 6 MB LZMA file | **0.28 s**, 18 MB | 0.25 s, 20 MB |
+| Scan a 2 MB LZMA kernel | 0.09 s, 12 MB | 0.09 s, 16 MB |
 
 *Ryzen 7 3700X, selection of 33 real firmware files, small test files synthetically generated (some damaged on purpose). Large files and images scored as median of 3 runs, small files ran once. Extraction time includes external tools for both. Binwalk is unmodified, built from commit 2671397. 2 damaged files are left out, because Binwalk crashed on them or was stopped after 20 seconds. bloodwalk finished all of them.*
 
-**Where bloodwalk is slower:** scanning a single large LZMA or XZ stream, by 10 to 25%.
-Three of the 33 images are mostly that, and took 1 to 13% longer to scan. Of the small
-test files, 5 took over 10 ms longer to extract, and a file made to unpack to 100 MB
-took 0.2 s longer.
+**Where bloodwalk is slower:** scanning a single large LZMA or XZ stream, by about 10%.
+Of the 33 images, one that is mostly LZMA took 2% longer to scan. Of the small test
+files, 2 took over 10 ms longer to extract; the worst, made to unpack to 100 MB, took
+0.2 s longer.
 
-**Not compared:** a 10 MB bzip2 file, which takes bloodwalk 0.9 s. This version of
-Binwalk does not recognise it, because of a bug that 3.1.0 did not have.
+**Not compared:** a 10 MB bzip2 file, which takes bloodwalk 0.15 s. It decodes several
+blocks at once, for which it needs 42 MB. This version of Binwalk does not recognise the
+file, because of a bug that 3.1.0 did not have.
 
 `tests/bench` makes these measurements, except those of 1 GB files. The results for
 each file are in `tests/bench-results`. Additional tests, benchmarking, and reproduction of listed scores are welcomed.
