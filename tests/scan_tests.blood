@@ -1,4 +1,4 @@
-/// Tests for the scan loop (scan.blood). Expected results are Binwalk 3.1.0's,
+/// Tests for the scan loop (scan.blood). Expected results are Binwalk's,
 /// except where a test says so.
 namespace bloodwalk
 
@@ -14,9 +14,10 @@ priv fn sct_ntfs_then_text(sector_count: u64) -> Vec<u8> {
 }
 
 priv fn sct_found(data: Vec<u8>) -> str {
-    let none: Vec<str> = Vec.new<str>()
-    let out: str = ""
-    for h in scan(data.view_of(), none.view_of(), none.view_of(), false).view_of() { out.push("${h.name}@${h.offset}+${h.size} ") }
+    let input = std.ReadMap.from_vec(data.clone())
+    defer close_input(move input)
+    let out = ""
+    for h in scan_input(scan_state_new([], [], false), input) { out.push("${h.name}@${h.offset}+${h.size} ") }
     out
 }
 
