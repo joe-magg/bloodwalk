@@ -1140,7 +1140,6 @@ priv fn lzf_stage_riscv(mut stages: Vec<LzFilterStage>, idx: u64,
     i
 }
 
-@overflow(wrap)
 priv fn lzf_stage_filter(mut stages: Vec<LzFilterStage>, idx: u64,
         mut buf: Vec<u8>) -> u64 {
     match stages[idx].id {
@@ -1227,7 +1226,6 @@ priv fn lzf_pipeline_run(mut stages: Vec<LzFilterStage>, start: u64, data: [u8],
     out.push_bytes(cur.view_of())
 }
 
-@overflow(wrap)
 priv fn lzf_pipeline_feed(mut stages: Vec<LzFilterStage>, data: [u8], mut out: Vec<u8>) {
     lzf_pipeline_run(mut stages, 0, data, mut out)
 }

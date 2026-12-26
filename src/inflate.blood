@@ -503,7 +503,7 @@ priv fn df_next_piece(mut st: DfState) {
 /// until `piece` returns false. With `checksum` also computes the output's Adler-32.
 /// Matches may refer to zeros before the start of the output, as in upstream's streaming
 /// decoder, unless `strict`, as in the one it uses for data in memory.
-pub fn deflate_pieces(input: std.ReadMap, start: u64, end: u64, checksum: bool, piece: |[u8]| -> bool from { piece }, strict: bool = false) -> DfResult {
+priv fn deflate_pieces(input: std.ReadMap, start: u64, end: u64, checksum: bool, piece: |[u8]| -> bool from { piece }, strict: bool = false) -> DfResult {
     let r = DfResult { ok: false, consumed: 0, out_len: 0 }
     if start > end || end > input.len() { return r }
     let st = df_new()

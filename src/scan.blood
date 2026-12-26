@@ -166,7 +166,7 @@ priv fn resolve_conflicts(sorted: Vec<Hit>, available: u64) -> Vec<Hit> {
         let n = out.len()
         if n > 0 && out[n - 1].offset == h.offset {
             if h.confidence <= out[n - 1].confidence { continue }
-            let _ = out.pop() ?? h.clone()
+            out.truncate(n - 1)
         } else if h.offset < next_valid {
             continue
         }
