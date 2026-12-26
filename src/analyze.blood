@@ -13,16 +13,12 @@ priv fn has_extractor(sig: Sig) -> bool { !(signature(sig).extractor is .None) }
 /// `execute`). The output directory is removed again on failure.
 priv fn attempt_extraction(input: std.ReadMap, file_path: str, hit: Hit, size: u64) -> HitExtraction needs { std.sys.Fs, std.sys.Process } {
     let outdir = extraction_output_dir(file_path, hit.offset)
-    let result = HitExtraction { attempted: true, success: false, output_dir: outdir.clone(), do_not_recurse: false }
+    let result = HitExtraction { success: false, output_dir: outdir.clone(), do_not_recurse: false }
     // As upstream, results of an earlier run make way.
     if is_link("${file_path}.extracted") || !clear_path(outdir) || !make_dir_under(outdir, "") { return result }
     match (if hit.prefer is .Some(tool) { Extractor.Tool(tool) } else { signature(hit.sig).extractor }) {
         .Tool(name) => {
-            let tool = external_tool(name)
-            let outcome = run_external(tool, hit.sig.name(), input, file_path, hit.offset, size, outdir)
-            result.success = outcome.ok
-            result.not_run = outcome.not_run.clone()
-            result.extractor = outcome.ran.clone()
+            run_external(external_tool(name), hit.sig.name(), input, file_path, hit.offset, size, mut result)
         },
         .BuiltIn(extractor) => {
             let r = extract_built_in(extractor, input, hit, outdir)
@@ -49,17 +45,15 @@ priv fn attempt_extraction(input: std.ReadMap, file_path: str, hit: Hit, size: u
     result
 }
 
-/// Extract one hit. A failure may just mean the size was underestimated, so
+/// Extract one hit, if it is to be. A failure may just mean the size was underestimated, so
 /// it is retried once with everything up to EOF. That is no help if the tool is not
 /// installed, and copying the rest of a large file for each of many hits takes long.
-pub fn extract_hit(input: std.ReadMap, hit: Hit, file_path: str) -> HitExtraction needs { std.sys.Fs, std.sys.Process } {
-    if hit.declined || !has_extractor(hit.sig) {
-        return HitExtraction { attempted: false, success: false, output_dir: "", do_not_recurse: false }
-    }
+pub fn extract_hit(input: std.ReadMap, hit: Hit, file_path: str) -> Option<HitExtraction> needs { std.sys.Fs, std.sys.Process } {
+    if hit.declined || !has_extractor(hit.sig) { return .None }
     let first = attempt_extraction(input, file_path, hit, hit.size)
     let remaining = input.len() - hit.offset
-    if first.success || first.not_run.len() > 0 || hit.size >= remaining { return first }
-    attempt_extraction(input, file_path, hit, remaining)
+    if first.success || first.not_run.len() > 0 || hit.size >= remaining { return .Some(first) }
+    .Some(attempt_extraction(input, file_path, hit, remaining))
 }
 
 /// `--carve`: save every hit, and everything between them, next to the file.
@@ -82,9 +76,9 @@ priv fn carve_hits(input: std.ReadMap, file_path: str, hits: [Hit]) needs { std.
 }
 
 /// What `extract_hit` returns when it fails, without trying.
-priv fn refused_extraction(hit: Hit, file_path: str) -> HitExtraction {
-    let attempted = !hit.declined && has_extractor(hit.sig)
-    HitExtraction { attempted: attempted, success: false, output_dir: if attempted { extraction_output_dir(file_path, hit.offset) } else { "" }, do_not_recurse: false }
+priv fn refused_extraction(hit: Hit, file_path: str) -> Option<HitExtraction> {
+    if hit.declined || !has_extractor(hit.sig) { return .None }
+    .Some(HitExtraction { success: false, output_dir: extraction_output_dir(file_path, hit.offset), do_not_recurse: false })
 }
 
 /// Everything learned about one file.
@@ -93,7 +87,6 @@ pub struct Analysis {
     source: str
     readable: bool
     hits: Vec<Hit>
-    statuses: Vec<HitExtraction>
 }
 
 /// What the tasks that analyze files tell the main loop.
@@ -115,7 +108,7 @@ pub fn workers(count: u64, limit: u64) -> Vec<u64> {
 
 /// What `extract_hit` returns for a stream that was extracted by the scan.
 priv fn saved_extraction(hit: Hit, file_path: str) -> HitExtraction {
-    HitExtraction { attempted: true, success: true, output_dir: extraction_output_dir(file_path, hit.offset), do_not_recurse: false, extractor: "${hit.sig.name()}_built_in", size: .Some(hit.extractor_size ?? hit.size) }
+    HitExtraction { success: true, output_dir: extraction_output_dir(file_path, hit.offset), do_not_recurse: false, extractor: "${hit.sig.name()}_built_in", size: .Some(hit.extractor_size ?? hit.size) }
 }
 
 /// Signatures whose parsers decode data slowly, and of which a file can have many.
@@ -155,14 +148,15 @@ priv fn discard(file_path: str, mut ahead: Map<u64, Option<Found>>) needs { std.
 /// are extracted at once. Reports what they contain to `events`, as `file`.
 pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, jobs: u64, file: u64, events: std.sync.Channel<Event>) -> Analysis needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.os.Libc, std.tasks.Tasks } {
     let .Some(data) = read_input(source) else {
-        return Analysis { source: source.clone(), readable: false, hits: Vec.new<Hit>(), statuses: Vec.new<HitExtraction>() }
+        return Analysis { source: source.clone(), readable: false, hits: Vec.new<Hit>() }
     }
     let base = "${file_path}.extracted"
     // For a file that came out of an archive (all but the first, which is read
     // through another path), nothing should be there yet.
-    let taken = o.extract && source == file_path && path_taken(base)
+    let there = o.extract && path_taken(base)
+    let taken = there && source == file_path
     // Results of an earlier run must survive a rejected hit.
-    let keep = o.extract && !path_taken(base)
+    let keep = o.extract && !there
     // The streams that were saved, by offset.
     let saved = Set.new<u64>()
     // Parsed ahead of the scan, by offset. `reach` is how many streams to parse at once. It
@@ -197,25 +191,21 @@ pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, j
     let count = if o.extract { hits.len() } else { 0 }
     let next = std.sync.Atomic.new(0)
     let parts = std.tasks.par_map(workers(count, jobs).view_of()) { _w =>
-        let done = Vec.new<(u64, HitExtraction)>()
+        let done = Vec.new<(u64, Option<HitExtraction>)>()
         loop {
             let i = next.fetch_add(1, std.sync.Ordering.Relaxed)
             if i >= count { break }
-            let st = if hits[i].saved { saved_extraction(hits[i], file_path) } else if taken { refused_extraction(hits[i], file_path) } else { extract_hit(data, hits[i], file_path) }
-            if o.matryoshka && st.success && !st.do_not_recurse {
-                let _ = events.send(Event.Extracted { file: file, hit: i, found: if hits[i].saved { ["${st.output_dir}/${STREAM_FILE}"] } else { get_extracted_files(st.output_dir) } })
+            let st = if hits[i].saved { Option.Some(saved_extraction(hits[i], file_path)) } else if taken { refused_extraction(hits[i], file_path) } else { extract_hit(data, hits[i], file_path) }
+            if o.matryoshka && st is .Some(x) && x.success && !x.do_not_recurse {
+                let _ = events.send(Event.Extracted { file: file, hit: i, found: if hits[i].saved { ["${x.output_dir}/${STREAM_FILE}"] } else { get_extracted_files(x.output_dir) } })
             }
             done.push((i, st))
         }
         done
     }
-    let all = Vec.with_capacity<(u64, HitExtraction)>(count)
-    for part in move parts { for item in move part { all.push(item) } }
-    all.sort_by_key() { x => x.0 }
-    let statuses = Vec.with_capacity<HitExtraction>(count)
-    for (_, st) in move all { statuses.push(st) }
+    for part in move parts { for (i, st) in move part { hits[i].extraction = st } }
     if o.carve { carve_hits(data, file_path, hits) }
     close_input(move data)
-    if taken && statuses.any({ st => st.attempted }) { eemit("error: not extracting ${file_path}: the archive it came from already holds ${base}\n") }
-    Analysis { source: source.clone(), readable: true, hits: hits, statuses: statuses }
+    if taken && hits.any({ h => h.extraction is .Some(_) }) { eemit("error: not extracting ${file_path}: the archive it came from already holds ${base}\n") }
+    Analysis { source: source.clone(), readable: true, hits }
 }

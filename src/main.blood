@@ -54,8 +54,8 @@ priv fn new_ids(n: u64) -> Vec<str> needs { std.sys.Random } {
 
 /// Port of main.rs `should_display`: beyond the first file, only show results
 /// that extracted something or that are always of interest.
-priv fn should_display(hits: [Hit], statuses: [HitExtraction], first: bool, verbose: bool) -> bool {
-    first || verbose || statuses.any({ s => s.attempted }) || hits.any({ h => signature(h.sig).always_display })
+priv fn should_display(hits: [Hit], first: bool, verbose: bool) -> bool {
+    first || verbose || hits.any({ h => h.extraction is .Some(_) || signature(h.sig).always_display })
 }
 
 /// A file to analyze, known by its index in `Progress.files`.
@@ -183,15 +183,15 @@ priv fn analyze_all(state: ScanState, o: Options, input_path: str, mut p: Progre
 /// Log and display the results for one file. False if they cannot be displayed.
 priv fn Progress.report(mut p: Progress, o: Options, file_path: str, result: Analysis) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.os.Libc } {
     let hits = result.hits.view_of()
-    let statuses = result.statuses.view_of()
     if !result.readable { eemit("error: failed to read ${result.source}\n") }
-    if o.log_file.len() > 0 { p.log.add(analysis_json(file_path, hits, statuses, new_ids(hits.len()).view_of())) }
-    for st in statuses {
+    if o.log_file.len() > 0 { p.log.add(analysis_json(file_path, hits, new_ids(hits.len()).view_of())) }
+    for h in hits {
+        let .Some(st) = h.extraction else { continue }
         if st.not_run.len() > 0 { eemit("error: failed to run ${st.not_run}, needed to extract to ${st.output_dir}; check that it is installed and can be run\n") }
     }
     if hits.len() == 0 { return true }
-    if !o.quiet && should_display(hits, statuses, p.reported == 0, o.verbose) {
-        if !emit(format_results(file_path, hits, statuses, p.width, p.color, o.extract)) { return false }
+    if !o.quiet && should_display(hits, p.reported == 0, o.verbose) {
+        if !emit(format_results(file_path, hits, p.width, p.color, o.extract)) { return false }
     }
     true
 }

@@ -117,16 +117,17 @@ pub fn text_line(text: str, ansi: str, color: bool) -> str {
 }
 
 /// What became of the extraction of a hit (display.rs `print_extraction`).
-pub fn extraction_line(name: str, offset: u64, status: HitExtraction, color: bool) -> str {
-    let (mark, outcome, ansi) = if !status.attempted { ("#", "declined", ANSI_BOLD_YELLOW) }
-        else if status.success { ("+", "completed successfully", ANSI_BOLD_GREEN) }
-        else { ("-", "failed!", ANSI_BOLD_RED) }
-    text_line("[${mark}] Extraction of ${name} data at offset 0x${hex_upper(offset)} ${outcome}", ansi, color)
+pub fn extraction_line(h: Hit, color: bool) -> str {
+    let (mark, outcome, ansi) = match h.extraction {
+        .None => ("#", "declined", ANSI_BOLD_YELLOW),
+        .Some(x) => if x.success { ("+", "completed successfully", ANSI_BOLD_GREEN) } else { ("-", "failed!", ANSI_BOLD_RED) },
+    }
+    text_line("[${mark}] Extraction of ${h.sig.name()} data at offset 0x${hex_upper(h.offset)} ${outcome}", ansi, color)
 }
 
-/// The results for one file (display.rs `print_analysis_results`). With
-/// `extracted`, `extractions` has one entry per hit.
-pub fn format_results(file_path: str, hits: [Hit], extractions: [HitExtraction], width: u64, color: bool, extracted: bool) -> str {
+/// The results for one file (display.rs `print_analysis_results`). `extracted` is
+/// whether that was asked for.
+pub fn format_results(file_path: str, hits: [Hit], width: u64, color: bool, extracted: bool) -> str {
     let delim = text_line(repeat_text("-", width), ANSI_HEADER, color)
     let out = "\n"
     out.push(text_line(center_text_for(file_path, width), ANSI_TITLE, color))
@@ -138,11 +139,11 @@ pub fn format_results(file_path: str, hits: [Hit], extractions: [HitExtraction],
         // One delimiter precedes the first line. Hits that simply have no
         // extractor print nothing; only attempts and explicit refusals do.
         let delimited = false
-        for i in 0..hits.len() {
-            if !extractions[i].attempted && !hits[i].declined { continue }
+        for h in hits {
+            if h.extraction is .None && !h.declined { continue }
             if !delimited { out.push(delim) }
             delimited = true
-            out.push(extraction_line(hits[i].sig.name(), hits[i].offset, extractions[i], color))
+            out.push(extraction_line(h, color))
         }
     }
     out.push(delim)

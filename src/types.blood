@@ -35,6 +35,17 @@ pub struct Found {
     saved: bool = false
 }
 
+/// What came of extracting a hit. `size` is known only for built-in extractors.
+pub struct HitExtraction {
+    success: bool
+    output_dir: str
+    do_not_recurse: bool
+    extractor: str = ""
+    size: Option<u64> = .None
+    /// An external command that could not be started: most likely it is not installed.
+    not_run: str = ""
+}
+
 /// A `Found` that the scan accepted, and the signature it is of.
 pub struct Hit {
     sig: Sig
@@ -47,6 +58,8 @@ pub struct Hit {
     parts: Vec<Part> = []
     extractor_size: Option<u64> = .None
     saved: bool = false
+    /// If that was tried.
+    extraction: Option<HitExtraction> = .None
 }
 
 pub fn Hit.of(sig: Sig, move found: Found) -> Hit {
