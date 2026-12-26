@@ -19,7 +19,7 @@
 /// window after the last place output may start.
 namespace bloodwalk
 
-pub const LZDEC_UNKNOWN: u64 = 0xFFFFFFFFFFFFFFFFu64
+pub const LZDEC_UNKNOWN: u64 = 0xFFFFFFFFFFFFFFFF
 
 priv struct LzDec {
     /// Probabilities of everything but literals.
@@ -69,9 +69,9 @@ priv struct LzDec {
 // Integrity checks of .xz blocks
 // ---------------------------------------------------------------------------
 
-priv const LZCHECK_CRC32: u64 = 1u64
-priv const LZCHECK_CRC64: u64 = 4u64
-priv const LZCHECK_SHA256: u64 = 10u64
+priv const LZCHECK_CRC32: u64 = 1
+priv const LZCHECK_CRC64: u64 = 4
+priv const LZCHECK_SHA256: u64 = 10
 
 priv struct LzCheck {
     kind: u64
@@ -81,13 +81,13 @@ priv struct LzCheck {
 }
 
 priv fn lzcheck_new(kind: u64) -> LzCheck {
-    let crc: u64 = if kind == LZCHECK_CRC32 { 0xFFFFFFFFu64 } else { 0xFFFFFFFFFFFFFFFFu64 }
+    let crc = if kind == LZCHECK_CRC32 { 0xFFFFFFFF } else { 0xFFFFFFFFFFFFFFFF }
     LzCheck { kind: kind, crc: crc, sha: std.crypto.Sha256.new() }
 }
 
 priv fn lzcheck_update(mut c: LzCheck, data: [u8]) {
     match c.kind {
-        LZCHECK_CRC32 => { c.crc = crc32_update(c.crc.to_u32(), data, 0u64, data.len()).to_u64() }
+        LZCHECK_CRC32 => { c.crc = crc32_update(c.crc.to_u32(), data, 0, data.len()).to_u64() }
         LZCHECK_CRC64 => { c.crc = crc64_update(c.crc, data) }
         LZCHECK_SHA256 => { c.sha.update(data) }
         _ => {}
@@ -97,12 +97,12 @@ priv fn lzcheck_update(mut c: LzCheck, data: [u8]) {
 /// Compare with the check stored at `off`. Unknown types always pass.
 priv fn lzcheck_verify(mut c: LzCheck, data: [u8], off: u64) -> bool {
     match c.kind {
-        LZCHECK_CRC32 => get_u32le(data, off) == .Some(c.crc ^ 0xFFFFFFFFu64),
-        LZCHECK_CRC64 => get_u64le(data, off) == .Some(c.crc ^ 0xFFFFFFFFFFFFFFFFu64),
+        LZCHECK_CRC32 => get_u32le(data, off) == .Some(c.crc ^ 0xFFFFFFFF),
+        LZCHECK_CRC64 => get_u64le(data, off) == .Some(c.crc ^ 0xFFFFFFFFFFFFFFFF),
         LZCHECK_SHA256 => {
-            let digest: [u8; 32] = c.sha.finish()
-            if !has_bytes(data, off, 32u64) { return false }
-            for i in 0u64..32u64 { if digest[i] != data[off + i] { return false } }
+            let digest = c.sha.finish()
+            if !has_bytes(data, off, 32) { return false }
+            for i in 0..32 { if digest[i] != data[off + i] { return false } }
             true
         }
         _ => true,
@@ -152,14 +152,14 @@ priv fn LzRange.normalize(mut r: LzRange, src: [u8]) {
 @overflow(wrap)
 priv fn LzRange.pick(mut r: LzRange, src: [u8], p: u32) -> (bool, u16) {
     r.normalize(src)
-    let bound: u32 = (r.range >> 11) * p
+    let bound = (r.range >> 11) * p
     let one = r.code >= bound
-    let above: u32 = r.range - bound
-    let rest: u32 = r.code - bound
+    let above = r.range - bound
+    let rest = r.code - bound
     r.range = if one { above } else { bound }
     r.code = if one { rest } else { r.code }
     // Moves p towards 0 by p/32, or towards 2048 by (2048 - p)/32.
-    let pull: i32 = (if one { p } else { p - 2017 }).cast_signed()
+    let pull = (if one { p } else { p - 2017 }).cast_signed()
     (one, (p - (pull >> 5).cast_unsigned()).to_u16())
 }
 
@@ -169,8 +169,8 @@ priv fn LzRange.pick(mut r: LzRange, src: [u8], p: u32) -> (bool, u16) {
 priv fn LzRange.test(mut r: LzRange, src: [u8], mut probs: [u16; 2048], index: u64) -> bool {
     r.normalize(src)
     let i = index & LZP_MASK
-    let p: u32 = probs[i].to_u32()
-    let bound: u32 = (r.range >> 11) * p
+    let p = probs[i].to_u32()
+    let bound = (r.range >> 11) * p
     if r.code < bound {
         r.range = bound
         probs[i] = (p + ((2048 - p) >> 5)).to_u16()
@@ -188,8 +188,8 @@ priv fn LzRange.test(mut r: LzRange, src: [u8], mut probs: [u16; 2048], index: u
 @inline(always)
 @overflow(wrap)
 priv fn LzRange.tree(mut r: LzRange, src: [u8], mut probs: [u16; 2048], base: u64, bits: u64) -> u64 {
-    let node: u64 = 1
-    let p: u32 = probs[(base + 1) & LZP_MASK].to_u32()
+    let node = 1
+    let p = probs[(base + 1) & LZP_MASK].to_u32()
     for level in 0..bits {
         let left = (base + node * 2) & LZP_MASK
         // The last level has no children; what is loaded there is not used.
@@ -197,24 +197,24 @@ priv fn LzRange.tree(mut r: LzRange, src: [u8], mut probs: [u16; 2048], base: u6
         let (one, updated) = r.pick(src, p)
         probs[(base + node) & LZP_MASK] = updated
         p = if one { p1 } else { p0 }
-        node = node * 2 + (if one { 1u64 } else { 0u64 })
+        node = node * 2 + (if one { 1 } else { 0 })
     }
-    node - (1u64 << bits)
+    node - (1 << bits)
 }
 
 /// `tree` for the eight bits of a literal.
 @inline(always)
 @overflow(wrap)
 priv fn LzRange.literal(mut r: LzRange, src: [u8], mut lit: [u16; 1024]) -> u8 {
-    let node: u64 = 1
-    let p: u32 = lit[1].to_u32()
-    for _ in 0..8u64 {
+    let node = 1
+    let p = lit[1].to_u32()
+    for _ in 0..8 {
         let left = (node * 2) & 1022
         let (p0, p1) = (lit[left].to_u32(), lit[left + 1].to_u32())
         let (one, updated) = r.pick(src, p)
         lit[node & 1023] = updated
         p = if one { p1 } else { p0 }
-        node = node * 2 + (if one { 1u64 } else { 0u64 })
+        node = node * 2 + (if one { 1 } else { 0 })
     }
     node.to_u8()
 }
@@ -224,14 +224,14 @@ priv fn LzRange.literal(mut r: LzRange, src: [u8], mut lit: [u16; 1024]) -> u8 {
 @inline(always)
 @overflow(wrap)
 priv fn LzRange.matched_literal(mut r: LzRange, src: [u8], mut lit: [u16; 1024], match_byte: u64) -> u8 {
-    let node: u64 = 1
+    let node = 1
     let shifted = match_byte << 1
     // 0x100 while everything matched so far, then 0.
-    let offset: u64 = 0x100
+    let offset = 0x100
     let match_bit = shifted & offset
     let index = offset + match_bit + 1
-    let p: u32 = lit[index & 1023].to_u32()
-    for _ in 0..8u64 {
+    let p = lit[index & 1023].to_u32()
+    for _ in 0..8 {
         shifted = shifted << 1
         let differ = offset ^ match_bit
         let next0 = differ + (shifted & differ) + node * 2
@@ -239,7 +239,7 @@ priv fn LzRange.matched_literal(mut r: LzRange, src: [u8], mut lit: [u16; 1024],
         let (p0, p1) = (lit[next0 & 1023].to_u32(), lit[next1 & 1023].to_u32())
         let (one, updated) = r.pick(src, p)
         lit[index & 1023] = updated
-        node = node * 2 + (if one { 1u64 } else { 0u64 })
+        node = node * 2 + (if one { 1 } else { 0 })
         p = if one { p1 } else { p0 }
         index = if one { next1 } else { next0 }
         offset = if one { match_bit } else { differ }
@@ -257,8 +257,8 @@ priv fn LzRange.direct(mut r: LzRange, src: [u8], value: u64, count: u64) -> u64
         r.normalize(src)
         r.range = r.range >> 1
         // All ones if the bit is 0.
-        let rest: u32 = r.code - r.range
-        let borrow: u32 = 0u32 - (rest >> 31)
+        let rest = r.code - r.range
+        let borrow = 0 - (rest >> 31)
         r.code = rest + (r.range & borrow)
         out = (out << 1) + 1 - (borrow & 1).to_u64()
     }
@@ -290,13 +290,13 @@ priv fn LzRange.distance(mut r: LzRange, src: [u8], mut probs: [u16; 2048], len:
 @inline(always)
 @overflow(wrap)
 priv fn LzRange.reverse_tree(mut r: LzRange, src: [u8], mut probs: [u16; 2048], base: u64, bits: u64) -> u64 {
-    let node: u64 = 1
-    let value: u64 = 0
+    let node = 1
+    let value = 0
     for level in 0..bits {
         let i = (base + node) & LZP_MASK
         let (one, updated) = r.pick(src, probs[i].to_u32())
         probs[i] = updated
-        let bit = if one { 1u64 } else { 0u64 }
+        let bit = if one { 1 } else { 0 }
         node = node * 2 + bit
         value = value | (bit << level)
     }
@@ -308,40 +308,40 @@ priv fn LzRange.reverse_tree(mut r: LzRange, src: [u8], mut probs: [u16; 2048], 
 // ---------------------------------------------------------------------------
 
 priv fn lzdec_new(dict_in: u64) -> LzDec {
-    let dict: u64 = if dict_in < 4096u64 { 4096u64 } else { dict_in }
-    let dict_aligned: u64 = (dict + 15u64) & 0xFFFFFFFFFFFFFFF0u64
+    let dict = if dict_in < 4096 { 4096 } else { dict_in }
+    let dict_aligned = (dict + 15) & 0xFFFFFFFFFFFFFFF0
     // The buffer holds the dictionary plus one chunk. Refilling it moves the
     // dictionary back to the front: at half its size that costs two copied
     // bytes per output byte, little next to decoding, and saves much memory.
-    let chunk: u64 = if dict_aligned / 2u64 > 1048576u64 { dict_aligned / 2u64 } else { 1048576u64 }
+    let chunk = if dict_aligned / 2 > 1048576 { dict_aligned / 2 } else { 1048576 }
     LzDec {
-        probs: [1024u16; 2048],
-        lit: [[1024u16; 1024]; 16],
-        contexts: 0u64,
-        lc: 0u64,
-        lp: 0u64,
-        pos_mask: 0u64,
-        lp_mask: 0u64,
-        state: 0u64,
-        rep0: 0u64,
-        rep1: 0u64,
-        rep2: 0u64,
-        rep3: 0u64,
+        probs: [1024; 2048],
+        lit: [[1024; 1024]; 16],
+        contexts: 0,
+        lc: 0,
+        lp: 0,
+        pos_mask: 0,
+        lp_mask: 0,
+        state: 0,
+        rep0: 0,
+        rep1: 0,
+        rep2: 0,
+        rep3: 0,
         dict_size: dict_aligned,
-        dict_start: 0u64,
+        dict_start: 0,
         win: Vec.new<u8>(),
-        fill: 0u64,
-        emitted: 0u64,
+        fill: 0,
+        emitted: 0,
         compact_limit: dict_aligned + chunk,
         emit_granule: dict_aligned + chunk,
-        produced: 0u64,
-        range: 0xFFFFFFFFu32,
-        code: 0u32,
-        pos: 0u64,
-        end: 0u64,
-        known_size: 0u64,
+        produced: 0,
+        range: 0xFFFFFFFF,
+        code: 0,
+        pos: 0,
+        end: 0,
+        known_size: 0,
         allow_eopm: false,
-        base_produced: 0u64,
+        base_produced: 0,
         eopm_valid: false,
         limit_checked: false,
     }
@@ -349,44 +349,44 @@ priv fn lzdec_new(dict_in: u64) -> LzDec {
 
 @overflow(wrap)
 priv fn lzdec_set_props(mut d: LzDec, props: u64) -> bool {
-    if props > 224u64 { return false }
-    let pb: u64 = props / 45u64
-    let rem: u64 = props % 45u64
-    let lp: u64 = rem / 9u64
-    let lc: u64 = rem % 9u64
-    if lc + lp > 4u64 { return false }
+    if props > 224 { return false }
+    let pb = props / 45
+    let rem = props % 45
+    let lp = rem / 9
+    let lc = rem % 9
+    if lc + lp > 4 { return false }
     d.lc = lc
     d.lp = lp
-    d.pos_mask = (1u64 << pb) - 1u64
-    d.lp_mask = (1u64 << lp) - 1u64
-    d.contexts = 1u64 << (lc + lp)
+    d.pos_mask = (1 << pb) - 1
+    d.lp_mask = (1 << lp) - 1
+    d.contexts = 1 << (lc + lp)
     lzdec_reset_state(mut d)
     true
 }
 
 @overflow(wrap)
 priv fn lzdec_reset_state(mut d: LzDec) {
-    d.state = 0u64
-    d.rep0 = 0u64
-    d.rep1 = 0u64
-    d.rep2 = 0u64
-    d.rep3 = 0u64
-    d.probs = [1024u16; 2048]
-    for ctx in 0u64..d.contexts { d.lit[ctx] = [1024u16; 1024] }
+    d.state = 0
+    d.rep0 = 0
+    d.rep1 = 0
+    d.rep2 = 0
+    d.rep3 = 0
+    d.probs = [1024; 2048]
+    for ctx in 0..d.contexts { d.lit[ctx] = [1024; 1024] }
 }
 
 /// Forget the dictionary. All output must have been emitted.
 priv fn lzdec_dict_reset(mut d: LzDec) {
     d.dict_start = d.produced
-    d.fill = 0u64
-    d.emitted = 0u64
+    d.fill = 0
+    d.emitted = 0
 }
 
 /// Move the dictionary back to the front. All output must have been emitted.
 @overflow(wrap)
 priv fn lzdec_compact(mut d: LzDec) {
     if d.fill > d.dict_size {
-        std.Vec.copy_within(mut d.win, 0u64, d.fill - d.dict_size, d.dict_size)
+        std.Vec.copy_within(mut d.win, 0, d.fill - d.dict_size, d.dict_size)
         d.fill = d.dict_size
     }
     d.emitted = d.fill
@@ -399,21 +399,21 @@ priv fn lzdec_drained(mut d: LzDec) {
 }
 
 /// Longest match, plus what a copy of it may write past its end.
-priv const LZD_SLACK: u64 = 320u64
+priv const LZD_SLACK: u64 = 320
 
 /// Make room for at least `n` more bytes and the slack. Most candidates fail
 /// early, so the window starts small, but soon takes its full size, up to a
 /// point: unused room is only address space, and every step copies the window.
 @overflow(wrap)
 priv fn lzdec_grow(mut d: LzDec, n: u64) {
-    let least: u64 = d.fill + n + LZD_SLACK
-    let old: u64 = d.win.len()
+    let least = d.fill + n + LZD_SLACK
+    let old = d.win.len()
     if old >= least { return }
-    let size: u64 = if old == 0u64 { 65536u64 } else if old < 524288u64 { old * 8u64 } else if old < 67108864u64 { 67108864u64 } else { old * 2u64 }
-    if size > d.compact_limit + 2u64 * LZD_SLACK { size = d.compact_limit + 2u64 * LZD_SLACK }
+    let size = if old == 0 { 65536 } else if old < 524288 { old * 8 } else if old < 67108864 { 67108864 } else { old * 2 }
+    if size > d.compact_limit + 2 * LZD_SLACK { size = d.compact_limit + 2 * LZD_SLACK }
     if size < least { size = least }
-    let bigger: Vec<u8> = Vec.zeroed_u8(size)
-    std.Vec.copy_from_slice(mut bigger, 0u64, d.win[0u64..d.fill], 0u64, d.fill)
+    let bigger = Vec.zeroed_u8(size)
+    std.Vec.copy_from_slice(mut bigger, 0, d.win[0..d.fill], 0, d.fill)
     d.win = bigger
 }
 
@@ -422,12 +422,12 @@ priv fn lzdec_grow(mut d: LzDec, n: u64) {
 @inline(always)
 @overflow(wrap)
 priv fn lzd_copy_match(mut w: [u8], at: u64, dist: u64, len: u64) {
-    let from: u64 = at - dist
-    let i: u64 = 0u64
-    if dist >= 32u64 {
+    let from = at - dist
+    let i = 0
+    if dist >= 32 {
         while i < len {
             std.simd.u8x32.store_slice(std.simd.u8x32.load_slice(w, from + i), mut w, at + i)
-            i = i + 32u64
+            i = i + 32
         }
         return
     }
@@ -437,25 +437,25 @@ priv fn lzd_copy_match(mut w: [u8], at: u64, dist: u64, len: u64) {
 @inline(never)
 @overflow(wrap)
 priv fn lzd_copy_near(mut w: [u8], at: u64, dist: u64, len: u64) {
-    let i: u64 = 0u64
-    if dist == 1u64 {
-        let v: simd<u8, 32> = std.simd.u8x32.splat(w[at - 1u64])
+    let i = 0
+    if dist == 1 {
+        let v = std.simd.u8x32.splat(w[at - 1])
         while i < len {
             std.simd.u8x32.store_slice(v, mut w, at + i)
-            i = i + 32u64
+            i = i + 32
         }
         return
     }
     // The output repeats every `dist` bytes, so also every multiple of it.
-    let step: u64 = dist
-    while step < 8u64 { step = step + dist }
+    let step = dist
+    while step < 8 { step = step + dist }
     while i < step - dist && i < len {
         w[at + i] = w[at + i - dist]
-        i = i + 1u64
+        i = i + 1
     }
     while i < len {
         std.bytes.store_u64_le_slice(mut w, at + i, std.bytes.load_u64_le(w, at + i - step))
-        i = i + 8u64
+        i = i + 8
     }
 }
 
@@ -473,16 +473,16 @@ priv fn lzdec_append_raw(mut d: LzDec, data: [u8], off: u64, n: u64) {
 @overflow(wrap)
 priv fn lzdec_begin(data: [u8], start: u64, end: u64, known_size: u64,
         allow_eopm: bool, mut d: LzDec) -> bool {
-    if end < start || end - start < 5u64 { return false }
-    if data[start] != 0u8 { return false }
-    let code: u32 = (data[start + 1u64].to_u32() << 24u32)
-        | (data[start + 2u64].to_u32() << 16u32)
-        | (data[start + 3u64].to_u32() << 8u32)
-        | data[start + 4u64].to_u32()
-    let unknown: bool = known_size == LZDEC_UNKNOWN
-    d.range = 0xFFFFFFFFu32
+    if end < start || end - start < 5 { return false }
+    if data[start] != 0 { return false }
+    let code = (data[start + 1].to_u32() << 24)
+        | (data[start + 2].to_u32() << 16)
+        | (data[start + 3].to_u32() << 8)
+        | data[start + 4].to_u32()
+    let unknown = known_size == LZDEC_UNKNOWN
+    d.range = 0xFFFFFFFF
     d.code = code
-    d.pos = start + 5u64
+    d.pos = start + 5
     d.end = end
     d.known_size = known_size
     d.allow_eopm = allow_eopm
@@ -650,25 +650,25 @@ priv fn lzd_symbols(input: [u8], from: u64, pause: u64, mut d: LzDec) -> LzStatu
 // LZMA-Alone
 // ---------------------------------------------------------------------------
 
-priv const LZ_ALONE_HEADER: u64 = 13u64
+priv const LZ_ALONE_HEADER: u64 = 13
 
 /// Whether the size is 2^n or 2^n + 2^(n-1), or 0: liblzma's test against false positives.
 priv fn lz_alone_picky_dict(dict: u64) -> bool {
-    let d0: u64 = if dict == 0u64 { 0xFFFFFFFFu64 } else { dict - 1u64 }
-    let d: u64 = (d0 | (d0 >> 2u64) | (d0 >> 3u64) | (d0 >> 4u64)
-        | (d0 >> 8u64) | (d0 >> 16u64))
-    let dd: u64 = (d + 1u64) & 0xFFFFFFFFu64
+    let d0 = if dict == 0 { 0xFFFFFFFF } else { dict - 1 }
+    let d = (d0 | (d0 >> 2) | (d0 >> 3) | (d0 >> 4)
+        | (d0 >> 8) | (d0 >> 16))
+    let dd = (d + 1) & 0xFFFFFFFF
     dd == dict
 }
 
 /// A decoder at the start of the LZMA-Alone stream at `off`, if its header is valid.
 priv fn lz_alone_start(data: [u8], off: u64) -> Option<LzDec> {
     if !has_bytes(data, off, LZ_ALONE_HEADER) { return .None }
-    let dict = get_u32le(data, off + 1u64)?
-    let size = get_u64le(data, off + 5u64)?
-    if dict == 0xFFFFFFFFu64 || !lz_alone_picky_dict(dict) { return .None }
-    if size != LZDEC_UNKNOWN && size >= 1u64 << 38u64 { return .None }
-    let dec: LzDec = lzdec_new(dict)
+    let dict = get_u32le(data, off + 1)?
+    let size = get_u64le(data, off + 5)?
+    if dict == 0xFFFFFFFF || !lz_alone_picky_dict(dict) { return .None }
+    if size != LZDEC_UNKNOWN && size >= 1 << 38 { return .None }
+    let dec = lzdec_new(dict)
     if !lzdec_set_props(mut dec, data[off].to_u64()) { return .None }
     if !lzdec_begin(data, off + LZ_ALONE_HEADER, data.len(), size, true, mut dec) { return .None }
     .Some(dec)
@@ -678,31 +678,31 @@ priv fn lz_alone_start(data: [u8], off: u64) -> Option<LzDec> {
 /// Returns whether it is valid and not empty, its compressed size, and its
 /// decompressed size.
 pub fn lzma_auto_decompress_count(input: std.ReadMap, off: u64) -> (bool, u64, u64) {
-    let data: [u8] = input.view_of()
-    if off >= data.len() { return (false, 0u64, 0u64) }
-    if data[off] == 0xFDu8 {
-        let stream: LzStream = lzma_stream_start(data, off)
+    let data = input.view_of()
+    if off >= data.len() { return (false, 0, 0) }
+    if data[off] == 0xFD {
+        let stream = lzma_stream_start(data, off)
         stream.count_only = true
         while true {
-            let step: LzStreamStep = lzma_stream_next(input, mut stream, 1048576u64)
+            let step = lzma_stream_next(input, mut stream, 1048576)
             if !step.ok { break }
             if step.done { return (true, step.consumed, step.out_len) }
         }
-        return (false, 0u64, 0u64)
+        return (false, 0, 0)
     }
     // Not through `LzStream`, which would copy the output out of the window.
-    let .Some(dec) = lz_alone_start(data, off) else { return (false, 0u64, 0u64) }
+    let .Some(dec) = lz_alone_start(data, off) else { return (false, 0, 0) }
     // Come back often enough to release input.
     dec.emit_granule = RELEASE_STEP
-    let mark: u64 = off
+    let mark = off
     while true {
         let st = lzdec_run(data, mut dec)
         release_behind(input, mut mark, dec.pos)
         if st == LzStatus.Invalid { break }
-        if st == LzStatus.End { return (dec.produced > 0u64, dec.pos - off, dec.produced) }
+        if st == LzStatus.End { return (dec.produced > 0, dec.pos - off, dec.produced) }
         lzdec_drained(mut dec)
     }
-    (false, 0u64, 0u64)
+    (false, 0, 0)
 }
 
 // ---------------------------------------------------------------------------
@@ -724,33 +724,33 @@ priv struct LzVliRes {
 }
 
 priv fn lz_vli(data: [u8], at_in: u64, limit: u64) -> LzVliRes {
-    let fail: LzVliRes = LzVliRes { ok: false, value: 0u64, next: at_in }
-    let at: u64 = at_in
-    let value: u64 = 0u64
-    let pos: u64 = 0u64
+    let fail = LzVliRes { ok: false, value: 0, next: at_in }
+    let at = at_in
+    let value = 0
+    let pos = 0
     while true {
         if at >= limit { return fail }
-        let byte: u64 = data[at].to_u64()
-        at = at + 1u64
-        value = value | ((byte & 0x7Fu64) << (pos * 7u64))
-        pos = pos + 1u64
-        if (byte & 0x80u64) == 0u64 {
-            if byte == 0u64 && pos > 1u64 { return fail }
+        let byte = data[at].to_u64()
+        at = at + 1
+        value = value | ((byte & 0x7F) << (pos * 7))
+        pos = pos + 1
+        if (byte & 0x80) == 0 {
+            if byte == 0 && pos > 1 { return fail }
             return LzVliRes { ok: true, value: value, next: at }
         }
-        if pos == 9u64 { return fail }
+        if pos == 9 { return fail }
         if at >= limit { return fail }
     }
     fail
 }
 
 priv fn lzx_check_size(id: u64) -> u64 {
-    if id == 0u64 { 0u64 }
-    else if id <= 3u64 { 4u64 }
-    else if id <= 6u64 { 8u64 }
-    else if id <= 9u64 { 16u64 }
-    else if id <= 12u64 { 32u64 }
-    else { 64u64 }
+    if id == 0 { 0 }
+    else if id <= 3 { 4 }
+    else if id <= 6 { 8 }
+    else if id <= 9 { 16 }
+    else if id <= 12 { 32 }
+    else { 64 }
 }
 
 /// A filter being applied. Branch filters convert instructions that may straddle
@@ -774,10 +774,10 @@ priv fn lzf_stage_new(f: LzFilter) -> LzFilterStage {
         start_offset: f.start_offset,
         dist: f.dist,
         now_pos: f.start_offset.to_u32(),
-        prev_mask: 0u32,
-        prev_pos: 0u32 - 5u32,
-        delta_pos: 0u64,
-        delta_hist: if f.id == 0x03u64 { Vec.zeroed_u8(256u64) } else { Vec.new<u8>() },
+        prev_mask: 0,
+        prev_pos: 0 - 5,
+        delta_pos: 0,
+        delta_hist: if f.id == 0x03 { Vec.zeroed_u8(256) } else { Vec.new<u8>() },
         tail: Vec.new<u8>(),
     }
 }
@@ -785,62 +785,62 @@ priv fn lzf_stage_new(f: LzFilter) -> LzFilterStage {
 @overflow(wrap)
 priv fn lzf_stage_x86(mut stages: Vec<LzFilterStage>, idx: u64,
         mut buf: Vec<u8>) -> u64 {
-    let size: u64 = buf.len()
-    if size < 5u64 { return 0u64 }
-    let mask_to_bit: Vec<u32> = [0u32, 1u32, 2u32, 2u32, 3u32]
-    let prev_mask: u32 = stages[idx].prev_mask
-    let prev_pos: u32 = stages[idx].prev_pos
-    let now_pos: u32 = stages[idx].now_pos
-    if now_pos - prev_pos > 5u32 {
-        prev_pos = now_pos - 5u32
+    let size = buf.len()
+    if size < 5 { return 0 }
+    let mask_to_bit = [0u32, 1, 2, 2, 3]
+    let prev_mask = stages[idx].prev_mask
+    let prev_pos = stages[idx].prev_pos
+    let now_pos = stages[idx].now_pos
+    if now_pos - prev_pos > 5 {
+        prev_pos = now_pos - 5
     }
-    let limit: u64 = size - 5u64
-    let bp: u64 = 0u64
+    let limit = size - 5
+    let bp = 0
     while bp <= limit {
-        let b: u8 = buf[bp]
-        if b != 0xE8u8 && b != 0xE9u8 {
-            bp = bp + 1u64
+        let b = buf[bp]
+        if b != 0xE8 && b != 0xE9 {
+            bp = bp + 1
             continue
         }
-        let offset: u32 = now_pos + bp.to_u32() - prev_pos
+        let offset = now_pos + bp.to_u32() - prev_pos
         prev_pos = now_pos + bp.to_u32()
-        if offset > 5u32 {
-            prev_mask = 0u32
+        if offset > 5 {
+            prev_mask = 0
         } else {
-            let i: u32 = 0u32
+            let i = 0
             while i < offset {
-                prev_mask = (prev_mask & 0x77u32) << 1u32
-                i = i + 1u32
+                prev_mask = (prev_mask & 0x77) << 1
+                i = i + 1
             }
         }
-        b = buf[bp + 4u64]
-        let test_b: bool = b == 0u8 || b == 0xFFu8
-        if test_b && (prev_mask >> 1u32) <= 4u32 && (prev_mask >> 1u32) != 3u32 {
-            let src: u32 = (b.to_u32() << 24u32)
-                | (buf[bp + 3u64].to_u32() << 16u32)
-                | (buf[bp + 2u64].to_u32() << 8u32)
-                | buf[bp + 1u64].to_u32()
-            let dest: u32 = 0u32
-            let src_v: u32 = src
+        b = buf[bp + 4]
+        let test_b = b == 0 || b == 0xFF
+        if test_b && (prev_mask >> 1) <= 4 && (prev_mask >> 1) != 3 {
+            let src = (b.to_u32() << 24)
+                | (buf[bp + 3].to_u32() << 16)
+                | (buf[bp + 2].to_u32() << 8)
+                | buf[bp + 1].to_u32()
+            let dest = 0
+            let src_v = src
             while true {
-                dest = src_v - (now_pos + bp.to_u32() + 5u32)
-                if prev_mask == 0u32 { break }
-                let i: u32 = mask_to_bit[(prev_mask >> 1u32).to_u64()]
-                b = ((dest >> (24u32 - i * 8u32)) & 0xFFu32).to_u8()
-                if !(b == 0u8 || b == 0xFFu8) { break }
-                src_v = dest ^ ((1u32 << (32u32 - i * 8u32)) - 1u32)
+                dest = src_v - (now_pos + bp.to_u32() + 5)
+                if prev_mask == 0 { break }
+                let i = mask_to_bit[(prev_mask >> 1).to_u64()]
+                b = ((dest >> (24 - i * 8)) & 0xFF).to_u8()
+                if !(b == 0 || b == 0xFF) { break }
+                src_v = dest ^ ((1 << (32 - i * 8)) - 1)
             }
-            buf[bp + 4u64] = (~(((dest >> 24u32) & 1u32) - 1u32)).to_u8()
-            buf[bp + 3u64] = (dest >> 16u32).to_u8()
-            buf[bp + 2u64] = (dest >> 8u32).to_u8()
-            buf[bp + 1u64] = dest.to_u8()
-            bp = bp + 5u64
-            prev_mask = 0u32
+            buf[bp + 4] = (~(((dest >> 24) & 1) - 1)).to_u8()
+            buf[bp + 3] = (dest >> 16).to_u8()
+            buf[bp + 2] = (dest >> 8).to_u8()
+            buf[bp + 1] = dest.to_u8()
+            bp = bp + 5
+            prev_mask = 0
         } else {
-            bp = bp + 1u64
-            prev_mask = prev_mask | 1u32
-            if b == 0u8 || b == 0xFFu8 {
-                prev_mask = prev_mask | 0x10u32
+            bp = bp + 1
+            prev_mask = prev_mask | 1
+            if b == 0 || b == 0xFF {
+                prev_mask = prev_mask | 0x10
             }
         }
     }
@@ -853,21 +853,21 @@ priv fn lzf_stage_x86(mut stages: Vec<LzFilterStage>, idx: u64,
 @overflow(wrap)
 priv fn lzf_stage_arm(mut stages: Vec<LzFilterStage>, idx: u64,
         mut buf: Vec<u8>) -> u64 {
-    let size: u64 = buf.len() & 0xFFFFFFFFFFFFFFFCu64
-    let now_pos: u32 = stages[idx].now_pos
-    let i: u64 = 0u64
+    let size = buf.len() & 0xFFFFFFFFFFFFFFFC
+    let now_pos = stages[idx].now_pos
+    let i = 0
     while i < size {
-        if buf[i + 3u64] == 0xEBu8 {
-            let src: u32 = ((buf[i + 2u64].to_u32() << 16u32)
-                | (buf[i + 1u64].to_u32() << 8u32)
-                | buf[i].to_u32()) << 2u32
-            let dest: u32 = src - (now_pos + i.to_u32() + 8u32)
-            let d2: u32 = dest >> 2u32
-            buf[i + 2u64] = (d2 >> 16u32).to_u8()
-            buf[i + 1u64] = (d2 >> 8u32).to_u8()
+        if buf[i + 3] == 0xEB {
+            let src = ((buf[i + 2].to_u32() << 16)
+                | (buf[i + 1].to_u32() << 8)
+                | buf[i].to_u32()) << 2
+            let dest = src - (now_pos + i.to_u32() + 8)
+            let d2 = dest >> 2
+            buf[i + 2] = (d2 >> 16).to_u8()
+            buf[i + 1] = (d2 >> 8).to_u8()
             buf[i] = d2.to_u8()
         }
-        i = i + 4u64
+        i = i + 4
     }
     stages[idx].now_pos = now_pos + size.to_u32()
     size
@@ -876,27 +876,27 @@ priv fn lzf_stage_arm(mut stages: Vec<LzFilterStage>, idx: u64,
 @overflow(wrap)
 priv fn lzf_stage_armthumb(mut stages: Vec<LzFilterStage>, idx: u64,
         mut buf: Vec<u8>) -> u64 {
-    let size: u64 = buf.len()
-    if size < 4u64 { return 0u64 }
-    let limit: u64 = size - 4u64
-    let now_pos: u32 = stages[idx].now_pos
-    let i: u64 = 0u64
+    let size = buf.len()
+    if size < 4 { return 0 }
+    let limit = size - 4
+    let now_pos = stages[idx].now_pos
+    let i = 0
     while i <= limit {
-        if (buf[i + 1u64] & 0xF8u8) == 0xF0u8
-                && (buf[i + 3u64] & 0xF8u8) == 0xF8u8 {
-            let src: u32 = (((buf[i + 1u64].to_u32() & 7u32) << 19u32)
-                | (buf[i].to_u32() << 11u32)
-                | ((buf[i + 3u64].to_u32() & 7u32) << 8u32)
-                | buf[i + 2u64].to_u32()) << 1u32
-            let dest: u32 = src - (now_pos + i.to_u32() + 4u32)
-            let d2: u32 = dest >> 1u32
-            buf[i + 1u64] = (0xF0u32 | ((d2 >> 19u32) & 7u32)).to_u8()
-            buf[i] = (d2 >> 11u32).to_u8()
-            buf[i + 3u64] = (0xF8u32 | ((d2 >> 8u32) & 7u32)).to_u8()
-            buf[i + 2u64] = d2.to_u8()
-            i = i + 2u64
+        if (buf[i + 1] & 0xF8) == 0xF0
+                && (buf[i + 3] & 0xF8) == 0xF8 {
+            let src = (((buf[i + 1].to_u32() & 7) << 19)
+                | (buf[i].to_u32() << 11)
+                | ((buf[i + 3].to_u32() & 7) << 8)
+                | buf[i + 2].to_u32()) << 1
+            let dest = src - (now_pos + i.to_u32() + 4)
+            let d2 = dest >> 1
+            buf[i + 1] = (0xF0 | ((d2 >> 19) & 7)).to_u8()
+            buf[i] = (d2 >> 11).to_u8()
+            buf[i + 3] = (0xF8 | ((d2 >> 8) & 7)).to_u8()
+            buf[i + 2] = d2.to_u8()
+            i = i + 2
         }
-        i = i + 2u64
+        i = i + 2
     }
     stages[idx].now_pos = now_pos + i.to_u32()
     i
@@ -905,41 +905,41 @@ priv fn lzf_stage_armthumb(mut stages: Vec<LzFilterStage>, idx: u64,
 @overflow(wrap)
 priv fn lzf_stage_arm64(mut stages: Vec<LzFilterStage>, idx: u64,
         mut buf: Vec<u8>) -> u64 {
-    let size: u64 = buf.len() & 0xFFFFFFFFFFFFFFFCu64
-    let now_pos: u32 = stages[idx].now_pos
-    let i: u64 = 0u64
+    let size = buf.len() & 0xFFFFFFFFFFFFFFFC
+    let now_pos = stages[idx].now_pos
+    let i = 0
     while i < size {
-        let pc: u32 = now_pos + i.to_u32()
-        let instr: u32 = buf[i].to_u32()
-            | (buf[i + 1u64].to_u32() << 8u32)
-            | (buf[i + 2u64].to_u32() << 16u32)
-            | (buf[i + 3u64].to_u32() << 24u32)
-        if (instr >> 26u32) == 0x25u32 {
-            let src: u32 = instr
-            let moved: u32 = 0x94000000u32
-            let pc2: u32 = 0u32 - (pc >> 2u32)
-            moved = moved | ((src + pc2) & 0x03FFFFFFu32)
+        let pc = now_pos + i.to_u32()
+        let instr = buf[i].to_u32()
+            | (buf[i + 1].to_u32() << 8)
+            | (buf[i + 2].to_u32() << 16)
+            | (buf[i + 3].to_u32() << 24)
+        if (instr >> 26) == 0x25 {
+            let src = instr
+            let moved = 0x94000000
+            let pc2 = 0 - (pc >> 2)
+            moved = moved | ((src + pc2) & 0x03FFFFFF)
             buf[i] = moved.to_u8()
-            buf[i + 1u64] = (moved >> 8u32).to_u8()
-            buf[i + 2u64] = (moved >> 16u32).to_u8()
-            buf[i + 3u64] = (moved >> 24u32).to_u8()
-        } else if (instr & 0x9F000000u32) == 0x90000000u32 {
-            let src: u32 = ((instr >> 29u32) & 3u32)
-                | ((instr >> 3u32) & 0x001FFFFCu32)
-            if ((src + 0x00020000u32) & 0x001C0000u32) == 0u32 {
-                let moved: u32 = instr & 0x9000001Fu32
-                let pc2: u32 = 0u32 - (pc >> 12u32)
-                let dest: u32 = src + pc2
-                moved = moved | ((dest & 3u32) << 29u32)
-                moved = moved | ((dest & 0x0003FFFCu32) << 3u32)
-                moved = moved | ((0u32 - (dest & 0x00020000u32)) & 0x00E00000u32)
+            buf[i + 1] = (moved >> 8).to_u8()
+            buf[i + 2] = (moved >> 16).to_u8()
+            buf[i + 3] = (moved >> 24).to_u8()
+        } else if (instr & 0x9F000000) == 0x90000000 {
+            let src = ((instr >> 29) & 3)
+                | ((instr >> 3) & 0x001FFFFC)
+            if ((src + 0x00020000) & 0x001C0000) == 0 {
+                let moved = instr & 0x9000001F
+                let pc2 = 0 - (pc >> 12)
+                let dest = src + pc2
+                moved = moved | ((dest & 3) << 29)
+                moved = moved | ((dest & 0x0003FFFC) << 3)
+                moved = moved | ((0 - (dest & 0x00020000)) & 0x00E00000)
                 buf[i] = moved.to_u8()
-                buf[i + 1u64] = (moved >> 8u32).to_u8()
-                buf[i + 2u64] = (moved >> 16u32).to_u8()
-                buf[i + 3u64] = (moved >> 24u32).to_u8()
+                buf[i + 1] = (moved >> 8).to_u8()
+                buf[i + 2] = (moved >> 16).to_u8()
+                buf[i + 3] = (moved >> 24).to_u8()
             }
         }
-        i = i + 4u64
+        i = i + 4
     }
     stages[idx].now_pos = now_pos + size.to_u32()
     size
@@ -948,22 +948,22 @@ priv fn lzf_stage_arm64(mut stages: Vec<LzFilterStage>, idx: u64,
 @overflow(wrap)
 priv fn lzf_stage_powerpc(mut stages: Vec<LzFilterStage>, idx: u64,
         mut buf: Vec<u8>) -> u64 {
-    let size: u64 = buf.len() & 0xFFFFFFFFFFFFFFFCu64
-    let now_pos: u32 = stages[idx].now_pos
-    let i: u64 = 0u64
+    let size = buf.len() & 0xFFFFFFFFFFFFFFFC
+    let now_pos = stages[idx].now_pos
+    let i = 0
     while i < size {
-        if (buf[i] >> 2u8) == 0x12u8 && (buf[i + 3u64] & 3u8) == 1u8 {
-            let src: u32 = ((buf[i].to_u32() & 3u32) << 24u32)
-                | (buf[i + 1u64].to_u32() << 16u32)
-                | (buf[i + 2u64].to_u32() << 8u32)
-                | (buf[i + 3u64].to_u32() & 0xFFFFFFFCu32)
-            let dest: u32 = src - (now_pos + i.to_u32())
-            buf[i] = (0x48u32 | ((dest >> 24u32) & 3u32)).to_u8()
-            buf[i + 1u64] = (dest >> 16u32).to_u8()
-            buf[i + 2u64] = (dest >> 8u32).to_u8()
-            buf[i + 3u64] = (buf[i + 3u64] & 0x03u8) | dest.to_u8()
+        if (buf[i] >> 2) == 0x12 && (buf[i + 3] & 3) == 1 {
+            let src = ((buf[i].to_u32() & 3) << 24)
+                | (buf[i + 1].to_u32() << 16)
+                | (buf[i + 2].to_u32() << 8)
+                | (buf[i + 3].to_u32() & 0xFFFFFFFC)
+            let dest = src - (now_pos + i.to_u32())
+            buf[i] = (0x48 | ((dest >> 24) & 3)).to_u8()
+            buf[i + 1] = (dest >> 16).to_u8()
+            buf[i + 2] = (dest >> 8).to_u8()
+            buf[i + 3] = (buf[i + 3] & 0x03) | dest.to_u8()
         }
-        i = i + 4u64
+        i = i + 4
     }
     stages[idx].now_pos = now_pos + size.to_u32()
     size
@@ -972,54 +972,54 @@ priv fn lzf_stage_powerpc(mut stages: Vec<LzFilterStage>, idx: u64,
 @overflow(wrap)
 priv fn lzf_stage_ia64(mut stages: Vec<LzFilterStage>, idx: u64,
         mut buf: Vec<u8>) -> u64 {
-    let size: u64 = buf.len() & 0xFFFFFFFFFFFFFFF0u64
-    let now_pos: u32 = stages[idx].now_pos
-    let branch_table: Vec<u32> = [
-        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32,
-        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32,
-        4u32, 4u32, 6u32, 6u32, 0u32, 0u32, 7u32, 7u32,
-        4u32, 4u32, 0u32, 0u32, 4u32, 4u32, 0u32, 0u32,
+    let size = buf.len() & 0xFFFFFFFFFFFFFFF0
+    let now_pos = stages[idx].now_pos
+    let branch_table: [u32; 32] = [
+        0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0,
+        4, 4, 6, 6, 0, 0, 7, 7,
+        4, 4, 0, 0, 4, 4, 0, 0,
     ]
-    let i: u64 = 0u64
+    let i = 0
     while i < size {
-        let tmpl: u64 = (buf[i] & 0x1Fu8).to_u64()
-        let mask: u32 = branch_table[tmpl]
-        let bit_pos: u32 = 5u32
-        let slot: u64 = 0u64
-        while slot < 3u64 {
-            if ((mask >> slot.to_u32()) & 1u32) != 0u32 {
-                let byte_pos: u64 = (bit_pos >> 3u32).to_u64()
-                let bit_res: u32 = bit_pos & 7u32
-                let instruction: u64 = 0u64
-                let j: u64 = 0u64
-                while j < 6u64 {
+        let tmpl = (buf[i] & 0x1F).to_u64()
+        let mask = branch_table[tmpl]
+        let bit_pos = 5u32
+        let slot = 0u64
+        while slot < 3 {
+            if ((mask >> slot.to_u32()) & 1) != 0 {
+                let byte_pos = (bit_pos >> 3).to_u64()
+                let bit_res = bit_pos & 7
+                let instruction = 0u64
+                let j = 0u64
+                while j < 6 {
                     instruction = instruction
-                        | (buf[i + j + byte_pos].to_u64() << (8u64 * j))
-                    j = j + 1u64
+                        | (buf[i + j + byte_pos].to_u64() << (8 * j))
+                    j = j + 1
                 }
-                let inst_norm: u64 = instruction >> bit_res.to_u64()
-                if ((inst_norm >> 37u64) & 0xFu64) == 5u64
-                        && ((inst_norm >> 9u64) & 0x7u64) == 0u64 {
-                    let src: u32 = (((inst_norm >> 13u64) & 0xFFFFFu64)
-                        | (((inst_norm >> 36u64) & 1u64) << 20u64)).to_u32() << 4u32
-                    let dest: u32 = src - (now_pos + i.to_u32())
-                    let d2: u32 = dest >> 4u32
-                    let in2: u64 = (inst_norm & ~(0x8FFFFFu64 << 13u64))
-                        | ((d2 & 0xFFFFFu32).to_u64() << 13u64)
-                        | ((d2 & 0x100000u32).to_u64() << 16u64)
-                    let inst2: u64 = (instruction & ((1u64 << bit_res.to_u64()) - 1u64))
+                let inst_norm = instruction >> bit_res.to_u64()
+                if ((inst_norm >> 37) & 0xF) == 5
+                        && ((inst_norm >> 9) & 0x7) == 0 {
+                    let src = (((inst_norm >> 13) & 0xFFFFF)
+                        | (((inst_norm >> 36) & 1) << 20)).to_u32() << 4
+                    let dest = src - (now_pos + i.to_u32())
+                    let d2 = dest >> 4
+                    let in2 = (inst_norm & ~(0x8FFFFF << 13))
+                        | ((d2 & 0xFFFFF).to_u64() << 13)
+                        | ((d2 & 0x100000).to_u64() << 16)
+                    let inst2 = (instruction & ((1 << bit_res.to_u64()) - 1))
                         | (in2 << bit_res.to_u64())
-                    let j2: u64 = 0u64
-                    while j2 < 6u64 {
-                        buf[i + j2 + byte_pos] = (inst2 >> (8u64 * j2)).to_u8()
-                        j2 = j2 + 1u64
+                    let j2 = 0u64
+                    while j2 < 6 {
+                        buf[i + j2 + byte_pos] = (inst2 >> (8 * j2)).to_u8()
+                        j2 = j2 + 1
                     }
                 }
             }
-            slot = slot + 1u64
-            bit_pos = bit_pos + 41u32
+            slot = slot + 1
+            bit_pos = bit_pos + 41
         }
-        i = i + 16u64
+        i = i + 16
     }
     stages[idx].now_pos = now_pos + size.to_u32()
     size
@@ -1028,25 +1028,25 @@ priv fn lzf_stage_ia64(mut stages: Vec<LzFilterStage>, idx: u64,
 @overflow(wrap)
 priv fn lzf_stage_sparc(mut stages: Vec<LzFilterStage>, idx: u64,
         mut buf: Vec<u8>) -> u64 {
-    let size: u64 = buf.len() & 0xFFFFFFFFFFFFFFFCu64
-    let now_pos: u32 = stages[idx].now_pos
-    let i: u64 = 0u64
+    let size = buf.len() & 0xFFFFFFFFFFFFFFFC
+    let now_pos = stages[idx].now_pos
+    let i = 0
     while i < size {
-        if (buf[i] == 0x40u8 && (buf[i + 1u64] & 0xC0u8) == 0x00u8)
-                || (buf[i] == 0x7Fu8 && (buf[i + 1u64] & 0xC0u8) == 0xC0u8) {
-            let src: u32 = ((buf[i].to_u32() << 24u32)
-                | (buf[i + 1u64].to_u32() << 16u32)
-                | (buf[i + 2u64].to_u32() << 8u32)
-                | buf[i + 3u64].to_u32()) << 2u32
-            let dest: u32 = (src - (now_pos + i.to_u32())) >> 2u32
-            let d2: u32 = (((0u32 - ((dest >> 22u32) & 1u32)) << 22u32) & 0x3FFFFFFFu32)
-                | (dest & 0x3FFFFFu32) | 0x40000000u32
-            buf[i] = (d2 >> 24u32).to_u8()
-            buf[i + 1u64] = (d2 >> 16u32).to_u8()
-            buf[i + 2u64] = (d2 >> 8u32).to_u8()
-            buf[i + 3u64] = d2.to_u8()
+        if (buf[i] == 0x40 && (buf[i + 1] & 0xC0) == 0x00)
+                || (buf[i] == 0x7F && (buf[i + 1] & 0xC0) == 0xC0) {
+            let src = ((buf[i].to_u32() << 24)
+                | (buf[i + 1].to_u32() << 16)
+                | (buf[i + 2].to_u32() << 8)
+                | buf[i + 3].to_u32()) << 2
+            let dest = (src - (now_pos + i.to_u32())) >> 2
+            let d2 = (((0 - ((dest >> 22) & 1)) << 22) & 0x3FFFFFFF)
+                | (dest & 0x3FFFFF) | 0x40000000
+            buf[i] = (d2 >> 24).to_u8()
+            buf[i + 1] = (d2 >> 16).to_u8()
+            buf[i + 2] = (d2 >> 8).to_u8()
+            buf[i + 3] = d2.to_u8()
         }
-        i = i + 4u64
+        i = i + 4
     }
     stages[idx].now_pos = now_pos + size.to_u32()
     size
@@ -1055,86 +1055,86 @@ priv fn lzf_stage_sparc(mut stages: Vec<LzFilterStage>, idx: u64,
 @overflow(wrap)
 priv fn lzf_stage_riscv(mut stages: Vec<LzFilterStage>, idx: u64,
         mut buf: Vec<u8>) -> u64 {
-    let size: u64 = buf.len()
-    if size < 8u64 { return 0u64 }
-    let limit: u64 = size - 8u64
-    let now_pos: u32 = stages[idx].now_pos
-    let i: u64 = 0u64
+    let size = buf.len()
+    if size < 8 { return 0 }
+    let limit = size - 8
+    let now_pos = stages[idx].now_pos
+    let i = 0
     while i <= limit {
-        let inst: u32 = buf[i].to_u32()
-        if inst == 0xEFu32 {
-            let b1: u32 = buf[i + 1u64].to_u32()
-            if (b1 & 0x0Du32) != 0u32 {
-                i = i + 2u64
+        let inst = buf[i].to_u32()
+        if inst == 0xEF {
+            let b1 = buf[i + 1].to_u32()
+            if (b1 & 0x0D) != 0 {
+                i = i + 2
                 continue
             }
-            let b2: u32 = buf[i + 2u64].to_u32()
-            let b3: u32 = buf[i + 3u64].to_u32()
-            let pc: u32 = now_pos + i.to_u32()
-            let addr: u32 = (((b1 & 0xF0u32) << 13u32)
-                | (b2 << 9u32) | (b3 << 1u32)) - pc
-            buf[i + 1u64] = ((b1 & 0x0Fu32) | ((addr >> 8u32) & 0xF0u32)).to_u8()
-            buf[i + 2u64] = (((addr >> 16u32) & 0x0Fu32)
-                | ((addr >> 7u32) & 0x10u32)
-                | ((addr << 4u32) & 0xE0u32)).to_u8()
-            buf[i + 3u64] = (((addr >> 4u32) & 0x7Fu32)
-                | ((addr >> 13u32) & 0x80u32)).to_u8()
-            i = i + 4u64
+            let b2 = buf[i + 2].to_u32()
+            let b3 = buf[i + 3].to_u32()
+            let pc = now_pos + i.to_u32()
+            let addr = (((b1 & 0xF0) << 13)
+                | (b2 << 9) | (b3 << 1)) - pc
+            buf[i + 1] = ((b1 & 0x0F) | ((addr >> 8) & 0xF0)).to_u8()
+            buf[i + 2] = (((addr >> 16) & 0x0F)
+                | ((addr >> 7) & 0x10)
+                | ((addr << 4) & 0xE0)).to_u8()
+            buf[i + 3] = (((addr >> 4) & 0x7F)
+                | ((addr >> 13) & 0x80)).to_u8()
+            i = i + 4
             continue
-        } else if (inst & 0x7Fu32) == 0x17u32 {
-            let ins: u32 = inst
-                | (buf[i + 1u64].to_u32() << 8u32)
-                | (buf[i + 2u64].to_u32() << 16u32)
-                | (buf[i + 3u64].to_u32() << 24u32)
-            if (ins & 0xE80u32) != 0u32 {
-                let inst2: u32 = buf[i + 4u64].to_u32()
-                    | (buf[i + 5u64].to_u32() << 8u32)
-                    | (buf[i + 6u64].to_u32() << 16u32)
-                    | (buf[i + 7u64].to_u32() << 24u32)
-                if ((((ins << 8u32) ^ (inst2 - 3u32)) & 0xF8003u32) != 0u32) {
-                    i = i + 6u64
+        } else if (inst & 0x7F) == 0x17 {
+            let ins = inst
+                | (buf[i + 1].to_u32() << 8)
+                | (buf[i + 2].to_u32() << 16)
+                | (buf[i + 3].to_u32() << 24)
+            if (ins & 0xE80) != 0 {
+                let inst2 = buf[i + 4].to_u32()
+                    | (buf[i + 5].to_u32() << 8)
+                    | (buf[i + 6].to_u32() << 16)
+                    | (buf[i + 7].to_u32() << 24)
+                if ((((ins << 8) ^ (inst2 - 3)) & 0xF8003) != 0) {
+                    i = i + 6
                     continue
                 }
-                let addr: u32 = (ins & 0xFFFFF000u32) + (inst2 >> 20u32)
-                let new_inst: u32 = 0x17u32 | (2u32 << 7u32) | (inst2 << 12u32)
-                let new_inst2: u32 = addr
+                let addr = (ins & 0xFFFFF000) + (inst2 >> 20)
+                let new_inst = 0x17 | (2 << 7) | (inst2 << 12)
+                let new_inst2 = addr
                 buf[i] = new_inst.to_u8()
-                buf[i + 1u64] = (new_inst >> 8u32).to_u8()
-                buf[i + 2u64] = (new_inst >> 16u32).to_u8()
-                buf[i + 3u64] = (new_inst >> 24u32).to_u8()
-                buf[i + 4u64] = new_inst2.to_u8()
-                buf[i + 5u64] = (new_inst2 >> 8u32).to_u8()
-                buf[i + 6u64] = (new_inst2 >> 16u32).to_u8()
-                buf[i + 7u64] = (new_inst2 >> 24u32).to_u8()
-                i = i + 8u64
+                buf[i + 1] = (new_inst >> 8).to_u8()
+                buf[i + 2] = (new_inst >> 16).to_u8()
+                buf[i + 3] = (new_inst >> 24).to_u8()
+                buf[i + 4] = new_inst2.to_u8()
+                buf[i + 5] = (new_inst2 >> 8).to_u8()
+                buf[i + 6] = (new_inst2 >> 16).to_u8()
+                buf[i + 7] = (new_inst2 >> 24).to_u8()
+                i = i + 8
                 continue
             } else {
-                let inst2_rs1: u32 = ins >> 27u32
-                if ((((ins - 0x3117u32) << 18u32) >= (inst2_rs1 & 0x1Du32))) {
-                    i = i + 4u64
+                let inst2_rs1 = ins >> 27
+                if ((((ins - 0x3117) << 18) >= (inst2_rs1 & 0x1D))) {
+                    i = i + 4
                     continue
                 }
-                let be: u32 = (buf[i + 4u64].to_u32() << 24u32)
-                    | (buf[i + 5u64].to_u32() << 16u32)
-                    | (buf[i + 6u64].to_u32() << 8u32)
-                    | buf[i + 7u64].to_u32()
-                let addr: u32 = be - (now_pos + i.to_u32())
-                let inst2: u32 = (ins >> 12u32) | (addr << 20u32)
-                let new_inst: u32 = 0x17u32 | (inst2_rs1 << 7u32)
-                    | ((addr + 0x800u32) & 0xFFFFF000u32)
+                let be = (buf[i + 4].to_u32() << 24)
+                    | (buf[i + 5].to_u32() << 16)
+                    | (buf[i + 6].to_u32() << 8)
+                    | buf[i + 7].to_u32()
+                let addr = be - (now_pos + i.to_u32())
+                let inst2 = (ins >> 12) | (addr << 20)
+                let new_inst = 0x17 | (inst2_rs1 << 7)
+                    | ((addr + 0x800) & 0xFFFFF000)
                 buf[i] = new_inst.to_u8()
-                buf[i + 1u64] = (new_inst >> 8u32).to_u8()
-                buf[i + 2u64] = (new_inst >> 16u32).to_u8()
-                buf[i + 3u64] = (new_inst >> 24u32).to_u8()
-                buf[i + 4u64] = inst2.to_u8()
-                buf[i + 5u64] = (inst2 >> 8u32).to_u8()
-                buf[i + 6u64] = (inst2 >> 16u32).to_u8()
-                buf[i + 7u64] = (inst2 >> 24u32).to_u8()
-                i = i + 8u64
+                buf[i + 1] = (new_inst >> 8).to_u8()
+                buf[i + 2] = (new_inst >> 16).to_u8()
+                buf[i + 3] = (new_inst >> 24).to_u8()
+                buf[i + 4] = inst2.to_u8()
+                buf[i + 5] = (inst2 >> 8).to_u8()
+                buf[i + 6] = (inst2 >> 16).to_u8()
+                buf[i + 7] = (inst2 >> 24).to_u8()
+                i = i + 8
                 continue
             }
         }
-        i = i + 2u64
+        i = i + 2
     }
     stages[idx].now_pos = now_pos + i.to_u32()
     i
@@ -1143,42 +1143,41 @@ priv fn lzf_stage_riscv(mut stages: Vec<LzFilterStage>, idx: u64,
 @overflow(wrap)
 priv fn lzf_stage_filter(mut stages: Vec<LzFilterStage>, idx: u64,
         mut buf: Vec<u8>) -> u64 {
-    let id: u64 = stages[idx].id
-    if id == 0x04u64 { return lzf_stage_x86(mut stages, idx, mut buf) }
-    if id == 0x05u64 { return lzf_stage_powerpc(mut stages, idx, mut buf) }
-    if id == 0x06u64 { return lzf_stage_ia64(mut stages, idx, mut buf) }
-    if id == 0x07u64 { return lzf_stage_arm(mut stages, idx, mut buf) }
-    if id == 0x08u64 { return lzf_stage_armthumb(mut stages, idx, mut buf) }
-    if id == 0x09u64 { return lzf_stage_sparc(mut stages, idx, mut buf) }
-    if id == 0x0Au64 { return lzf_stage_arm64(mut stages, idx, mut buf) }
-    if id == 0x0Bu64 { return lzf_stage_riscv(mut stages, idx, mut buf) }
-    0u64
+    match stages[idx].id {
+        0x04 => lzf_stage_x86(mut stages, idx, mut buf),
+        0x05 => lzf_stage_powerpc(mut stages, idx, mut buf),
+        0x06 => lzf_stage_ia64(mut stages, idx, mut buf),
+        0x07 => lzf_stage_arm(mut stages, idx, mut buf),
+        0x08 => lzf_stage_armthumb(mut stages, idx, mut buf),
+        0x09 => lzf_stage_sparc(mut stages, idx, mut buf),
+        0x0A => lzf_stage_arm64(mut stages, idx, mut buf),
+        0x0B => lzf_stage_riscv(mut stages, idx, mut buf),
+        _ => 0,
+    }
 }
 
 
 @overflow(wrap)
 priv fn lzf_stage_delta(mut stages: Vec<LzFilterStage>, idx: u64,
         data: [u8], mut out: Vec<u8>) {
-    let n: u64 = data.len()
-    if n == 0u64 { return }
-    let start: u64 = out.len()
+    let n = data.len()
+    if n == 0 { return }
+    let start = out.len()
     out.push_bytes(data)
-    let dist: u64 = stages[idx].dist
-    let pos: u64 = stages[idx].delta_pos
-    let hist: [u8] = stages[idx].delta_hist.view_of_mut()
-    let seg: [u8] = out.slice_mut(start, start + n)
-    let i: u64 = 0u64
-    while i < n {
-        let d: u64 = (dist + pos) & 0xFFu64
-        let b: u8 = seg[i] + hist[d]
+    let dist = stages[idx].dist
+    let pos = stages[idx].delta_pos
+    let hist = stages[idx].delta_hist.view_of_mut()
+    let seg = out.slice_mut(start, start + n)
+    for i in 0..n {
+        let d = (dist + pos) & 0xFF
+        let b = seg[i] + hist[d]
         seg[i] = b
-        hist[pos & 0xFFu64] = b
-        if pos == 0u64 {
-            pos = 255u64
+        hist[pos & 0xFF] = b
+        if pos == 0 {
+            pos = 255
         } else {
-            pos = pos - 1u64
+            pos = pos - 1
         }
-        i = i + 1u64
     }
     stages[idx].delta_pos = pos
 }
@@ -1186,23 +1185,23 @@ priv fn lzf_stage_delta(mut stages: Vec<LzFilterStage>, idx: u64,
 @overflow(wrap)
 priv fn lzf_stage_feed(mut stages: Vec<LzFilterStage>, idx: u64,
         data: [u8], mut out: Vec<u8>) {
-    if stages[idx].id == 0x03u64 {
+    if stages[idx].id == 0x03 {
         lzf_stage_delta(mut stages, idx, data, mut out)
         return
     }
-    let tl: u64 = stages[idx].tail.len()
-    let dl: u64 = data.len()
-    let buf: Vec<u8> = Vec.with_capacity<u8>(tl + dl)
-    if tl > 0u64 {
+    let tl = stages[idx].tail.len()
+    let dl = data.len()
+    let buf = Vec.with_capacity<u8>(tl + dl)
+    if tl > 0 {
         buf.push_bytes(stages[idx].tail.view_of())
     }
-    if dl > 0u64 {
+    if dl > 0 {
         buf.push_bytes(data)
     }
     stages[idx].tail.clear()
-    let f: u64 = lzf_stage_filter(mut stages, idx, mut buf)
-    if f > 0u64 {
-        out.push_bytes(buf.view_of()[0u64..f])
+    let f = lzf_stage_filter(mut stages, idx, mut buf)
+    if f > 0 {
+        out.push_bytes(buf.view_of()[0..f])
     }
     if f < buf.len() {
         stages[idx].tail.push_bytes(buf.view_of()[f..buf.len()])
@@ -1210,44 +1209,39 @@ priv fn lzf_stage_feed(mut stages: Vec<LzFilterStage>, idx: u64,
 }
 
 @overflow(wrap)
-priv fn lzf_pipeline_feed(mut stages: Vec<LzFilterStage>, data: [u8],
-        mut out: Vec<u8>) {
-    let n: u64 = stages.len()
-    if n == 0u64 {
+priv fn lzf_pipeline_run(mut stages: Vec<LzFilterStage>, start: u64, data: [u8], mut out: Vec<u8>) {
+    let n = stages.len()
+    if start >= n {
         out.push_bytes(data)
         return
     }
-    let cur: Vec<u8> = Vec.new<u8>()
-    lzf_stage_feed(mut stages, 0u64, data, mut cur)
-    let j: u64 = 1u64
+    let cur = Vec.new<u8>()
+    lzf_stage_feed(mut stages, start, data, mut cur)
+    let j = start + 1
     while j < n {
-        let nxt: Vec<u8> = Vec.new<u8>()
+        let nxt = Vec.new<u8>()
         lzf_stage_feed(mut stages, j, cur.view_of(), mut nxt)
         cur = move nxt
-        j = j + 1u64
+        j = j + 1
     }
     out.push_bytes(cur.view_of())
 }
 
 @overflow(wrap)
+priv fn lzf_pipeline_feed(mut stages: Vec<LzFilterStage>, data: [u8], mut out: Vec<u8>) {
+    lzf_pipeline_run(mut stages, 0, data, mut out)
+}
+
+@overflow(wrap)
 priv fn lzf_pipeline_finish(mut stages: Vec<LzFilterStage>, mut out: Vec<u8>) {
-    let n: u64 = stages.len()
-    let i: u64 = 0u64
-    while i < n {
-        if stages[i].tail.len() > 0u64 {
-            let cur: Vec<u8> = Vec.new<u8>()
+    let n = stages.len()
+    for i in 0..n {
+        if stages[i].tail.len() > 0 {
+            let cur = Vec.new<u8>()
             cur.push_bytes(stages[i].tail.view_of())
             stages[i].tail.clear()
-            let j: u64 = i + 1u64
-            while j < n {
-                let nxt: Vec<u8> = Vec.new<u8>()
-                lzf_stage_feed(mut stages, j, cur.view_of(), mut nxt)
-                cur = move nxt
-                j = j + 1u64
-            }
-            out.push_bytes(cur.view_of())
+            lzf_pipeline_run(mut stages, i + 1, cur.view_of(), mut out)
         }
-        i = i + 1u64
     }
 }
 
@@ -1265,87 +1259,87 @@ priv struct LzBlockHeader {
 @overflow(wrap)
 priv fn lzx_parse_block_header(data: [u8], at: u64) -> Option<LzBlockHeader> {
     if at >= data.len() { return .None }
-    let header_size: u64 = (data[at].to_u64() + 1u64) * 4u64
-    if header_size < 8u64 || header_size > 1024u64 { return .None }
+    let header_size = (data[at].to_u64() + 1) * 4
+    if header_size < 8 || header_size > 1024 { return .None }
     if !has_bytes(data, at, header_size) { return .None }
-    let header_end: u64 = at + header_size
-    let crc_at: u64 = header_end - 4u64
+    let header_end = at + header_size
+    let crc_at = header_end - 4
     let stored_hcrc = get_u32le(data, crc_at)?
-    if crc32(data, at, header_size - 4u64) != stored_hcrc { return .None }
-    let bflags: u64 = data[at + 1u64].to_u64()
-    if (bflags & 0x3Cu64) != 0u64 { return .None }
-    let filter_count: u64 = (bflags & 3u64) + 1u64
-    let has_csize: bool = (bflags & 0x40u64) != 0u64
-    let has_usize: bool = (bflags & 0x80u64) != 0u64
-    let cursor: u64 = at + 2u64
-    let declared_csize: u64 = 0u64
+    if crc32(data, at, header_size - 4) != stored_hcrc { return .None }
+    let bflags = data[at + 1].to_u64()
+    if (bflags & 0x3C) != 0 { return .None }
+    let filter_count = (bflags & 3) + 1
+    let has_csize = (bflags & 0x40) != 0
+    let has_usize = (bflags & 0x80) != 0
+    let cursor = at + 2
+    let declared_csize = 0
     if has_csize {
-        let r: LzVliRes = lz_vli(data, cursor, crc_at)
+        let r = lz_vli(data, cursor, crc_at)
         if !r.ok { return .None }
         declared_csize = r.value
         cursor = r.next
     }
-    let declared_usize: u64 = 0u64
+    let declared_usize = 0
     if has_usize {
-        let r: LzVliRes = lz_vli(data, cursor, crc_at)
+        let r = lz_vli(data, cursor, crc_at)
         if !r.ok { return .None }
         declared_usize = r.value
         cursor = r.next
     }
-    let filters: Vec<LzFilter> = Vec.with_capacity<LzFilter>(filter_count)
-    let lzma2_dict: u64 = 0u64
-    let fi: u64 = 0u64
+    let filters = Vec.with_capacity<LzFilter>(filter_count)
+    let lzma2_dict = 0
+    let fi = 0
     while fi < filter_count {
-        let rid: LzVliRes = lz_vli(data, cursor, crc_at)
+        let rid = lz_vli(data, cursor, crc_at)
         if !rid.ok { return .None }
-        if rid.value >= (1u64 << 62u64) { return .None }
+        if rid.value >= (1 << 62) { return .None }
         cursor = rid.next
-        let rps: LzVliRes = lz_vli(data, cursor, crc_at)
+        let rps = lz_vli(data, cursor, crc_at)
         if !rps.ok { return .None }
         cursor = rps.next
         if rps.value > crc_at - cursor { return .None }
-        let fid: u64 = rid.value
-        let psize: u64 = rps.value
-        let start_off: u64 = 0u64
-        let fdist: u64 = 0u64
-        if fid == 0x21u64 {
-            if psize != 1u64 { return .None }
-            let p: u64 = data[cursor].to_u64()
+        let fid = rid.value
+        let psize = rps.value
+        let start_off = 0
+        let fdist = 0
+        if fid == 0x21 {
+            if psize != 1 { return .None }
+            let p = data[cursor].to_u64()
             // 40 means 4 GiB - 1, over the memory limit; more is invalid.
-            if p >= 40u64 { return .None }
-            let base: u64 = 2u64 | (p & 1u64)
-            lzma2_dict = base << (p / 2u64 + 11u64)
-        } else if fid == 0x03u64 {
-            if psize != 1u64 { return .None }
-            fdist = data[cursor].to_u64() + 1u64
-        } else if fid >= 0x04u64 && fid <= 0x0Bu64 {
-            if psize == 4u64 {
+            if p >= 40 { return .None }
+            let base = 2 | (p & 1)
+            lzma2_dict = base << (p / 2 + 11)
+        } else if fid == 0x03 {
+            if psize != 1 { return .None }
+            fdist = data[cursor].to_u64() + 1
+        } else if fid >= 0x04 && fid <= 0x0B {
+            if psize == 4 {
                 let so = get_u32le(data, cursor)?
                 start_off = so
-            } else if psize != 0u64 {
+            } else if psize != 0 {
                 return .None
             }
-            let align: u64 = if fid == 0x04u64 { 1u64 }
-                else if fid == 0x06u64 { 16u64 }
-                else if fid == 0x08u64 || fid == 0x0Bu64 { 2u64 }
-                else { 4u64 }
-            if (start_off & (align - 1u64)) != 0u64 { return .None }
+            let align = if fid == 0x04 { 1 }
+                else if fid == 0x06 { 16 }
+                else if fid == 0x08 || fid == 0x0B { 2 }
+                else { 4 }
+            if (start_off & (align - 1)) != 0 { return .None }
         } else {
             return .None
         }
         cursor = cursor + psize
         filters.push(LzFilter { id: fid, start_offset: start_off, dist: fdist })
-        fi = fi + 1u64
+        fi = fi + 1
     }
     while cursor < crc_at {
-        if data[cursor] != 0u8 { return .None }
-        cursor = cursor + 1u64
+        if data[cursor] != 0 { return .None }
+        cursor = cursor + 1
     }
     // LZMA2 must be the last filter, and only the last.
-    for i in 0u64..filter_count {
-        if (filters[i].id == 0x21u64) != (i == filter_count - 1u64) { return .None }
+    for i in 0..filter_count {
+        if (filters[i].id == 0x21) != (i == filter_count - 1) { return .None }
     }
-    if has_csize && declared_csize == 0u64 { return .None }
+    if has_csize && declared_csize == 0 { return .None }
     .Some(LzBlockHeader {
         header_size: header_size,
         data_start: header_end,
@@ -1361,59 +1355,59 @@ priv fn lzx_parse_block_header(data: [u8], at: u64) -> Option<LzBlockHeader> {
 /// Check the index and footer at `xz_pos` against the blocks decoded, and move past them.
 @overflow(wrap)
 priv fn lzx_stream_parse_end(data: [u8], mut s: LzStream) -> bool {
-    let pos: u64 = s.xz_pos
-    let index_start: u64 = pos
+    let pos = s.xz_pos
+    let index_start = pos
     if pos >= data.len() { return false }
-    if data[pos] != 0x00u8 { return false }
-    pos = pos + 1u64
-    let rc_res: LzVliRes = lz_vli(data, pos, data.len())
+    if data[pos] != 0x00 { return false }
+    pos = pos + 1
+    let rc_res = lz_vli(data, pos, data.len())
     if !rc_res.ok { return false }
-    let count: u64 = rc_res.value
+    let count = rc_res.value
     pos = rc_res.next
     if count != s.xz_unpadded.len() { return false }
-    let ri: u64 = 0u64
+    let ri = 0
     while ri < count {
-        let r1: LzVliRes = lz_vli(data, pos, data.len())
+        let r1 = lz_vli(data, pos, data.len())
         if !r1.ok { return false }
-        if r1.value < 5u64 || r1.value > 0x7FFFFFFFFFFFFFFCu64 { return false }
+        if r1.value < 5 || r1.value > 0x7FFFFFFFFFFFFFFC { return false }
         pos = r1.next
-        let r2: LzVliRes = lz_vli(data, pos, data.len())
+        let r2 = lz_vli(data, pos, data.len())
         if !r2.ok { return false }
         pos = r2.next
         if r1.value != s.xz_unpadded[ri] || r2.value != s.xz_uncomp[ri] {
             return false
         }
-        ri = ri + 1u64
+        ri = ri + 1
     }
-    let idx_pad: u64 = (4u64 - ((pos - index_start) % 4u64)) % 4u64
+    let idx_pad = (4 - ((pos - index_start) % 4)) % 4
     if idx_pad > data.len() - pos { return false }
-    let pi2: u64 = 0u64
+    let pi2 = 0
     while pi2 < idx_pad {
-        if data[pos + pi2] != 0u8 { return false }
-        pi2 = pi2 + 1u64
+        if data[pos + pi2] != 0 { return false }
+        pi2 = pi2 + 1
     }
     pos = pos + idx_pad
-    if data.len() - pos < 4u64 { return false }
+    if data.len() - pos < 4 { return false }
     let .Some(idx_crc) = get_u32le(data, pos) else { return false }
     if crc32(data, index_start, pos - index_start) != idx_crc { return false }
-    pos = pos + 4u64
-    let index_size: u64 = pos - index_start
-    if data.len() - pos < 12u64 { return false }
-    let footer_start: u64 = pos
+    pos = pos + 4
+    let index_size = pos - index_start
+    if data.len() - pos < 12 { return false }
+    let footer_start = pos
     let .Some(f_crc) = get_u32le(data, footer_start) else { return false }
-    if crc32(data, footer_start + 4u64, 6u64) != f_crc { return false }
-    let .Some(backward) = get_u32le(data, footer_start + 4u64) else { return false }
-    if data[footer_start + 8u64] != s.xz_flags0.to_u8()
-            || data[footer_start + 9u64] != s.xz_flags1.to_u8() {
+    if crc32(data, footer_start + 4, 6) != f_crc { return false }
+    let .Some(backward) = get_u32le(data, footer_start + 4) else { return false }
+    if data[footer_start + 8] != s.xz_flags0.to_u8()
+            || data[footer_start + 9] != s.xz_flags1.to_u8() {
         return false
     }
-    if data[footer_start + 10u64] != 0x59u8
-            || data[footer_start + 11u64] != 0x5Au8 {
+    if data[footer_start + 10] != 0x59
+            || data[footer_start + 11] != 0x5A {
         return false
     }
-    let want_index: u64 = (backward + 1u64) * 4u64
+    let want_index = (backward + 1) * 4
     if want_index != index_size { return false }
-    s.xz_pos = footer_start + 12u64
+    s.xz_pos = footer_start + 12
     true
 }
 
@@ -1470,23 +1464,23 @@ pub struct LzStream {
 /// A stream at `off`; one with an invalid header is `done` from the start.
 @overflow(wrap)
 pub fn lzma_stream_start(data: [u8], off: u64) -> LzStream {
-    let is_xz: bool = off < data.len() && data[off] == 0xFDu8
+    let is_xz = off < data.len() && data[off] == 0xFD
     let alone: Option<LzDec> = if is_xz { .None } else { lz_alone_start(data, off) }
-    let valid: bool = if is_xz { lzx_header_valid(data, off) } else { alone is .Some(_) }
-    let flags0: u64 = if is_xz && valid { data[off + 6u64].to_u64() } else { 0u64 }
-    let flags1: u64 = if is_xz && valid { data[off + 7u64].to_u64() } else { 0u64 }
-    let check_id: u64 = flags1 & 0x0Fu64
+    let valid = if is_xz { lzx_header_valid(data, off) } else { alone is .Some(_) }
+    let flags0 = if is_xz && valid { data[off + 6].to_u64() } else { 0 }
+    let flags1 = if is_xz && valid { data[off + 7].to_u64() } else { 0 }
+    let check_id = flags1 & 0x0F
     LzStream {
         is_xz: is_xz,
         off: off,
         done: !valid,
         ok: false,
-        consumed: 0u64,
-        out_len: 0u64,
+        consumed: 0,
+        out_len: 0,
         mark: off,
         // Each .xz block brings its own.
-        dec: alone ?? lzdec_new(4096u64),
-        xz_pos: off + 12u64,
+        dec: alone ?? lzdec_new(4096),
+        xz_pos: off + 12,
         xz_flags0: flags0,
         xz_flags1: flags1,
         xz_check_id: check_id,
@@ -1495,13 +1489,13 @@ pub fn lzma_stream_start(data: [u8], off: u64) -> LzStream {
         xz_unpadded: Vec.new<u64>(),
         xz_uncomp: Vec.new<u64>(),
         xz_in_block: false,
-        xz_block_header_size: 0u64,
-        xz_block_data_start: 0u64,
-        xz_declared_csize: 0u64,
-        xz_declared_usize: 0u64,
+        xz_block_header_size: 0,
+        xz_block_data_start: 0,
+        xz_declared_csize: 0,
+        xz_declared_usize: 0,
         xz_has_csize: false,
         xz_has_usize: false,
-        xz_block_uncomp: 0u64,
+        xz_block_uncomp: 0,
         xz_need_props: true,
         xz_need_dict_reset: true,
         xz_filters: Vec.new<LzFilterStage>(),
@@ -1509,23 +1503,21 @@ pub fn lzma_stream_start(data: [u8], off: u64) -> LzStream {
 }
 
 priv fn lzx_header_valid(data: [u8], off: u64) -> bool {
-    if !has_bytes(data, off, 12u64) { return false }
-    let magic: [u8; 6] = [0xFDu8, 0x37u8, 0x7Au8, 0x58u8, 0x5Au8, 0x00u8]
-    for i in 0u64..6u64 { if data[off + i] != magic[i] { return false } }
-    if get_u32le(data, off + 8u64) != .Some(crc32(data, off + 6u64, 2u64)) { return false }
-    data[off + 6u64] == 0u8 && (data[off + 7u64] & 0xF0u8) == 0u8
+    if !has_bytes(data, off, 12) || !starts_with(data, off, b"\xFD7zXZ\x00") { return false }
+    if get_u32le(data, off + 8) != .Some(crc32(data, off + 6, 2)) { return false }
+    data[off + 6] == 0 && (data[off + 7] & 0xF0) == 0
 }
 
 /// Decode the next piece of output, of about `flush_limit` bytes.
 @overflow(wrap)
 pub fn lzma_stream_next(input: std.ReadMap, mut s: LzStream, flush_limit: u64) -> LzStreamStep {
-    let data: [u8] = input.view_of()
-    let out: Vec<u8> = Vec.new<u8>()
+    let data = input.view_of()
+    let out = Vec.new<u8>()
     if !s.done {
-        let valid: bool = if s.is_xz {
+        let valid = if s.is_xz {
             lzx_advance(input, mut s, flush_limit, mut out)
         } else {
-            s.dec.emit_granule = if flush_limit == 0u64 { 1u64 } else { flush_limit }
+            s.dec.emit_granule = if flush_limit == 0 { 1 } else { flush_limit }
             let st = lzdec_run(data, mut s.dec)
             release_behind(input, mut s.mark, s.dec.pos)
             if st == LzStatus.End {
@@ -1541,10 +1533,10 @@ pub fn lzma_stream_next(input: std.ReadMap, mut s: LzStream, flush_limit: u64) -
         }
         if !valid {
             s.done = true
-            s.consumed = 0u64
+            s.consumed = 0
             out.clear()
         }
-        s.ok = valid && (!s.done || s.out_len > 0u64)
+        s.ok = valid && (!s.done || s.out_len > 0)
     }
     LzStreamStep { ok: s.ok, done: s.done, out: move out, consumed: s.consumed, out_len: s.out_len }
 }
@@ -1553,18 +1545,18 @@ pub fn lzma_stream_next(input: std.ReadMap, mut s: LzStream, flush_limit: u64) -
 /// False if it is invalid.
 @overflow(wrap)
 priv fn lzx_advance(input: std.ReadMap, mut s: LzStream, flush_limit: u64, mut out: Vec<u8>) -> bool {
-    let data: [u8] = input.view_of()
+    let data = input.view_of()
     while true {
         if s.xz_pos >= data.len() { return false }
         // A zero ends the chunks of a block, and also the list of blocks.
-        let ends: bool = data[s.xz_pos] == 0u8
+        let ends = data[s.xz_pos] == 0
         if !s.xz_in_block && ends {
             if !lzx_stream_parse_end(data, mut s) { return false }
             s.done = true
             s.consumed = s.xz_pos - s.off
             return true
         }
-        let valid: bool = if !s.xz_in_block { lzx_block_start(data, mut s) }
+        let valid = if !s.xz_in_block { lzx_block_start(data, mut s) }
             else if ends { lzx_block_end(data, mut s, mut out) }
             else { lzx_chunk(data, mut s, mut out) }
         if !valid { return false }
@@ -1587,14 +1579,14 @@ priv fn lzx_block_start(data: [u8], mut s: LzStream) -> bool {
     s.dec = lzdec_new(hdr.lzma2_dict)
     s.xz_check = lzcheck_new(s.xz_check_id)
     s.xz_filters.clear()
-    let i: u64 = hdr.filters.len() - 1u64
-    while i > 0u64 {
-        i = i - 1u64
+    let i = hdr.filters.len() - 1
+    while i > 0 {
+        i = i - 1
         s.xz_filters.push(lzf_stage_new(hdr.filters[i]))
     }
     s.xz_need_props = true
     s.xz_need_dict_reset = true
-    s.xz_block_uncomp = 0u64
+    s.xz_block_uncomp = 0
     s.xz_in_block = true
     true
 }
@@ -1602,17 +1594,17 @@ priv fn lzx_block_start(data: [u8], mut s: LzStream) -> bool {
 /// The end of the LZMA2 data: check the sizes, padding and integrity check.
 @overflow(wrap)
 priv fn lzx_block_end(data: [u8], mut s: LzStream, mut out: Vec<u8>) -> bool {
-    s.xz_pos = s.xz_pos + 1u64
-    let comp: u64 = s.xz_pos - s.xz_block_data_start
+    s.xz_pos = s.xz_pos + 1
+    let comp = s.xz_pos - s.xz_block_data_start
     if s.xz_has_csize && comp != s.xz_declared_csize { return false }
     if s.xz_has_usize && s.xz_block_uncomp != s.xz_declared_usize { return false }
-    let start: u64 = out.len()
+    let start = out.len()
     lzf_pipeline_finish(mut s.xz_filters, mut out)
     lzcheck_update(mut s.xz_check, out.view_of()[start..out.len()])
     s.out_len = s.out_len + (out.len() - start)
-    let pad: u64 = (4u64 - comp % 4u64) % 4u64
+    let pad = (4 - comp % 4) % 4
     if !has_bytes(data, s.xz_pos, pad + s.xz_check_size) { return false }
-    for i in 0u64..pad { if data[s.xz_pos + i] != 0u8 { return false } }
+    for i in 0..pad { if data[s.xz_pos + i] != 0 { return false } }
     s.xz_pos = s.xz_pos + pad
     if !lzcheck_verify(mut s.xz_check, data, s.xz_pos) { return false }
     s.xz_pos = s.xz_pos + s.xz_check_size
@@ -1625,11 +1617,11 @@ priv fn lzx_block_end(data: [u8], mut s: LzStream, mut out: Vec<u8>) -> bool {
 /// One LZMA2 chunk, whose control byte is not zero.
 @overflow(wrap)
 priv fn lzx_chunk(data: [u8], mut s: LzStream, mut out: Vec<u8>) -> bool {
-    let control: u64 = data[s.xz_pos].to_u64()
-    s.xz_pos = s.xz_pos + 1u64
+    let control = data[s.xz_pos].to_u64()
+    s.xz_pos = s.xz_pos + 1
     // 1 and 2 are uncompressed chunks, with and without a dictionary reset.
-    if control > 2u64 && control < 0x80u64 { return false }
-    if control >= 0xE0u64 || control == 1u64 {
+    if control > 2 && control < 0x80 { return false }
+    if control >= 0xE0 || control == 1 {
         // The next compressed chunk must then bring new properties.
         s.xz_need_props = true
         s.xz_need_dict_reset = false
@@ -1638,31 +1630,31 @@ priv fn lzx_chunk(data: [u8], mut s: LzStream, mut out: Vec<u8>) -> bool {
         return false
     }
     let .Some(size_field) = get_u16be(data, s.xz_pos) else { return false }
-    s.xz_pos = s.xz_pos + 2u64
-    if control < 0x80u64 {
-        let size: u64 = size_field + 1u64
+    s.xz_pos = s.xz_pos + 2
+    if control < 0x80 {
+        let size = size_field + 1
         if !has_bytes(data, s.xz_pos, size) { return false }
         lzdec_append_raw(mut s.dec, data, s.xz_pos, size)
         s.xz_pos = s.xz_pos + size
         lzx_drain(mut s, mut out)
         return true
     }
-    let unpacked: u64 = ((control & 0x1Fu64) << 16u64) + size_field + 1u64
+    let unpacked = ((control & 0x1F) << 16) + size_field + 1
     let .Some(packed_field) = get_u16be(data, s.xz_pos) else { return false }
-    let packed: u64 = packed_field + 1u64
-    s.xz_pos = s.xz_pos + 2u64
-    if control >= 0xC0u64 {
+    let packed = packed_field + 1
+    s.xz_pos = s.xz_pos + 2
+    if control >= 0xC0 {
         let .Some(props) = get_u8(data, s.xz_pos) else { return false }
-        s.xz_pos = s.xz_pos + 1u64
+        s.xz_pos = s.xz_pos + 1
         if !lzdec_set_props(mut s.dec, props.to_u64()) { return false }
         s.xz_need_props = false
     } else if s.xz_need_props {
         return false
-    } else if control >= 0xA0u64 {
+    } else if control >= 0xA0 {
         lzdec_reset_state(mut s.dec)
     }
     if !has_bytes(data, s.xz_pos, packed) { return false }
-    let end: u64 = s.xz_pos + packed
+    let end = s.xz_pos + packed
     if !lzdec_begin(data, s.xz_pos, end, unpacked, false, mut s.dec) { return false }
     let st = LzStatus.Drain
     while st != LzStatus.End {
@@ -1677,13 +1669,13 @@ priv fn lzx_chunk(data: [u8], mut s: LzStream, mut out: Vec<u8>) -> bool {
 /// Pass what the decoder has produced through the filters and the check to `out`.
 @overflow(wrap)
 priv fn lzx_drain(mut s: LzStream, mut out: Vec<u8>) {
-    let raw: [u8] = s.dec.win.view_of()[s.dec.emitted..s.dec.fill]
+    let raw = s.dec.win.view_of()[s.dec.emitted..s.dec.fill]
     s.xz_block_uncomp = s.xz_block_uncomp + raw.len()
     if s.count_only && s.xz_filters.len() == 0 {
         lzcheck_update(mut s.xz_check, raw)
         s.out_len = s.out_len + raw.len()
     } else {
-        let start: u64 = out.len()
+        let start = out.len()
         lzf_pipeline_feed(mut s.xz_filters, raw, mut out)
         lzcheck_update(mut s.xz_check, out.view_of()[start..out.len()])
         s.out_len = s.out_len + (out.len() - start)

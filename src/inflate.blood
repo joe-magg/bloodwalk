@@ -108,17 +108,17 @@ priv const DF_ORDER: [u64; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3
 @inline(always)
 @overflow(wrap)
 priv fn df_refill(data: [u8], mut br: DfBits) {
-    if br.at + 8u64 <= data.len() {
+    if br.at + 8 <= data.len() {
         br.buf = br.buf | (std.bytes.load_u64_le(data, br.at) << br.live)
-        let n: u64 = (63u64 - br.live) >> 3u64
+        let n = (63 - br.live) >> 3
         br.at = br.at + n
-        br.live = br.live + n * 8u64
+        br.live = br.live + n * 8
         return
     }
-    while br.live < 56u64 && br.at < data.len() {
+    while br.live < 56 && br.at < data.len() {
         br.buf = br.buf | (data[br.at].to_u64() << br.live)
-        br.at = br.at + 1u64
-        br.live = br.live + 8u64
+        br.at = br.at + 1
+        br.live = br.live + 8
     }
 }
 
@@ -127,7 +127,7 @@ priv fn df_refill(data: [u8], mut br: DfBits) {
 priv fn df_bits(data: [u8], mut br: DfBits, n: u64) -> Option<u64> {
     if br.live < n { df_refill(data, mut br) }
     if br.live < n { return .None }
-    let v: u64 = br.buf & ((1u64 << n) - 1u64)
+    let v = br.buf & ((1 << n) - 1)
     br.buf = br.buf >> n
     br.live = br.live - n
     .Some(v)
@@ -137,53 +137,51 @@ priv fn df_bits(data: [u8], mut br: DfBits, n: u64) -> Option<u64> {
 @inline(always)
 @overflow(wrap)
 priv fn df_lookup(table: [u32], primary: u64, buf: u64) -> u32 {
-    let e: u32 = table[buf & ((1u64 << primary) - 1u64)]
-    if (e & DF_SUBTABLE) == 0u32 { return e }
-    let index: u64 = (buf >> primary) & ((1u64 << ((e >> 8u32) & 15u32).to_u64()) - 1u64)
-    table[(e >> 16u32).to_u64() + index]
+    let e = table[buf & ((1 << primary) - 1)]
+    if (e & DF_SUBTABLE) == 0 { return e }
+    let index = (buf >> primary) & ((1 << ((e >> 8) & 15).to_u64()) - 1)
+    table[(e >> 16).to_u64() + index]
 }
 
 /// The value of a `DF_BASE` entry whose code starts at the start of `buf`.
 @inline(always)
 @overflow(wrap)
 priv fn df_value(e: u32, buf: u64) -> u64 {
-    let bits: u64 = buf & ((1u64 << (e & 31u32).to_u64()) - 1u64)
-    (e >> 16u32).to_u64() + (bits >> ((e >> 8u32) & 15u32).to_u64())
+    let bits = buf & ((1 << (e & 31).to_u64()) - 1)
+    (e >> 16).to_u64() + (bits >> ((e >> 8) & 15).to_u64())
 }
 
 /// The table entry for a symbol whose code is `len` bits long.
 @overflow(wrap)
 priv fn df_entry(alphabet: DfAlphabet, sym: u64, len: u32) -> u32 {
-    let base: u32 = 0
-    let extra: u32 = 0
-    if alphabet == DfAlphabet.Lens || (alphabet == DfAlphabet.Lit && sym < 256u64) {
-        return len | DF_LITERAL | (sym.to_u32() << 16u32)
-    } else if alphabet == DfAlphabet.Lit {
-        if sym == 256u64 { return len | DF_END }
-        // The fixed code has two symbols too many, as does the one for distances.
-        if sym > 285u64 { return 0u32 }
-        base = DF_LEN_BASE[sym - 257u64]
-        extra = DF_LEN_EXTRA[sym - 257u64]
-    } else {
-        if sym > 29u64 { return 0u32 }
-        base = DF_DIST_BASE[sym]
-        extra = DF_DIST_EXTRA[sym]
+    match alphabet {
+        .Lens => len | DF_LITERAL | (sym.to_u32() << 16),
+        .Lit if sym < 256 => len | DF_LITERAL | (sym.to_u32() << 16),
+        .Lit => {
+            if sym == 256 { return len | DF_END }
+            // The fixed code has two symbols too many, as does the one for distances.
+            if sym > 285 { return 0 }
+            (len + DF_LEN_EXTRA[sym - 257]) | DF_BASE | (len << 8) | (DF_LEN_BASE[sym - 257] << 16)
+        }
+        .Dist => {
+            if sym > 29 { return 0 }
+            (len + DF_DIST_EXTRA[sym]) | DF_BASE | (len << 8) | (DF_DIST_BASE[sym] << 16)
+        }
     }
-    (len + extra) | DF_BASE | (len << 8u32) | (base << 16u32)
 }
 
 /// Enter `e` for `code` (first bit lowest) of `len` bits.
 @overflow(wrap)
 priv fn df_enter(mut table: [u32], primary: u64, code: u64, len: u64, e: u32) {
-    let at: u64 = code
-    let end: u64 = 1u64 << primary
-    let step: u64 = 1u64 << len
+    let at = code
+    let end = 1 << primary
+    let step = 1 << len
     if len > primary {
-        let sub: u32 = table[code & (end - 1u64)]
-        let start: u64 = (sub >> 16u32).to_u64()
+        let sub = table[code & (end - 1)]
+        let start = (sub >> 16).to_u64()
         at = start + (code >> primary)
-        end = start + (1u64 << ((sub >> 8u32) & 15u32).to_u64())
-        step = 1u64 << (len - primary)
+        end = start + (1 << ((sub >> 8) & 15).to_u64())
+        step = 1 << (len - primary)
     }
     while at < end {
         table[at] = e
@@ -196,53 +194,53 @@ priv fn df_enter(mut table: [u32], primary: u64, code: u64, len: u64, e: u32) {
 /// has at most one symbol.
 @overflow(wrap)
 priv fn df_build(mut table: [u32], primary: u64, alphabet: DfAlphabet, lens: [u8]) -> bool {
-    let counts: [u64; 16] = [0u64; 16]
-    for len in lens { counts[len.to_u64()] = counts[len.to_u64()] + 1u64 }
+    let counts = [0u64; 16]
+    for len in lens { counts[len.to_u64()] = counts[len.to_u64()] + 1 }
     // The first code of each length. Past the longest, the number of codes
     // there could be, which are all taken if the code is complete.
-    let next: [u64; 17] = [0u64; 17]
-    for len in 1u64..16u64 { next[len + 1u64] = (next[len] + counts[len]) << 1u64 }
-    let complete: bool = next[16] == 65536u64
-    if !complete && lens.len() - counts[0] > 1u64 { return false }
+    let next = [0u64; 17]
+    for len in 1..16 { next[len + 1] = (next[len] + counts[len]) << 1 }
+    let complete = next[16] == 65536
+    if !complete && lens.len() - counts[0] > 1 { return false }
 
-    let size: u64 = 1u64 << primary
-    for i in 0u64..size { table[i] = 0u32 }
-    let codes: [u16; 288] = [0u16; 288]
-    for sym in 0u64..lens.len() {
-        let len: u64 = lens[sym].to_u64()
-        if len == 0u64 { continue }
-        let code: u64 = next[len]
-        next[len] = code + 1u64
-        let reversed: u64 = 0
-        for _ in 0u64..len {
-            reversed = (reversed << 1u64) | (code & 1u64)
-            code = code >> 1u64
+    let size = 1 << primary
+    for i in 0..size { table[i] = 0 }
+    let codes = [0u16; 288]
+    for sym in 0..lens.len() {
+        let len = lens[sym].to_u64()
+        if len == 0 { continue }
+        let code = next[len]
+        next[len] = code + 1
+        let reversed = 0u64
+        for _ in 0..len {
+            reversed = (reversed << 1) | (code & 1)
+            code = code >> 1
         }
         codes[sym] = reversed.to_u16()
         // Subtables are sized for the longest code in them.
         if len > primary {
-            let prefix: u64 = reversed & (size - 1u64)
-            let width: u32 = (len - primary).to_u32() << 8u32
+            let prefix = reversed & (size - 1)
+            let width = (len - primary).to_u32() << 8
             if width > table[prefix] { table[prefix] = width }
         }
     }
-    let end: u64 = size
-    for prefix in 0u64..size {
-        let width: u32 = table[prefix]
-        if width == 0u32 { continue }
-        table[prefix] = DF_SUBTABLE | width | (end.to_u32() << 16u32)
-        end = end + (1u64 << (width >> 8u32).to_u64())
+    let end = size
+    for prefix in 0..size {
+        let width = table[prefix]
+        if width == 0 { continue }
+        table[prefix] = DF_SUBTABLE | width | (end.to_u32() << 16)
+        end = end + (1 << (width >> 8).to_u64())
     }
 
-    for sym in 0u64..lens.len() {
-        let len: u64 = lens[sym].to_u64()
-        if len == 0u64 { continue }
+    for sym in 0..lens.len() {
+        let len = lens[sym].to_u64()
+        if len == 0 { continue }
         df_enter(mut table, primary, codes[sym].to_u64(), len, df_entry(alphabet, sym, len.to_u32()))
         // miniz_oxide walks a tree for codes over 10 bits, and leaving the path
         // of the only one ends on an empty node, which reads as symbol 0.
         if !complete {
-            for n in 11u64..len + 1u64 {
-                df_enter(mut table, primary, 1u64 << (n - 1u64), n, df_entry(alphabet, 0u64, n.to_u32()))
+            for n in 11..len + 1 {
+                df_enter(mut table, primary, 1 << (n - 1), n, df_entry(alphabet, 0, n.to_u32()))
             }
         }
     }
@@ -257,83 +255,83 @@ priv fn df_short(mut st: DfState) -> bool {
 /// Read the code lengths of a dynamic block and build its tables.
 @overflow(wrap)
 priv fn df_dynamic_codes(mut st: DfState, data: [u8]) -> bool {
-    let br: DfBits = st.br
-    let .Some(sizes) = df_bits(data, mut br, 14u64) else { return df_short(mut st) }
-    let lit_count: u64 = (sizes & 31u64) + 257u64
-    let count: u64 = lit_count + ((sizes >> 5u64) & 31u64) + 1u64
-    if lit_count > 286u64 || count - lit_count > 30u64 { return false }
+    let br = st.br
+    let .Some(sizes) = df_bits(data, mut br, 14) else { return df_short(mut st) }
+    let lit_count = (sizes & 31) + 257
+    let count = lit_count + ((sizes >> 5) & 31) + 1
+    if lit_count > 286 || count - lit_count > 30 { return false }
 
-    let lens: [u8; 316] = [0u8; 316]
-    for i in 0u64..(sizes >> 10u64) + 4u64 {
-        let .Some(len) = df_bits(data, mut br, 3u64) else { return df_short(mut st) }
+    let lens = [0u8; 316]
+    for i in 0..(sizes >> 10) + 4 {
+        let .Some(len) = df_bits(data, mut br, 3) else { return df_short(mut st) }
         lens[DF_ORDER[i]] = len.to_u8()
     }
-    let table: [u32; 128] = [0u32; 128]
-    if !df_build(mut table[0u64..128u64], DF_LENS_BITS, DfAlphabet.Lens, lens[0u64..19u64]) { return false }
+    let table = [0u32; 128]
+    if !df_build(mut table[0..128], DF_LENS_BITS, DfAlphabet.Lens, lens[0..19]) { return false }
 
-    let i: u64 = 0
+    let i = 0u64
     while i < count {
         df_refill(data, mut br)
-        let e: u32 = df_lookup(table[0u64..128u64], DF_LENS_BITS, br.buf)
-        let used: u64 = (e & 31u32).to_u64()
-        if e == 0u32 { return false }
+        let e = df_lookup(table[0..128], DF_LENS_BITS, br.buf)
+        let used = (e & 31).to_u64()
+        if e == 0 { return false }
         if used > br.live { return df_short(mut st) }
         br.buf = br.buf >> used
         br.live = br.live - used
-        let sym: u64 = (e >> 16u32).to_u64()
-        if sym < 16u64 {
+        let sym = (e >> 16).to_u64()
+        if sym < 16 {
             lens[i] = sym.to_u8()
-            i = i + 1u64
+            i = i + 1
             continue
         }
-        if sym == 16u64 && i == 0u64 { return false }
-        let len: u8 = if sym == 16u64 { lens[i - 1u64] } else { 0u8 }
-        let (bits, least) = if sym == 16u64 { (2u64, 3u64) } else if sym == 17u64 { (3u64, 3u64) } else { (7u64, 11u64) }
+        if sym == 16 && i == 0 { return false }
+        let len: u8 = if sym == 16 { lens[i - 1] } else { 0 }
+        let (bits, least): (u64, u64) = if sym == 16 { (2, 3) } else if sym == 17 { (3, 3) } else { (7, 11) }
         let .Some(more) = df_bits(data, mut br, bits) else { return df_short(mut st) }
-        let end: u64 = i + least + more
+        let end = i + least + more
         if end > count { return false }
         while i < end {
             lens[i] = len
-            i = i + 1u64
+            i = i + 1
         }
     }
     st.br = br
     st.fixed = false
-    df_build(mut st.dist[0u64..768u64], DF_DIST_BITS, DfAlphabet.Dist, lens[lit_count..count])
-        && df_build(mut st.lit[0u64..2560u64], DF_LIT_BITS, DfAlphabet.Lit, lens[0u64..lit_count])
+    df_build(mut st.dist[0..768], DF_DIST_BITS, DfAlphabet.Dist, lens[lit_count..count])
+        && df_build(mut st.lit[0..2560], DF_LIT_BITS, DfAlphabet.Lit, lens[0..lit_count])
 }
 
 priv fn df_fixed_codes(mut st: DfState) {
     if st.fixed { return }
-    let lens: [u8; 288] = [8u8; 288]
-    for i in 144u64..256u64 { lens[i] = 9u8 }
-    for i in 256u64..280u64 { lens[i] = 7u8 }
-    let dist: [u8; 32] = [5u8; 32]
-    st.fixed = df_build(mut st.lit[0u64..2560u64], DF_LIT_BITS, DfAlphabet.Lit, lens[0u64..288u64])
-        && df_build(mut st.dist[0u64..768u64], DF_DIST_BITS, DfAlphabet.Dist, dist[0u64..32u64])
+    let lens = [8u8; 288]
+    for i in 144..256 { lens[i] = 9 }
+    for i in 256..280 { lens[i] = 7 }
+    let dist = [5u8; 32]
+    st.fixed = df_build(mut st.lit[0..2560], DF_LIT_BITS, DfAlphabet.Lit, lens[0..288])
+        && df_build(mut st.dist[0..768], DF_DIST_BITS, DfAlphabet.Dist, dist[0..32])
 }
 
 /// Read a block header and prepare for the block's contents.
 priv fn df_header(mut st: DfState, data: [u8]) -> bool {
-    let .Some(header) = df_bits(data, mut st.br, 3u64) else { return df_short(mut st) }
-    st.last = (header & 1u64) != 0u64
-    match header >> 1u64 {
-        0u64 => {
-            let at: u64 = st.br.at - st.br.live / 8u64
+    let .Some(header) = df_bits(data, mut st.br, 3) else { return df_short(mut st) }
+    st.last = (header & 1) != 0
+    match header >> 1 {
+        0 => {
+            let at = st.br.at - st.br.live / 8
             let .Some(len) = get_u16le(data, at) else { return df_short(mut st) }
-            let .Some(check) = get_u16le(data, at + 2u64) else { return df_short(mut st) }
-            if (len ^ check) != 65535u64 { return false }
-            st.br = DfBits { at: at + 4u64, buf: 0u64, live: 0u64 }
+            let .Some(check) = get_u16le(data, at + 2) else { return df_short(mut st) }
+            if (len ^ check) != 65535 { return false }
+            st.br = DfBits { at: at + 4, buf: 0, live: 0 }
             st.stored_left = len
             st.phase = DfPhase.Stored
             true
         }
-        1u64 => {
+        1 => {
             df_fixed_codes(mut st)
             st.phase = DfPhase.Codes
             true
         }
-        2u64 => {
+        2 => {
             st.phase = DfPhase.Codes
             df_dynamic_codes(mut st, data)
         }
@@ -343,11 +341,11 @@ priv fn df_header(mut st: DfState, data: [u8]) -> bool {
 
 priv fn df_stored(mut st: DfState, data: [u8]) -> DfStep {
     // Blocks only end with the piece not overfull, so this cannot be negative.
-    let room: u64 = DF_PIECE_END - st.out_pos
-    let n: u64 = if st.stored_left < room { st.stored_left } else { room }
+    let room = DF_PIECE_END - st.out_pos
+    let n = if st.stored_left < room { st.stored_left } else { room }
     if !has_bytes(data, st.br.at, n) {
-        let take: u64 = if st.br.at < data.len() { data.len() - st.br.at } else { 0u64 }
-        if take > 0u64 {
+        let take = if st.br.at < data.len() { data.len() - st.br.at } else { 0 }
+        if take > 0 {
             let _ = std.slice.copy_bytes(mut st.out.slice_mut(st.out_pos, st.out_pos + take), data[st.br.at..st.br.at + take])
             st.br.at = st.br.at + take
             st.out_pos = st.out_pos + take
@@ -359,17 +357,17 @@ priv fn df_stored(mut st: DfState, data: [u8]) -> DfStep {
     st.br.at = st.br.at + n
     st.out_pos = st.out_pos + n
     st.stored_left = st.stored_left - n
-    if st.stored_left == 0u64 { DfStep.BlockEnd } else { DfStep.PieceFull }
+    if st.stored_left == 0 { DfStep.BlockEnd } else { DfStep.PieceFull }
 }
 
 /// Copy a match of `len` bytes from `dist` back to `pos`.
 @inline(always)
 @overflow(wrap)
 priv fn df_copy(mut out: [u8], pos: u64, dist: u64, len: u64) {
-    let from: u64 = pos - dist
-    let to: u64 = pos
-    let end: u64 = pos + len
-    if dist == 1u64 {
+    let from = pos - dist
+    let to = pos
+    let end = pos + len
+    if dist == 1 {
         // Runs of one byte, long ones above all, are common enough to matter.
         let run = std.simd.u8x32.splat(out[from])
         while to < end {
@@ -395,20 +393,20 @@ priv fn df_copy(mut out: [u8], pos: u64, dist: u64, len: u64) {
 /// Decode symbols until the block ends or the piece is full.
 @overflow(wrap)
 priv fn df_codes(mut st: DfState, data: [u8]) -> DfStep {
-    let out: [u8] = st.out.slice_mut(0u64, DF_PIECE_END + DF_MAX_MATCH + DF_CHUNK)
-    let lit: [u32] = st.lit[0u64..2560u64]
-    let dist: [u32] = st.dist[0u64..768u64]
+    let out: [u8] = st.out.slice_mut(0, DF_PIECE_END + DF_MAX_MATCH + DF_CHUNK)
+    let lit: [u32] = st.lit[0..2560]
+    let dist: [u32] = st.dist[0..768]
     let br: DfBits = st.br
     let out_pos: u64 = st.out_pos
     let floor = st.floor
     let step: DfStep = DfStep.PieceFull
     while out_pos < DF_PIECE_END {
         // The longest symbol pair with its extra bits takes 48 bits.
-        if br.live < 48u64 { df_refill(data, mut br) }
+        if br.live < 48 { df_refill(data, mut br) }
         let e: u32 = df_lookup(lit, DF_LIT_BITS, br.buf)
-        let used: u64 = (e & 31u32).to_u64()
-        if e == 0u32 || used > br.live {
-            if e == 0u32 { return DfStep.Bad }
+        let used: u64 = (e & 31).to_u64()
+        if e == 0 || used > br.live {
+            if e == 0 { return DfStep.Bad }
             st.truncated = true
             step = DfStep.StreamEnd
             break
@@ -418,8 +416,8 @@ priv fn df_codes(mut st: DfState, data: [u8]) -> DfStep {
         br.live = br.live - used
         let kind: u32 = e & DF_KIND
         if kind == DF_LITERAL {
-            out[out_pos] = (e >> 16u32).to_u8()
-            out_pos = out_pos + 1u64
+            out[out_pos] = (e >> 16).to_u8()
+            out_pos = out_pos + 1
             continue
         }
         if kind == DF_END {
@@ -427,9 +425,9 @@ priv fn df_codes(mut st: DfState, data: [u8]) -> DfStep {
             break
         }
         let d: u32 = df_lookup(dist, DF_DIST_BITS, br.buf)
-        let d_used: u64 = (d & 31u32).to_u64()
-        if d == 0u32 || d_used > br.live {
-            if d == 0u32 { return DfStep.Bad }
+        let d_used: u64 = (d & 31).to_u64()
+        if d == 0 || d_used > br.live {
+            if d == 0 { return DfStep.Bad }
             st.truncated = true
             step = DfStep.StreamEnd
             break
@@ -448,27 +446,27 @@ priv fn df_codes(mut st: DfState, data: [u8]) -> DfStep {
 
 priv fn df_new() -> DfState {
     DfState {
-        br: DfBits { at: 0u64, buf: 0u64, live: 0u64 },
+        br: DfBits { at: 0, buf: 0, live: 0 },
         out: Vec.zeroed_u8(DF_PIECE_END + DF_MAX_MATCH + DF_CHUNK),
         out_pos: DF_WINDOW,
-        total_len: 0u64,
-        released: 0u64,
+        total_len: 0,
+        released: 0,
         phase: DfPhase.Header,
         last: false,
-        stored_left: 0u64,
+        stored_left: 0,
         fixed: false,
-        lit: [0u32; 2560],
-        dist: [0u32; 768],
+        lit: [0; 2560],
+        dist: [0; 768],
     }
 }
 
 /// Decode until a piece of output is full, the stream ends, or it proves bad.
 priv fn df_piece(mut st: DfState, input: std.ReadMap, start: u64, end: u64) -> DfStep {
-    let data: [u8] = input.view_of()[start..end]
+    let data = input.view_of()[start..end]
     while true {
         // Here rather than once per piece, as blocks can be empty.
         release_behind(input, mut st.released, st.br.at)
-        let step: DfStep = match st.phase {
+        let step = match st.phase {
             .Header => {
                 if st.last { return DfStep.StreamEnd }
                 if !df_header(mut st, data) {
@@ -489,9 +487,9 @@ priv fn df_piece(mut st: DfState, input: std.ReadMap, start: u64, end: u64) -> D
 /// than the window, so the two do not overlap.
 @overflow(wrap)
 priv fn df_next_piece(mut st: DfState) {
-    let from: u64 = st.out_pos - DF_WINDOW
-    let out: [u8] = st.out.slice_mut(0u64, st.out_pos)
-    let at: u64 = 0
+    let from = st.out_pos - DF_WINDOW
+    let out = st.out.slice_mut(0, st.out_pos)
+    let at = 0u64
     while at < DF_WINDOW {
         std.simd.u8x32.store(std.simd.u8x32.load(out, from + at), mut out, at)
         at = at + DF_CHUNK
@@ -510,7 +508,7 @@ pub fn deflate_pieces(input: std.ReadMap, start: u64, end: u64, checksum: bool, 
     if start > end || end > input.len() { return r }
     let st = df_new()
     if strict { st.floor = DF_WINDOW }
-    let sum: u32 = 1
+    let sum = 1u32
     loop {
         let step = df_piece(mut st, input, start, end)
         if step == DfStep.Bad { return r }
@@ -525,7 +523,7 @@ pub fn deflate_pieces(input: std.ReadMap, start: u64, end: u64, checksum: bool, 
     }
     // Whole bytes that were loaded ahead do not belong to the stream.
     let consumed = if st.truncated { end - start } else { st.br.at - st.br.live / 8 }
-    DfResult { ok: true, consumed: consumed, out_len: st.total_len + (st.out_pos - DF_WINDOW), adler: sum, truncated: st.truncated }
+    DfResult { ok: true, consumed, out_len: st.total_len + (st.out_pos - DF_WINDOW), adler: sum, truncated: st.truncated }
 }
 
 /// Decode the stream at `start`, only counting its output.
