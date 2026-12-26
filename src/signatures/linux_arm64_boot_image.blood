@@ -2,24 +2,13 @@
 namespace bloodwalk
 
 pub fn sig_linux_arm64_boot_image_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 64) { return .None }
-
-    let image_size = get_u64le(data, off + 16)?
-    let flags = get_u64le(data, off + 24)?
-    let reserved1 = get_u64le(data, off + 32)?
-    let reserved2 = get_u64le(data, off + 40)?
-    let reserved3 = get_u64le(data, off + 48)?
-    let pe_offset = get_u32le(data, off + 60)?
-
-    if reserved1 != 0 || reserved2 != 0 || reserved3 != 0 { return .None }
-    if pe_offset > data.len() - off { return .None }
-    if !starts_with(data, off + pe_offset, b"PE") { return .None }
-    if (flags & 0xFFFFFFFFFFFFFFF0) != 0 { return .None }
-    let endianness = if (flags & 1) == 1 { "big" } else { "little" }
-
+    let h = bytes_at(data, off, 64)?
+    let flags = u64le(h, 24)
+    if flags > 15 || !is_zero(h[32..48]) || !starts_with(data, off + u32le(h, 60), b"PE") { return .None }
+    let endian: Endian = if (flags & 1) == 1 { .Big } else { .Little }
     .Some(Found {
         size: 64,
-        description: "Linux kernel ARM64 boot image, ${endianness} endian, effective image size: ${image_size} bytes",
+        description: "Linux kernel ARM64 boot image, ${endian} endian, effective image size: ${u64le(h, 16)} bytes",
         confidence: CONF_MED,
     })
 }

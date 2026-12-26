@@ -52,7 +52,8 @@ namespace bloodwalk
 priv const FOOBAR_HEADER_SIZE: u64 = 8
 
 pub fn sig_foobar_parse(data: [u8], off: u64) -> Option<Found> {
-    let data_size = get_u32le(data, off + 4)?
+    let header = bytes_at(data, off, FOOBAR_HEADER_SIZE)?
+    let data_size = u32le(header, 4)
     let size = FOOBAR_HEADER_SIZE + data_size
     if data_size == 0 || !has_bytes(data, off, size) { return .None }
     .Some(Found {
@@ -86,8 +87,10 @@ About parsers:
 
 - `off` is where the format starts. If the magic bytes are further in, say how far with
   `magic_at` in the registry. That they are there needs no check.
-- Input is untrusted. Read it with the functions in `src/reader.blood`, which
-  check bounds. Arithmetic that overflows stops the program.
+- Input is untrusted, and what goes out of bounds or overflows stops the program. Take
+  the fixed part of a header with `bytes_at`, which checks that it is there, and read its
+  fields at constant offsets. If a position comes from the input, use `has_bytes`,
+  `bytes_at` or the `get_` functions of `src/reader.blood`.
 - After a hit of `CONF_MED` or more, the scan continues at its end, so a wrong
   size hides what follows. Use `size: 0` if the size is unknown.
 - Magic bytes must be at least 2 bytes. If they are too short to search for everywhere,

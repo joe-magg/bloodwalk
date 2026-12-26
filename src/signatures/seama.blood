@@ -1,33 +1,13 @@
-/// SEAMA firmware header: port of binwalk signatures/seama.rs
-/// (+ structures/seama.rs).
-///
-/// 28-byte header, little- or big-endian: magic 0x5ea3a417, description_size at
-/// +4, data_size at +8. The reported size is the header (28 + description_size),
-/// which must fit, and the header plus data must fit too. Confidence LOW.
+/// SEAMA firmware header, in either byte order. The data must be there, but the hit is only the
+/// header, which includes a description.
 namespace bloodwalk
 
-priv const SEAMA_STRUCT_SIZE: u64 = 28
-priv const SEAMA_MAGIC: u64 = 0x5ea3a417
-
-priv fn seama_u32(data: [u8], pos: u64, big: bool) -> Option<u64> {
-    if big { get_u32be(data, pos) } else { get_u32le(data, pos) }
-}
-
 pub fn sig_seama_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, SEAMA_STRUCT_SIZE) { return .None }
-
-    let magic_le = get_u32le(data, off)?
-    let big = magic_le != SEAMA_MAGIC
-    let magic = if big { get_u32be(data, off)? } else { magic_le }
-    if magic != SEAMA_MAGIC { return .None }
-
-    let description_size = seama_u32(data, off + 4, big)?
-    let data_size = seama_u32(data, off + 8, big)?
-    let header_size = SEAMA_STRUCT_SIZE + description_size
-    if header_size < SEAMA_STRUCT_SIZE || !has_bytes(data, off, header_size) { return .None }
-
-    let total_size = header_size + data_size
-    if !has_bytes(data, off, total_size) { return .None }
+    let h = bytes_at(data, off, 28)?
+    let endian: Endian = if u32le(h, 0) == 0x5EA3A417 { .Little } else { .Big }
+    let header_size = 28 + endian.u32(h, 4)
+    let data_size = endian.u32(h, 8)
+    if !has_bytes(data, off, header_size + data_size) { return .None }
 
     .Some(Found {
         size: header_size,

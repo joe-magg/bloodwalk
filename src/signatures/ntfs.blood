@@ -1,33 +1,18 @@
-/// NTFS: port of binwalk signatures/ntfs.rs (+ structures/ntfs.rs).
-///
-/// The magic "\xEB\x52\x90NTFS    " is at the start of the 48-byte boot sector.
-/// Five unused/reserved fields must be zero; the size is bytes_per_sector times
-/// (sector_count + 1) with wrapping arithmetic, and must exceed bytes_per_sector.
+/// NTFS: a boot sector whose unused fields are zero.
 namespace bloodwalk
 
-@overflow(wrap)
-priv fn sig_ntfs_total_size(sector_size: u64, sector_count: u64) -> u64 {
-    sector_size * (sector_count + 1)
-}
-
 pub fn sig_ntfs_parse(data: [u8], off: u64) -> Option<Found> {
-    if off > data.len() || !has_bytes(data, off, 48) { return .None }
+    let h = bytes_at(data, off, 48)?
+    if !is_zero(h[14..21]) || !is_zero(h[22..24]) || !is_zero(h[32..36]) { return .None }
 
-    let bytes_per_sector = get_u16le(data, off + 11)?
-    let unused1 = get_u16le(data, off + 14)?
-    let unused2 = get_u24le(data, off + 16)?
-    let unused3 = get_u16le(data, off + 19)?
-    let unused4 = get_u16le(data, off + 22)?
-    let unused5 = get_u32le(data, off + 32)?
-    let sector_count = get_u64le(data, off + 40)?
-
-    if unused1 != 0 || unused2 != 0 || unused3 != 0 || unused4 != 0 || unused5 != 0 { return .None }
-
-    let size = sig_ntfs_total_size(bytes_per_sector, sector_count)
-    if size <= bytes_per_sector { return .None }
+    let sector_size = u16le(h, 11)
+    let sector_count = u64le(h, 40)
+    // Wraps, as in Binwalk.
+    let size = sector_size.wrapping_mul(sector_count.wrapping_add(1))
+    if size <= sector_size { return .None }
     .Some(Found {
         size: size,
-        description: "NTFS partition, number of sectors: ${sector_count}, bytes per sector: ${bytes_per_sector}, total size: ${size} bytes",
+        description: "NTFS partition, number of sectors: ${sector_count}, bytes per sector: ${sector_size}, total size: ${size} bytes",
         confidence: CONF_MED,
     })
 }

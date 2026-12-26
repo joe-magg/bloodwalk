@@ -1,118 +1,85 @@
-/// ZIP: port of binwalk signatures/zip.rs (+ structures/zip.rs).
+/// ZIP. The size comes from the first usable end-of-central-directory record after the
+/// signature. Without one, the local file headers are walked to the first invalid one; that
+/// chain is remembered so a cut-short archive rejects every header in it once.
 ///
-/// The size comes from the first usable end-of-central-directory record after
-/// the signature. Without one, the local file headers are walked to the first
-/// invalid one; that chain is remembered so a cut-short archive rejects every
-/// header in it once. (Binwalk compares this walk against the wrong bound when
-/// embedded; we use the file's whole length as intended.)
+/// Deviation: Binwalk compares a position in the file with the size of what is left of it in
+/// that walk, and so misses archives late in a file.
 namespace bloodwalk
 
 @derive(Copy)
 priv struct ZipHeader {
-    total_size: u64
-    version_major: u64
-    version_minor: u64
+    version: u64
+    /// Of the whole entry.
+    size: u64
 }
 
-/// Port of structures/zip.rs parse_zip_header. The magic word is read but not
-/// checked, as upstream.
-priv fn zip_parse_header(data: [u8], at: u64) -> Option<ZipHeader> {
-    if !has_bytes(data, at, 30) { return .None }
-    let version = get_u16le(data, at + 4)?
-    let flags = get_u16le(data, at + 6)?
-    let method = get_u16le(data, at + 8)?
-    if (flags & 0xD780) != 0 { return .None }
-    match method {
+/// A local file header. Like Binwalk, does not check its magic bytes.
+priv fn zip_header(data: [u8], at: u64) -> Option<ZipHeader> {
+    let h = bytes_at(data, at, 30)?
+    if (u16le(h, 6) & 0xD780) != 0 { return .None }
+    match u16le(h, 8) {
         0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 9 | 10 | 12 | 14 | 18 | 19 | 20 |
         93 | 94 | 95 | 96 | 97 | 98 | 99 => {},
         _ => return .None,
     }
-    let compressed_size = get_u32le(data, at + 18)?
-    let uncompressed_size = get_u32le(data, at + 22)?
-    let name_len = get_u16le(data, at + 26)?
-    let extra_len = get_u16le(data, at + 28)?
-    let data_size = if compressed_size > 0 { compressed_size } else { uncompressed_size }
-    .Some(ZipHeader {
-        total_size: 30 + name_len + extra_len + data_size,
-        version_major: version / 10,
-        version_minor: version % 10,
-    })
+    let data_size = if u32le(h, 18) > 0 { u32le(h, 18) } else { u32le(h, 22) }
+    .Some(ZipHeader { version: u16le(h, 4), size: 30 + u16le(h, 26) + u16le(h, 28) + data_size })
 }
 
-priv fn zip_entry_size(data: [u8], at: u64) -> Option<u64> {
-    .Some(zip_parse_header(data, at)?.total_size)
-}
-
-/// The first usable end-of-central-directory record at or after `from`.
-/// The zero words in the pattern are the disk numbers, as upstream's.
+/// The first usable end-of-central-directory record at or after `from`: one that is for as
+/// many files on this disk as in total. The zero words in the pattern are the disk numbers.
 priv fn zip_find_end(input: std.ReadMap, from_start: u64) -> Option<u64> {
-    let data = input.view_of()
     let from = from_start
     while find_input(input, from, b"PK\x05\x06\x00\x00\x00\x00") is .Some(at) {
-        if !has_bytes(data, at, 22) { return .None }
-        let entries = get_u16le(data, at + 8)?
-        let total = get_u16le(data, at + 10)?
-        if entries == total && total > 0 { return .Some(at) }
+        let h = bytes_at(input.view_of(), at, 22)?
+        if u16le(h, 8) == u16le(h, 10) && u16le(h, 10) > 0 { return .Some(at) }
         from = at + 1
     }
     .None
 }
 
-/// End offset and file count of the first usable end-of-central-directory
-/// record at or after `from`, for extractors that carve the archive.
+/// Where the archive with the end record at `at` ends, and how many files it has.
+priv fn zip_end_info(data: [u8], at: u64) -> Option<(u64, u64)> {
+    let h = bytes_at(data, at, 22)?
+    .Some((at + 22 + u16le(h, 20), u16le(h, 10)))
+}
+
+/// The same for the first usable end record at or after `from`, for extractors that carve
+/// the archive.
 pub fn zip_eocd_info(input: std.ReadMap, from: u64) -> Option<(u64, u64)> {
-    let at = zip_find_end(input, from)?
+    zip_end_info(input.view_of(), zip_find_end(input, from)?)
+}
+
+/// Where the first header that is not valid is, in the chain from the entry at `off` on.
+priv fn zip_chain_end(input: std.ReadMap, off: u64, mut rejected: DeadChain) -> Option<u64> {
     let data = input.view_of()
-    let file_count = get_u16le(data, at + 10)?
-    let comment_length = get_u16le(data, at + 20)?
-    .Some((at + 22 + comment_length, file_count))
+    if (on_dead_chain(mut rejected, off) { at => .Some(zip_header(data, at)?.size) }) { return .None }
+    let at = off
+    let mark = off
+    while zip_header(data, at) is .Some(entry) {
+        at = at + entry.size
+        release_behind(input, mut mark, at)
+    }
+    if at < data.len() { return .Some(at) }
+    rejected = DeadChain { next: off }
+    .None
 }
 
 /// The description starts with `base`. Dahua ZIPs have another; they are ZIP archives whose
 /// first local header says "DH\x03\x04".
 pub fn sig_zip_parse(input: std.ReadMap, off: u64, base: str, mut end: NextFound, mut rejected: DeadChain) -> Option<Found> {
     let data = input.view_of()
-    let header = zip_parse_header(data, off)?
-    let eocd = match (find_next(mut end, off) { from => zip_find_end(input, from) }) {
-        .Some(eocd) => eocd,
-        .None => {
-            let available_data = data.len()
-            let previous: Option<u64> = .None
-            let next = off.wrapping_add(header.total_size)
-            let result_size = 0u64
-            let mark = off
-            let done = false
-            if (on_dead_chain(mut rejected, off) { at => zip_entry_size(data, at) }) { return .None }
-            while !done && next < available_data && (previous is .None || (previous ?? 0) < next) {
-                match zip_parse_header(data, next) {
-                    .Some(entry) => {
-                        previous = .Some(next)
-                        next = next.wrapping_add(entry.total_size)
-                        release_behind(input, mut mark, next)
-                    }
-                    .None => {
-                        result_size = next - off
-                        done = true
-                    }
-                }
-            }
-            if result_size > 0 {
-                return .Some(Found {
-                    size: result_size,
-                    description: "${base}, version: ${header.version_major}.${header.version_minor}, missing end-of-central-directory header, total size: ${result_size} bytes",
-                    confidence: CONF_HIGH,
-                })
-            }
-            rejected = DeadChain { next: off }
-            return .None
+    let version = zip_header(data, off)?.version
+    let (stop, note) = match (find_next(mut end, off) { from => zip_find_end(input, from) }) {
+        .Some(at) => {
+            let (stop, file_count) = zip_end_info(data, at)?
+            (stop, "file count: ${file_count}")
         }
+        .None => (zip_chain_end(input, off, mut rejected)?, "missing end-of-central-directory header"),
     }
-    let file_count = get_u16le(data, eocd + 10)?
-    let comment_length = get_u16le(data, eocd + 20)?
-    let size = eocd + 22 + comment_length - off
     .Some(Found {
-        size: size,
-        description: "${base}, version: ${header.version_major}.${header.version_minor}, file count: ${file_count}, total size: ${size} bytes",
+        size: stop - off,
+        description: "${base}, version: ${version / 10}.${version % 10}, ${note}, total size: ${stop - off} bytes",
         confidence: CONF_HIGH,
     })
 }

@@ -1,20 +1,12 @@
-/// SHRS encrypted firmware: port of binwalk signatures/shrs.rs
-/// (+ structures/shrs.rs).
-///
-/// A big-endian header gives the encrypted data size at offset 8 and a 16-byte
-/// IV at offset 12; the encrypted data starts at 0x6DC. The parser does not
-/// check that the data is present. Confidence is MEDIUM at offset 0, LOW elsewhere.
+/// SHRS encrypted firmware. The size is not compared with that of the file here; the scan does.
 namespace bloodwalk
 
 pub fn sig_shrs_parse(data: [u8], off: u64) -> Option<Found> {
-    if off > data.len() || !has_bytes(data, off, 28) { return .None }
-    let data_size = get_u32be(data, off + 8)?
-    let iv = [0u8; 16]
-    for i in 0..16 { iv[i] = data[off + 12 + i] }
-    let size = 0x6DC + data_size
+    let h = bytes_at(data, off, 28)?
+    let data_size = u32be(h, 8)
     .Some(Found {
-        size: size,
-        description: "SHRS encrypted firmware, header size: 1756 bytes, encrypted data size: ${data_size} bytes, IV: ${std.enc.hex_str(iv)}",
-        confidence: if off == 0 { CONF_MED } else { CONF_LOW },
+        size: 0x6DC + data_size,
+        description: "SHRS encrypted firmware, header size: 1756 bytes, encrypted data size: ${data_size} bytes, IV: ${std.enc.hex_str(h[12..28])}",
+        confidence: conf_at(off),
     })
 }

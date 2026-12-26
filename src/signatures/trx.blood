@@ -1,45 +1,30 @@
-/// TRX: port of binwalk signatures/trx.rs (+ structures/trx.rs and
-/// extractors/trx.rs partition dry-run / CRC validation).
-///
-/// Requires the 32-byte fixed header and the HDR0 magic; partition offsets 1-3
-/// must be <= total_size (partition 4 is only collected for version 2).
-/// Checksum is Binwalk's trx_crc32: complemented CRC-32 of bytes 12..total_size.
+/// TRX firmware image, version 1 or 2. Its checksum is a CRC-32 without the final inversion.
 namespace bloodwalk
 
 pub fn sig_trx_parse(input: std.ReadMap, off: u64) -> Option<Found> {
     let data = input.view_of()
-    // Fixed header: magic(4) total_size(4) crc32(4) flags(2) version(2)
-    // partition offsets 1..4 (4 each) = 32 bytes.
-    if !has_bytes(data, off, 32) { return .None }
+    let h = bytes_at(data, off, 32)?
+    let size = u32le(h, 4)
+    let version = u16le(h, 14)
+    if size <= 32 || (version != 1 && version != 2) { return .None }
 
-    let total_size = get_u32le(data, off + 4)?
-    let checksum = get_u32le(data, off + 8)?
-    let version = get_u16le(data, off + 14)?
-    // Sanity checks in the same order as parse_trx_header.
-    for i in 0u64..3 { if get_u32le(data, off + 16 + i * 4)? > total_size { return .None } }
-    if total_size <= 32 { return .None }
-    if version != 1 && version != 2 { return .None }
+    // Where each partition starts, or 0. Binwalk does not check the fourth.
+    let places: u64 = if version == 2 { 4 } else { 3 }
+    let starts = [u32le(h, 16 + i * 4) for i in 0..places]
+    if starts.view_of()[..3].any({ start => start > size }) { return .None }
+    let checksum = u32le(h, 8) ^ 0xFFFFFFFF
+    if !has_bytes(data, off, size) || crc32_input(input, off + 12, size - 12) != checksum { return .None }
 
-    let header_size: u64 = if version == 2 { 32 } else { 28 }
-
-    // Extractor dry-run: data from offset 12 through total_size must fit and
-    // match trx_crc32 (CRC32 complemented, as in Binwalk).
-    if total_size > data.len() - off { return .None }
-    let crc_value = crc32_input(input, off + 12, total_size - 12) ^ 0xFFFFFFFF
-    if crc_value != checksum { return .None }
-
-    let starts = [get_u32le(data, off + 16 + i * 4)? for i in 0u64..(if version == 2 { 4 } else { 3 })]
     starts.retain({ start => start != 0 })
     // Each partition ends where the next one starts. That can be before it, and saving it fails.
     let parts = [Part {
         name: "partition_${i}.bin",
         offset: off + starts[i],
-        size: (if i + 1 < starts.len() { starts[i + 1] } else { total_size }).wrapping_sub(starts[i]),
+        size: (if i + 1 < starts.len() { starts[i + 1] } else { size }).wrapping_sub(starts[i]),
     } for i in 0..starts.len()]
-
     .Some(Found {
-        size: total_size,
-        description: "TRX firmware image, version ${version}, partition count: ${parts.len()}, header size: ${header_size} bytes, total size: ${total_size} bytes",
+        size: size,
+        description: "TRX firmware image, version ${version}, partition count: ${parts.len()}, header size: ${16 + places * 4} bytes, total size: ${size} bytes",
         confidence: CONF_HIGH,
         parts: move parts,
     })

@@ -1,14 +1,11 @@
-/// RIFF container: port of binwalk signatures/riff.rs (+ structures/riff.rs,
-/// extractors/riff.rs). The type is bytes 8..12, trimmed as Unicode text; only
-/// the "RIFF" magic is checked, so any RIFF kind is accepted. Size is the
-/// header's 32-bit size field plus 8 and is not bounds-checked here.
+/// RIFF, of any type. The size is not compared with that of the file here; the scan does.
 namespace bloodwalk
 
 /// The trimmed type string, or None if the header is short or
 /// the type bytes are not UTF-8.
-priv fn riff_chunk_type(data: [u8], off: u64) -> Option<str> {
-    if !has_bytes(data, off, 12) { return .None }
-    let chunk_type = try { trim_unicode(std.text.from_utf8_slice(data[off + 8..off + 12])?) } catch {
+pub fn riff_chunk_type(data: [u8], off: u64) -> Option<str> {
+    let h = bytes_at(data, off, 12)?
+    let chunk_type = try { trim_unicode(std.text.from_utf8_slice(h[8..])?) } catch {
         std.Malformed { .. } => return .None,
     }
     .Some(chunk_type)
@@ -16,8 +13,7 @@ priv fn riff_chunk_type(data: [u8], off: u64) -> Option<str> {
 
 pub fn sig_riff_parse(data: [u8], off: u64) -> Option<Found> {
     let chunk_type = riff_chunk_type(data, off)?
-    let file_size = get_u32le(data, off + 4)?
-    let total_size = file_size + 8
+    let total_size = get_u32le(data, off + 4)? + 8
     .Some(Found {
         size: total_size,
         description: "RIFF image, encoding type: ${chunk_type}, total size: ${total_size} bytes",

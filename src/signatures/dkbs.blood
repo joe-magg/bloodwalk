@@ -5,23 +5,18 @@ namespace bloodwalk
 priv const DKBS_HEADER_SIZE: u64 = 0xA0
 
 pub fn sig_dkbs_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, DKBS_HEADER_SIZE) { return .None }
-    let board_id = cstring(data, off, 0x20)
-    let version = cstring(data, off + 0x28, 0x20)
-    let boot_device = cstring(data, off + 0x70, 0x20)
+    let h = bytes_at(data, off, DKBS_HEADER_SIZE)?
+    let board_id = cstring(h, 0, 0x20)
+    let version = cstring(h, 0x28, 0x20)
+    let boot_device = cstring(h, 0x70, 0x20)
     if board_id.len() == 0 || version.len() == 0 || boot_device.len() == 0 { return .None }
 
-    let big = get_u32be(data, off + 0x68)?
-    let big_endian = (big & 0xFF000000) == 0
-    let data_size = if big_endian { big } else { get_u32le(data, off + 0x68)? }
-    let endianness = if big_endian { "big" } else { "little" }
-    if data_size == 0 { return .None }
-    let available = data.len() - off
-    if available < DKBS_HEADER_SIZE + data_size { return .None }
-
+    let endian: Endian = if (u32be(h, 0x68) & 0xFF000000) == 0 { .Big } else { .Little }
+    let data_size = endian.u32(h, 0x68)
+    if data_size == 0 || !has_bytes(data, off, DKBS_HEADER_SIZE + data_size) { return .None }
     .Some(Found {
         size: DKBS_HEADER_SIZE,
-        description: "DKBS firmware header, board ID: ${board_id}, firmware version: ${version}, boot device: ${boot_device}, endianness: ${endianness}, header size: 160 bytes, data size: ${data_size}",
+        description: "DKBS firmware header, board ID: ${board_id}, firmware version: ${version}, boot device: ${boot_device}, endianness: ${endian}, header size: 160 bytes, data size: ${data_size}",
         confidence: if off == 0 { CONF_HIGH } else { CONF_MED },
     })
 }

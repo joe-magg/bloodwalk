@@ -1,88 +1,59 @@
-/// Android sparse image: validates the header and walks the chunk headers as
-/// the internal extractor does, including the output-size cap and every
-/// chunk's payload size. The reported size is the walked chunk span.
+/// Android sparse image: a header, then chunks that say what to write.
 namespace bloodwalk
 
-priv const ANDROID_SPARSE_HEADER_SIZE: u64 = 28
-priv const ANDROID_SPARSE_CHUNK_HEADER_SIZE: u64 = 12
-priv const ANDROID_SPARSE_CHUNK_TYPE_RAW: u64 = 0xCAC1
-priv const ANDROID_SPARSE_CHUNK_TYPE_FILL: u64 = 0xCAC2
-priv const ANDROID_SPARSE_CHUNK_TYPE_DONT_CARE: u64 = 0xCAC3
-priv const ANDROID_SPARSE_CHUNK_TYPE_CRC: u64 = 0xCAC4
-priv const ANDROID_SPARSE_MAX_UNSPARSED: u64 = 17179869184
+/// Images that would be larger than 16 GiB are rejected.
+priv const ANDROID_SPARSE_MAX_OUTPUT: u64 = 17179869184
+
+@derive(Copy)
+pub enum SparseKind { Raw, Fill, DontCare, Crc }
+
+@derive(Copy)
+pub struct SparseChunk {
+    kind: SparseKind
+    /// How many blocks to write, and their size.
+    blocks: u64
+    block_size: u64
+    /// Position and size of its data, which can be missing.
+    at: u64
+    size: u64
+}
+
+/// Pass every chunk of the image at `off` to `chunk`, until it returns false. Returns the
+/// image's size if all chunks were valid.
+pub fn android_sparse_chunks(data: [u8], off: u64, chunk: |SparseChunk| -> bool from { chunk }) -> Option<u64> {
+    let h = bytes_at(data, off, 28)?
+    // Version 1.0, with headers of the usual size.
+    if u16le(h, 4) != 1 || u16le(h, 6) != 0 || u16le(h, 8) != 28 || u16le(h, 10) != 12 { return .None }
+    let block_size = u32le(h, 12)
+    let blocks_left = u32le(h, 16)
+    if block_size % 4 != 0 || block_size * blocks_left > ANDROID_SPARSE_MAX_OUTPUT { return .None }
+
+    let at = off + 28
+    let count = 0u64
+    while bytes_at(data, at, 12) is .Some(c) {
+        let blocks = u32le(c, 4)
+        let (kind, size): (SparseKind, u64) = match u16le(c, 0) {
+            0xCAC1 => (.Raw, blocks * block_size),
+            0xCAC2 => (.Fill, 4),
+            0xCAC3 => (.DontCare, 0),
+            0xCAC4 => (.Crc, 4),
+            _ => break,
+        }
+        if !is_zero(c[2..4]) || u32le(c, 8) != 12 + size || blocks > blocks_left { break }
+        if !chunk(SparseChunk { kind, blocks, block_size, at: at + 12, size }) { break }
+        blocks_left = blocks_left - blocks
+        count = count + 1
+        at = at + 12 + size
+    }
+    if count == u32le(h, 20) { .Some(at - off) } else { .None }
+}
 
 pub fn sig_android_sparse_parse(data: [u8], off: u64) -> Option<Found> {
-    // parse_android_sparse_header: 28-byte fixed header.
-    if !has_bytes(data, off, ANDROID_SPARSE_HEADER_SIZE) { return .None }
-    let major_version = get_u16le(data, off + 4)?
-    let minor_version = get_u16le(data, off + 6)?
-    let header_size = get_u16le(data, off + 8)?
-    let chunk_header_size = get_u16le(data, off + 10)?
-    let block_size = get_u32le(data, off + 12)?
-    let block_count = get_u32le(data, off + 16)?
-    let chunk_count = get_u32le(data, off + 20)?
-
-    if major_version != 1 || minor_version != 0 { return .None }
-    if header_size != ANDROID_SPARSE_HEADER_SIZE || chunk_header_size != ANDROID_SPARSE_CHUNK_HEADER_SIZE { return .None }
-    if block_size % 4 != 0 { return .None }
-    // Refuse unsparsed images above 16 GiB (block_size and block_count are u32).
-    if block_size > 0 && block_count > ANDROID_SPARSE_MAX_UNSPARSED / block_size { return .None }
-
-    // extract_android_sparse dry-run: parses chunk headers and checks totals.
-    let available_data = data.len()
-    let processed_chunk_count = 0u64
-    let blocks_written = 0u64
-    let have_last = false
-    let last_chunk_offset = 0u64
-    let next_chunk_offset = off + ANDROID_SPARSE_HEADER_SIZE
-
-    loop {
-        // Rust is_offset_safe: previous < next and next < available_data.
-        if have_last && last_chunk_offset >= next_chunk_offset { break }
-        if next_chunk_offset >= available_data { break }
-
-        // parse_android_sparse_chunk_header: needs 12 bytes at next_chunk_offset.
-        if !has_bytes(data, next_chunk_offset, ANDROID_SPARSE_CHUNK_HEADER_SIZE) { break }
-        let chunk_type = get_u16le(data, next_chunk_offset)?
-        let reserved = get_u16le(data, next_chunk_offset + 2)?
-        let chunk_blocks = get_u32le(data, next_chunk_offset + 4)?
-        let chunk_total_size = get_u32le(data, next_chunk_offset + 8)?
-
-        if reserved != 0 || chunk_total_size < ANDROID_SPARSE_CHUNK_HEADER_SIZE { break }
-        let chunk_data_size = chunk_total_size - ANDROID_SPARSE_CHUNK_HEADER_SIZE
-        if chunk_type == ANDROID_SPARSE_CHUNK_TYPE_FILL {
-            if chunk_data_size != 4 { break }
-        } else if chunk_type == ANDROID_SPARSE_CHUNK_TYPE_DONT_CARE {
-            if chunk_data_size != 0 { break }
-        } else if chunk_type == ANDROID_SPARSE_CHUNK_TYPE_CRC {
-            if chunk_data_size != 4 { break }
-        } else if chunk_type != ANDROID_SPARSE_CHUNK_TYPE_RAW {
-            break
-        }
-
-        if chunk_blocks > block_count || blocks_written > block_count - chunk_blocks { break }
-        blocks_written = blocks_written + chunk_blocks
-        if chunk_type == ANDROID_SPARSE_CHUNK_TYPE_RAW {
-            if block_size == 0 {
-                if chunk_data_size != 0 { break }
-            } else {
-                if chunk_blocks > 18446744073709551615 / block_size { break }
-                if chunk_blocks * block_size != chunk_data_size { break }
-            }
-        }
-
-        processed_chunk_count = processed_chunk_count + 1
-        have_last = true
-        last_chunk_offset = next_chunk_offset
-        next_chunk_offset = next_chunk_offset + chunk_total_size
-    }
-
-    if processed_chunk_count != chunk_count { return .None }
-
-    let total_size = next_chunk_offset - off
+    let size = android_sparse_chunks(data, off, { _ => true })?
+    let h = bytes_at(data, off, 28)?
     .Some(Found {
-        size: total_size,
-        description: "Android sparse image, version ${major_version}.${minor_version}, header size: ${header_size}, block size: ${block_size}, chunk count: ${chunk_count}, total size: ${total_size} bytes",
+        size: size,
+        description: "Android sparse image, version 1.0, header size: 28, block size: ${u32le(h, 12)}, chunk count: ${u32le(h, 20)}, total size: ${size} bytes",
         confidence: CONF_HIGH,
     })
 }

@@ -1,27 +1,21 @@
-/// 7z: port of binwalk signatures/sevenzip.rs (+ structures/sevenzip.rs).
-///
-/// A 32-byte little-endian start header locates the "next header" at the end of
-/// the archive; both are protected by a CRC. Positions wrap as in upstream's
-/// release build, so a hostile size can be larger than the file: the scanner
-/// checks that.
+/// 7-zip archive. A start header locates the "next header" at its end; both have a checksum.
+/// Positions wrap as in Binwalk's release build, so a hostile size can be larger than the file:
+/// the scan checks that.
 namespace bloodwalk
 
 pub fn sig_7z_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 32) { return .None }
-    let header_crc = get_u32le(data, off + 8)?
-    let next_header_offset = get_u64le(data, off + 12)?
-    let next_header_size = get_u64le(data, off + 20)?
-    let next_header_crc = get_u32le(data, off + 28)?
-    if crc32(data, off + 12, 20) != header_crc { return .None }
-
+    let h = bytes_at(data, off, 32)?
+    if crc32(h, 12, 20) != u32le(h, 8) { return .None }
+    let next_header_offset = u64le(h, 12)
+    let next_header_size = u64le(h, 20)
     let next_header = (off + 32).wrapping_add(next_header_offset)
     if !has_bytes(data, next_header, next_header_size) { return .None }
-    if crc32(data, next_header, next_header_size) != next_header_crc { return .None }
+    if crc32(data, next_header, next_header_size) != u32le(h, 28) { return .None }
 
     let size = next_header_offset.wrapping_add(32).wrapping_add(next_header_size)
     .Some(Found {
         size: size,
-        description: "7-zip archive data, version ${data[off + 6]}.${data[off + 7]}, total size: ${size} bytes",
+        description: "7-zip archive data, version ${h[6]}.${h[7]}, total size: ${size} bytes",
         confidence: CONF_HIGH,
     })
 }

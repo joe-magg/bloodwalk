@@ -1,47 +1,35 @@
-/// lzop: port of binwalk signatures/lzop.rs (+ structures/lzop.rs). A big-endian
-/// file header, at least two data blocks, and a zero word.
+/// LZO compressed data, as lzop writes it: a file header, at least two blocks, and a zero word.
 namespace bloodwalk
 
 priv fn lzop_header_size(data: [u8], off: u64) -> Option<u64> {
-    if !has_bytes(data, off, 21) { return .None }
-    let version = get_u16be(data, off + 9)?
-    let version_needed = get_u16be(data, off + 13)?
-    let method = data[off + 15]
-    let flags = get_u32be(data, off + 17)?
-    if method < 1 || method > 3 { return .None }
-    if version > 0x1040 || version < version_needed { return .None }
-
+    let h = bytes_at(data, off, 21)?
+    let version = u16be(h, 9)
+    if h[15] < 1 || h[15] > 3 || version > 0x1040 || version < u16be(h, 13) { return .None }
     // An optional filter field, then mode, mtime and GMT offset.
-    let name_length_at = 21 + if (flags & 0x800) != 0 { 4 } else { 0 } + 12
-    let name_length = get_u8(data, off + name_length_at)?
-    let header_size = name_length_at + 1 + name_length.to_u64() + 4
-    if !has_bytes(data, off, header_size) { return .None }
-    .Some(header_size)
+    let name_length_at = 21 + if (u32be(h, 17) & 0x800) != 0 { 4 } else { 0 } + 12
+    let name_length = get_u8(data, off + name_length_at)?.to_u64()
+    .Some(name_length_at + 1 + name_length + 4)
 }
 
-/// Size of the block at `at`. Upstream never accounts for the checksum of the
+/// Size of the block at `at`. Binwalk never accounts for the checksum of the
 /// compressed data that may follow a block header: it tests for both of two
 /// mutually exclusive flags with one `&`, which is always 0.
 priv fn lzop_block_size(data: [u8], at: u64) -> Option<u64> {
-    let uncompressed_size = get_u32be(data, at)?
-    let compressed_size = get_u32be(data, at + 4)?
-    let checksum = get_u32be(data, at + 8)?
-    if uncompressed_size == 0 || uncompressed_size > 0x4000000 { return .None }
-    if compressed_size == 0 || checksum == 0 { return .None }
+    let h = bytes_at(data, at, 12)?
+    let uncompressed_size = u32be(h, 0)
+    let compressed_size = u32be(h, 4)
+    if uncompressed_size == 0 || uncompressed_size > 0x4000000 || compressed_size == 0 || is_zero(h[8..12]) { return .None }
     .Some(12 + compressed_size)
 }
 
 pub fn sig_lzop_parse(data: [u8], off: u64) -> Option<Found> {
-    let header_size = lzop_header_size(data, off)?
-    let at = off + header_size
+    let at = off + lzop_header_size(data, off)?
     let block_count = 0u64
     while lzop_block_size(data, at) is .Some(block_size) {
         at = at + block_size
         block_count = block_count + 1
     }
-    if block_count < 2 { return .None }
-    if get_u32be(data, at)? != 0 { return .None }
-
+    if block_count < 2 || get_u32be(data, at)? != 0 { return .None }
     let size = at + 4 - off
     .Some(Found {
         size: size,

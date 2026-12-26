@@ -1,114 +1,43 @@
-/// GIF: port of binwalk signatures/gif.rs, structures/gif.rs and the
-/// validation path of extractors/gif.rs (extract_gif_image dry-run).
-/// Validates the logical screen descriptor and optional global color table,
-/// walks image descriptors/extensions/sub-blocks to the trailer (0x3B) to
-/// compute total size, and reports
-/// "GIF image, <W>x<H> pixels, total size: <N> bytes" with high confidence.
+/// GIF: walks the blocks up to the one that ends the image.
 namespace bloodwalk
 
-/// Port of parse_gif_flags: returns the actual color table size in bytes.
-priv fn gif_color_table_size(flags: u64) -> u64 {
-    if (flags & 0x80) == 0 { return 0 }
-    3 * (1 << ((flags & 0x7) + 1))
-}
+/// Size of the color table that a byte of flags announces.
+priv fn gif_color_table(flags: u8) -> u64 { if flags < 0x80 { 0 } else { 6 << (flags & 7).to_u64() } }
 
-/// Port of common::is_offset_safe for our local (available, next, prev) state.
-priv fn gif_offset_safe(available: u64, next_offset: u64, has_prev: bool, prev: u64) -> bool {
-    if has_prev && prev >= next_offset { return false }
-    if next_offset >= available { return false }
-    true
-}
-
-/// Port of parse_gif_header; returns (image_width, image_height, header_size).
-priv fn gif_parse_header(data: [u8], base: u64) -> Option<(u64, u64, u64)> {
-    if !has_bytes(data, base, 13) { return .None }
-    let width = get_u16le(data, base + 6)?
-    let height = get_u16le(data, base + 8)?
-    let flags = data[base + 10].to_u64()
-    let header_size = 13 + gif_color_table_size(flags)
-    .Some((width, height, header_size))
-}
-
-/// Port of parse_gif_sub_blocks: returns total sub-block size including the
-/// terminating zero-length block byte.
-priv fn gif_parse_sub_blocks(data: [u8], base: u64) -> Option<u64> {
-    if base > data.len() { return .None }
-    let available = data.len() - base
-    let next_offset = 0u64
-    let prev = 0u64
-    let has_prev = false
+/// Where the sub-blocks at `from` end. Each begins with its size, and the last is empty.
+priv fn gif_sub_blocks_end(data: [u8], from: u64) -> Option<u64> {
+    let at = from
     loop {
-        if !gif_offset_safe(available, next_offset, has_prev, prev) { return .None }
-        let sub_block_size = data[base + next_offset].to_u64()
-        if sub_block_size == 0 {
-            return .Some(next_offset + 1)
-        }
-        prev = next_offset
-        has_prev = true
-        next_offset = next_offset + sub_block_size + 1
-    }
-}
-
-/// Port of parse_gif_image_descriptor.
-priv fn gif_parse_image_descriptor(data: [u8], base: u64) -> Option<u64> {
-    if !has_bytes(data, base, 10) { return .None }
-    let flags = data[base + 9].to_u64()
-    let color_table_size = gif_color_table_size(flags)
-    let total_size = 10 + color_table_size + 1
-    if total_size > data.len() - base { return .None }
-    let sub_size = gif_parse_sub_blocks(data, base + total_size)?
-    .Some(total_size + sub_size)
-}
-
-/// Port of parse_gif_extension.
-priv fn gif_parse_extension(data: [u8], base: u64) -> Option<u64> {
-    if !has_bytes(data, base, 3) { return .None }
-    let extension_type = data[base + 1].to_u64()
-    let sub_block_offset = data[base + 2].to_u64()
-    let sub_blocks_offset = if extension_type == 0xff || extension_type == 1 {
-        2 + sub_block_offset + 1
-    } else {
-        2
-    }
-    if sub_blocks_offset > data.len() - base { return .None }
-    let sub_size = gif_parse_sub_blocks(data, base + sub_blocks_offset)?
-    .Some(sub_blocks_offset + sub_size)
-}
-
-/// Port of extractors/gif.rs get_gif_data_size: walks blocks until trailer.
-priv fn gif_data_size(data: [u8], base: u64) -> Option<u64> {
-    if base > data.len() { return .None }
-    let available = data.len() - base
-    let next_offset = 0u64
-    let prev = 0u64
-    let has_prev = false
-    loop {
-        if !gif_offset_safe(available, next_offset, has_prev, prev) { return .None }
-        let block_type = data[base + next_offset]
-        let block_size = match block_type {
-            0x2c => gif_parse_image_descriptor(data, base + next_offset),
-            0x21 => gif_parse_extension(data, base + next_offset),
-            0x3b => return .Some(next_offset + 1),
-            _ => return .None,
-        }
-        let sz = block_size?
-        prev = next_offset
-        has_prev = true
-        next_offset = next_offset + sz
+        let size = get_u8(data, at)?.to_u64()
+        at = at + 1 + size
+        if size == 0 { return .Some(at) }
     }
 }
 
 pub fn sig_gif_parse(data: [u8], off: u64) -> Option<Found> {
-    let (image_width, image_height, header_size) = gif_parse_header(data, off)?
-    if !has_bytes(data, off, header_size) { return .None }
-
-    let gif_data_payload_size = gif_data_size(data, off + header_size)?
-    let total_size = header_size + gif_data_payload_size
+    let h = bytes_at(data, off, 13)?
+    let at = off + 13 + gif_color_table(h[10])
+    loop {
+        let sub_blocks = match get_u8(data, at)? {
+            0x3B => break,
+            // An image: a descriptor, a color table and one more byte come first.
+            0x2C => at + 10 + gif_color_table(get_u8(data, at + 9)?) + 1,
+            // An extension. If it is text or for an application, the first sub-block has a
+            // fixed meaning, and more follow even if it is empty.
+            0x21 => {
+                let e = bytes_at(data, at, 3)?
+                at + 2 + if e[1] == 0xFF || e[1] == 1 { 1 + e[2].to_u64() } else { 0 }
+            }
+            _ => return .None,
+        }
+        at = gif_sub_blocks_end(data, sub_blocks)?
+    }
+    let size = at + 1 - off
     .Some(Found {
-        size: total_size,
-        description: "GIF image, ${image_width}x${image_height} pixels, total size: ${total_size} bytes",
+        size: size,
+        description: "GIF image, ${u16le(h, 6)}x${u16le(h, 8)} pixels, total size: ${size} bytes",
         confidence: CONF_HIGH,
-        parts: [Part { name: "image.gif", offset: off, size: total_size }],
+        parts: [Part { name: "image.gif", offset: off, size }],
         declined: off == 0,
     })
 }

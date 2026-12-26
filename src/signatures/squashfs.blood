@@ -1,82 +1,43 @@
-/// SquashFS: parses the superblock of versions 1 to 4 in either byte order.
-/// Versions 1 and 2 carry their usable sizes and table offsets in the `*_2`
-/// fields, ahead of the v3 layout fields. The reported size is the image size.
+/// SquashFS, versions 1 to 4 in either byte order. The size is that of the image.
 namespace bloodwalk
 
-priv fn u16_at(data: [u8], off: u64, little: bool) -> Option<u64> {
-    if little { get_u16le(data, off) } else { get_u16be(data, off) }
-}
-
-priv fn u32_at(data: [u8], off: u64, little: bool) -> Option<u64> {
-    if little { get_u32le(data, off) } else { get_u32be(data, off) }
-}
-
-priv fn u64_at(data: [u8], off: u64, little: bool) -> Option<u64> {
-    if little { get_u64le(data, off) } else { get_u64be(data, off) }
-}
-
-/// floor(log2(x)) for x >= 1, matching Rust's usize::ilog2().
-priv fn ilog2_u64(x: u64) -> u64 {
-    let v = x
-    let n = 0u64
-    while v > 1 {
-        v = v / 2
-        n = n + 1
-    }
-    n
-}
-
-/// Where a superblock has its fields, which depends on the version. All versions
-/// have the inode count at 4 and the major and minor version at 28 and 30.
-@derive(Copy)
-priv struct SquashfsLayout {
-    header_size: u64
-    /// The size of an entry of the UID table.
-    uid_size: u64
-    modified: u64
-    block_size: u64
-    block_log: u64
-    image_size: u64
-    uid_table: u64
-}
-
-priv const SQUASHFS_V4: SquashfsLayout = SquashfsLayout { header_size: 56, uid_size: 8, modified: 8, block_size: 12, block_log: 22, image_size: 40, uid_table: 48 }
-priv const SQUASHFS_V3: SquashfsLayout = SquashfsLayout { header_size: 119, uid_size: 4, modified: 39, block_size: 51, block_log: 34, image_size: 63, uid_table: 71 }
-priv const SQUASHFS_COMPRESSION: [str; 7] = ["unknown", "gzip", "lzma", "lzo", "xz", "lz4", "zstd"]
+priv const SQUASHFS_COMPRESSION: [(u64, str); 7] = [
+    (0, "unknown"), (1, "gzip"), (2, "lzma"), (3, "lzo"), (4, "xz"), (5, "lz4"), (6, "zstd"),
+]
 
 pub fn sig_squashfs_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 121) { return .None }
-    let raw_version = get_u16le(data, off + 28)?
-    let little = raw_version >= 1 && raw_version <= 4
-    let version = u16_at(data, off + 28, little)?
+    let h = bytes_at(data, off, 121)?
+    // The version is in the same place in all of them, and tells the byte order.
+    let endian: Endian = if u16le(h, 28) >= 1 && u16le(h, 28) <= 4 { .Little } else { .Big }
+    let version = endian.u16(h, 28)
     if version == 0 || version > 4 { return .None }
-    let at = if version == 4 { SQUASHFS_V4 } else { SQUASHFS_V3 }
 
-    let inode_count = u32_at(data, off + 4, little)?
-    let minor_version = u16_at(data, off + 30, little)?
-    let modified = u32_at(data, off + at.modified, little)?
-    let block_size = u32_at(data, off + at.block_size, little)?
-    let block_log = u16_at(data, off + at.block_log, little)?
-    // Versions 1 and 2 use the 32-bit *_2 fields at offsets 8 and 12.
-    let image_size = if version < 3 { u32_at(data, off + 8, little)? } else { u64_at(data, off + at.image_size, little)? }
-    let uid_table = if version < 3 { u32_at(data, off + 12, little)? } else { u64_at(data, off + at.uid_table, little)? }
+    let v4 = version == 4
+    let (size, uid_table) = match version {
+        1 | 2 => (endian.u32(h, 8), endian.u32(h, 12)),
+        3 => (endian.u64(h, 63), endian.u64(h, 71)),
+        _ => (endian.u64(h, 40), endian.u64(h, 48)),
+    }
+    let block_size = endian.u32(h, if v4 { 12 } else { 51 })
+    let block_log = endian.u16(h, if v4 { 22 } else { 34 })
+    if size <= 120 || size > data.len() - off { return .None }
+    if block_size == 0 || block_log != 63 - std.u64.leading_zeros(block_size) { return .None }
     // Older versions do not say.
-    let compression = if version == 4 { u16_at(data, off + 20, little) ?? 0 } else { 0 }
+    let compression = name_of(SQUASHFS_COMPRESSION, if v4 { endian.u16(h, 20) } else { 0 })?
 
-    if image_size <= 120 || image_size > data.len() - off { return .None }
-    if block_size == 0 || block_log != ilog2_u64(block_size) { return .None }
-    if compression >= SQUASHFS_COMPRESSION.len() { return .None }
-
-    // As upstream, compared with the header's size without regard to `off`.
+    // The image can be damaged after its header, if it was compressed again for example. So
+    // the first entry of the UID table must be the position of something, or 0.
+    let header_size = if v4 { 56 } else { 119 }
+    // Binwalk compares this position in the file with the size of the header.
     let uid_at = off.wrapping_add(uid_table)
-    if uid_at <= at.header_size { return .None }
-    let first_uid = if at.uid_size == 8 { u64_at(data, uid_at, little)? } else { u32_at(data, uid_at, little)? }
-    if first_uid != 0 && (first_uid <= at.header_size || first_uid > image_size) { return .None }
+    if uid_at <= header_size { return .None }
+    let uid = if v4 { endian.u64(bytes_at(data, uid_at, 8)?, 0) } else { endian.get_u32(data, uid_at)? }
+    if uid != 0 && (uid <= header_size || uid > size) { return .None }
 
     .Some(Found {
-        size: image_size,
-        description: "SquashFS file system, ${if little { "little" } else { "big" }} endian, version: ${version}.${minor_version}, compression: ${SQUASHFS_COMPRESSION[compression]}, inode count: ${inode_count}, block size: ${block_size}, image size: ${image_size} bytes, created: ${epoch_str(modified)}",
+        size: size,
+        description: "SquashFS file system, ${endian} endian, version: ${version}.${endian.u16(h, 30)}, compression: ${compression}, inode count: ${endian.u32(h, 4)}, block size: ${block_size}, image size: ${size} bytes, created: ${epoch_str(endian.u32(h, if v4 { 8 } else { 39 }))}",
         confidence: CONF_HIGH,
-        prefer: .Some(if little { Tool.SasquatchLe } else if version == 4 { .SasquatchV4Be } else { .SasquatchBe }),
+        prefer: .Some(if endian == .Little { Tool.SasquatchLe } else if v4 { .SasquatchV4Be } else { .SasquatchBe }),
     })
 }

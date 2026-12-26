@@ -1,50 +1,30 @@
-/// UEFI PI firmware volume and UEFI capsule image: port of binwalk
-/// signatures/uefi.rs (+ structures/uefi.rs).
-///
-/// UEFI PI volume: the 24-byte header has volume_size, header_size,
-/// header_crc, reserved and revision; header_size < volume_size, reserved 0,
-/// revision 1 or 2, and the volume fits. The CRC is not verified, as in Binwalk.
-///
-/// UEFI capsule: three 16-byte GUID magics; a 28-byte header requires
-/// header_size < total_size. Binwalk's sanity check is `total_size >=
-/// available_data` is replicated faithfully.
+/// UEFI PI firmware volume and UEFI capsule image. The checksum of a volume is not verified.
 namespace bloodwalk
 
 pub fn sig_uefi_pi_volume_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 24) { return .None }
-
-    let volume_size = get_u64le(data, off)?
-    let header_size = get_u16le(data, off + 16)?
-    let header_crc = get_u16le(data, off + 18)?
-    let reserved = get_u8(data, off + 22)?
-    let revision = get_u8(data, off + 23)?
-
-    if header_size >= volume_size || reserved != 0 { return .None }
-    if revision != 1 && revision != 2 { return .None }
-    if volume_size > data.len() - off { return .None }
-
+    // Binwalk leaves out the first 16 bytes of the real header, so its fields are not what
+    // their names say.
+    let h = bytes_at(data, off, 24)?
+    let size = u64le(h, 0)
+    let header_size = u16le(h, 16)
+    let revision = h[23]
+    if header_size >= size || h[22] != 0 || (revision != 1 && revision != 2) || size > data.len() - off { return .None }
     .Some(Found {
-        size: volume_size,
-        description: "UEFI PI firmware volume, header CRC: 0x${hex_upper(header_crc)}, header size: ${header_size} bytes, total size: ${volume_size} bytes",
+        size: size,
+        description: "UEFI PI firmware volume, header CRC: 0x${hex_upper(u16le(h, 18))}, header size: ${header_size} bytes, total size: ${size} bytes",
         confidence: CONF_MED,
     })
 }
 
 pub fn sig_uefi_capsule_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 28) { return .None }
-
-    let header_size = get_u32le(data, off + 16)?
-    let total_size = get_u32le(data, off + 24)?
-    if header_size >= total_size { return .None }
-
-    // Rust: let available_data = file_data.len() - offset;
-    //       if capsule_header.total_size >= available_data { ... }
-    let available_data = data.len() - off
-    if total_size < available_data { return .None }
-
+    let h = bytes_at(data, off, 28)?
+    let header_size = u32le(h, 16)
+    let size = u32le(h, 24)
+    // As in Binwalk, which accepts only capsules at least as large as what is left of the file.
+    if header_size >= size || size < data.len() - off { return .None }
     .Some(Found {
-        size: total_size,
-        description: "UEFI capsule image, header size: ${header_size} bytes, total size: ${total_size} bytes",
+        size: size,
+        description: "UEFI capsule image, header size: ${header_size} bytes, total size: ${size} bytes",
         confidence: CONF_MED,
     })
 }

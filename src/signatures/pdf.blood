@@ -1,13 +1,13 @@
-/// PDF: port of binwalk signatures/pdf.rs. After the version digit, only
+/// PDF. After the version digit, only
 /// line ends may come before the '%' of the next comment, within 16 bytes.
 namespace bloodwalk
 
 pub fn sig_pdf_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 16) { return .None }
-    let version_minor = data[off + 7]
+    let h = bytes_at(data, off, 16)?
+    let version_minor = h[7]
     if version_minor < 0x30 || version_minor > 0x39 { return .None }
 
-    for byte in data[off + 8..off + 16] {
+    for byte in h[8..] {
         if byte == 0x0A || byte == 0x0D { continue }
         if byte != 0x25 { return .None }
         return .Some(Found {

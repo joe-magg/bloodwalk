@@ -291,7 +291,7 @@ pub fn signature(sig: Sig) -> Signature {
         },
         .WindKernel => Signature {
             description: "VxWorks WIND kernel version",
-            magics: { => [WIND_KERNEL_MAGIC.to_vec()] },
+            magics: { => [b"WIND version "] },
             always_display: true,
             parse: .Bytes(sig_wind_kernel_parse),
             extractor: .None,
@@ -456,7 +456,7 @@ pub fn parse_sig(sig: Sig, input: std.ReadMap, off: u64, piece: |[u8]| -> bool f
         .Bytes(parse) => parse(input.view_of(), off).clone(),
         .Input(parse) => parse(input, off).clone(),
         .Memo(parse) => {
-            let memo = scan_memo_new()
+            let memo = ScanMemo {}
             parse(input, off, mut memo).clone()
         }
         .Stream(stream) => match stream {

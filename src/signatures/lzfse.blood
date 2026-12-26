@@ -1,33 +1,20 @@
-/// lzfse: port of binwalk signatures/lzfse.rs (+ structures/lzfse.rs). Walks the
-/// blocks, each with a magic of its own, until the end-of-stream block.
+/// LZFSE: walks the blocks, each with a magic of its own, until the end-of-stream block.
 namespace bloodwalk
 
 /// Size of the block at `at`, header included, unless it is the last.
 priv fn lzfse_block_size(data: [u8], at: u64) -> Option<u64> {
-    if starts_with(data, at, b"bvx-") {
-        // Not compressed.
-        let raw_size = get_u32le(data, at + 4)?
-        return .Some(8 + raw_size)
-    }
-    if starts_with(data, at, b"bvxn") {
-        // LZVN.
-        let payload_size = get_u32le(data, at + 8)?
-        return .Some(12 + payload_size)
-    }
+    // Not compressed, and LZVN.
+    if starts_with(data, at, b"bvx-") { return .Some(8 + get_u32le(data, at + 4)?) }
+    if starts_with(data, at, b"bvxn") { return .Some(12 + get_u32le(data, at + 8)?) }
     if starts_with(data, at, b"bvx1") {
-        // Upstream needs only the 50 bytes before the frequency tables.
-        if !has_bytes(data, at, 50) { return .None }
-        let literal_size = get_u32le(data, at + 20)?
-        let lmd_size = get_u32le(data, at + 24)?
-        return .Some(770 + literal_size + lmd_size)
+        // Binwalk needs only the 50 bytes before the frequency tables.
+        let h = bytes_at(data, at, 50)?
+        return .Some(770 + u32le(h, 20) + u32le(h, 24))
     }
     if starts_with(data, at, b"bvx2") {
         // The same sizes, packed into 20-bit fields, and the header's own.
-        if !has_bytes(data, at, 32) { return .None }
-        let packed_1 = get_u64le(data, at + 8)?
-        let packed_2 = get_u64le(data, at + 16)?
-        let header_size = get_u32le(data, at + 24)?
-        return .Some(header_size + ((packed_1 >> 20) & 0xFFFFF) + ((packed_2 >> 40) & 0xFFFFF))
+        let h = bytes_at(data, at, 32)?
+        return .Some(u32le(h, 24) + ((u64le(h, 8) >> 20) & 0xFFFFF) + ((u64le(h, 16) >> 40) & 0xFFFFF))
     }
     .None
 }

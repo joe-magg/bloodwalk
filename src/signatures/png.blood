@@ -1,11 +1,9 @@
-/// PNG: port of binwalk signatures/png.rs (+ structures/png.rs, and the dry
-/// run of extractors/png.rs). Walks the chunks up to IEND; checksums are not
+/// PNG. Walks the chunks up to IEND; checksums are not
 /// verified, nor that the last chunk is complete. A chunk header that does not
 /// fit ends the walk.
 namespace bloodwalk
 
 pub fn sig_png_parse(data: [u8], off: u64) -> Option<Found> {
-    if off > data.len() { return .None }
     let chunk = off + 8
     // A chunk is a length, a type, that many bytes, and a CRC.
     while get_u32be(data, chunk) is .Some(length) {

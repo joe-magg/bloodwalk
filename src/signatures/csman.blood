@@ -1,21 +1,16 @@
-/// csman: port of binwalk signatures/csman.rs (+ structures/csman.rs, and the reading
-/// half of extractors/csman.rs). A header, then entries of a key, a size and a value,
-/// which can be compressed.
+/// CSman DAT file: a header, then entries of a key, a size and a value, which can be
+/// compressed.
 namespace bloodwalk
 
 priv const CSMAN_HEADER: u64 = 16
-/// Upstream's limit on what the entries may decompress to.
+/// Binwalk's limit on what the entries may decompress to.
 priv const CSMAN_MAX_OUTPUT: u64 = 104857600
 priv const CSMAN_PIECE: u64 = 131072
-
-priv fn csman_u32(data: [u8], at: u64, little: bool) -> Option<u64> {
-    if little { get_u32le(data, at) } else { get_u32be(data, at) }
-}
 
 /// Reads entries from pieces of data. `rest` is the start of an unfinished entry, so it
 /// is never longer than one entry and one piece.
 priv struct CsmanReader {
-    little: bool
+    endian: Endian
     rest: Vec<u8> = []
     entries: u64 = 0
     len: u64 = 0
@@ -31,12 +26,11 @@ priv fn csman_read(mut r: CsmanReader, piece: [u8], entry: |u64, [u8]| -> bool f
     let data = r.rest.view_of()
     let at: u64 = 0
     loop {
-        let .Some(size) = (if r.little { get_u16le(data, at + 4) } else { get_u16be(data, at + 4) }) else { break }
-        if !has_bytes(data, at + 6, size) { break }
-        let key = csman_u32(data, at, r.little) ?? 0
-        if !entry(key, data[at + 6..at + 6 + size]) { return false }
+        let .Some(h) = bytes_at(data, at, 6) else { break }
+        let .Some(value) = bytes_at(data, at + 6, r.endian.u16(h, 4)) else { break }
+        if !entry(r.endian.u32(h, 0), value) { return false }
         r.entries = r.entries + 1
-        at = at + 6 + size
+        at = at + 6 + value.len()
     }
     r.rest = data[at..].to_vec()
     true
@@ -46,16 +40,16 @@ priv fn csman_read(mut r: CsmanReader, piece: [u8], entry: |u64, [u8]| -> bool f
 /// which means that there are any, and after them four zeros and at most one more byte.
 pub fn csman_entries(input: std.ReadMap, off: u64, entry: |u64, [u8]| -> bool from { entry }) -> Option<u64> {
     let data = input.view_of()
-    if !has_bytes(data, off, CSMAN_HEADER) { return .None }
-    let little = starts_with(data, off, b"CS")
-    let size = csman_u32(data, off + 4, little)?
+    let h = bytes_at(data, off, CSMAN_HEADER)?
+    let endian: Endian = if h[0] == 'C' { .Little } else { .Big }
+    let size = endian.u32(h, 4)
     let start = off + CSMAN_HEADER
     if !has_bytes(data, start, size) { return .None }
     let end = start + size
-    let r = CsmanReader { little: little, limited: size != csman_u32(data, off + 12, little)? }
+    let r = CsmanReader { endian, limited: size != endian.u32(h, 12) }
     if r.limited {
         // Two bytes of zlib header, of which one is checked, and no checksum.
-        if size < 2 || get_u8(data, start) != .Some(0x78) { return .None }
+        if size < 2 || data[start] != 0x78 { return .None }
         deflate_range(input, start + 2, end, true) { p => csman_read(mut r, p, entry) }?
     } else {
         let at = start

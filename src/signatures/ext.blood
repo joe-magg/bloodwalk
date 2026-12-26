@@ -1,48 +1,22 @@
 /// EXT filesystem: the superblock is 1024 bytes in, and must be there in full.
-/// 
+///
 /// The description labels are shifted relative to the fields, as in Binwalk:
 /// "block count" has free_blocks_count, "free blocks" reserved_blocks_count.
 namespace bloodwalk
 
-priv const EXT_SUPERBLOCK_OFFSET: u64 = 1024
-priv const EXT_SUPERBLOCK_SIZE: u64 = 1024
-
 pub fn sig_ext_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, EXT_SUPERBLOCK_OFFSET + EXT_SUPERBLOCK_SIZE) { return .None }
+    let h = bytes_at(data, off, 2048)?
+    let sb = h[1024..]
+    let os = name_of([(0, "Linux"), (1, "GNU HURD"), (2, "MASIX"), (3, "FreeBSD"), (4, "Lites")], u32le(sb, 72))?
+    // Revision, first data block, and block size.
+    if u32le(sb, 76) > 1 || u32le(sb, 20) > 1 || u32le(sb, 24) > 2 { return .None }
 
-    let sb = off + EXT_SUPERBLOCK_OFFSET
-    let inodes_count = get_u32le(data, sb)?
-    let blocks_count = get_u32le(data, sb + 4)?
-    let reserved_blocks_count = get_u32le(data, sb + 8)?
-    let free_blocks_count = get_u32le(data, sb + 12)?
-    let first_data_block = get_u32le(data, sb + 20)?
-    let log_block_size = get_u32le(data, sb + 24)?
-    let creator_os = get_u32le(data, sb + 72)?
-    let s_rev_level = get_u32le(data, sb + 76)?
-
-    let os = match creator_os {
-        0 => "Linux",
-        1 => "GNU HURD",
-        2 => "MASIX",
-        3 => "FreeBSD",
-        4 => "Lites",
-        _ => return .None,
-    }
-    if s_rev_level != 0 && s_rev_level != 1 { return .None }
-    if first_data_block != 0 && first_data_block != 1 { return .None }
-    if log_block_size > 2 { return .None }
-
-    let block_size = match log_block_size {
-        0 => 1024,
-        1 => 2048,
-        _ => 4096,
-    }
+    let blocks_count = u32le(sb, 4)
+    let block_size = 1024 << u32le(sb, 24)
     let image_size = block_size * blocks_count
-
-    let desc = "EXT filesystem for ${os}, inodes: ${inodes_count}, block size: ${block_size}, block count: ${free_blocks_count}, free blocks: ${reserved_blocks_count}, reserved blocks: ${blocks_count}, total size: ${image_size} bytes"
     .Some(Found {
         size: image_size,
-        description: desc,
+        description: "EXT filesystem for ${os}, inodes: ${u32le(sb, 0)}, block size: ${block_size}, block count: ${u32le(sb, 12)}, free blocks: ${u32le(sb, 8)}, reserved blocks: ${blocks_count}, total size: ${image_size} bytes",
         confidence: CONF_MED,
     })
 }

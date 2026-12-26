@@ -2,24 +2,13 @@
 namespace bloodwalk
 
 pub fn sig_btrfs_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 0x11000) { return .None }
+    let h = bytes_at(data, off, 0x11000)?
+    if u32le(h, 0x10000) != std.hash.crc32c(h[0x10020..0x11000]).to_u64() { return .None }
 
-    let sb = off + 0x10000
-    let header_checksum = get_u32le(data, sb)?
-    let computed = std.hash.crc32c(data[sb + 0x20..sb + 0x1000])
-    if header_checksum != computed.to_u64() { return .None }
-
-    let total_bytes = get_u64le(data, sb + 0x70)?
-    let bytes_used = get_u64le(data, sb + 0x78)?
-    let sector_size = get_u32le(data, sb + 0x90)?
-    let node_size = get_u32le(data, sb + 0x94)?
-    let leaf_size = get_u32le(data, sb + 0x98)?
-    let stripe_size = get_u32le(data, sb + 0x9c)?
-
-    let desc = "BTRFS file system, node size: ${node_size}, sector size: ${sector_size}, leaf size: ${leaf_size}, stripe size: ${stripe_size}, bytes used: ${bytes_used}, total size: ${total_bytes} bytes"
+    let total_bytes = u64le(h, 0x10070)
     .Some(Found {
         size: total_bytes,
-        description: desc,
+        description: "BTRFS file system, node size: ${u32le(h, 0x10094)}, sector size: ${u32le(h, 0x10090)}, leaf size: ${u32le(h, 0x10098)}, stripe size: ${u32le(h, 0x1009c)}, bytes used: ${u64le(h, 0x10078)}, total size: ${total_bytes} bytes",
         confidence: CONF_MED,
     })
 }

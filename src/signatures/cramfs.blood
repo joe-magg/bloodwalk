@@ -1,61 +1,20 @@
-/// CramFS: port of binwalk signatures/cramfs.rs and structures/cramfs.rs.
-/// The magic string "Compressed ROMFS" is at +16 of the 48-byte superblock.
-/// Its size is above 48, the image is present and the CRC is checked; a bad CRC
-/// lowers confidence to MEDIUM, a missing file count is not checked. Only
-/// directories, files and links are extracted.
+/// CramFS: a superblock of 48 bytes, whose CRC covers the whole image. Images with a wrong one
+/// are often still usable, so they are reported with less confidence.
 namespace bloodwalk
-
-@derive(Copy)
-priv struct CramfsHeader {
-    size: u64
-    checksum: u64
-    file_count: u64
-    big_endian: bool
-}
-
-priv fn cramfs_u32(data: [u8], at: u64, big: bool) -> Option<u64> {
-    if big { get_u32be(data, at) } else { get_u32le(data, at) }
-}
-
-/// Port of structures/cramfs.rs parse_cramfs_header.
-priv fn cramfs_parse_header(data: [u8], base: u64) -> Option<CramfsHeader> {
-    // 4+4+4+4+8+8+4+4+4+4 = 48 byte superblock structure.
-    if !has_bytes(data, base, 48) { return .None }
-
-    let magic = get_u32le(data, base)?
-    let big_endian = match magic {
-        0x28cd3d45 => false,
-        0x453dcd28 => true,
-        _ => return .None,
-    }
-    let size = cramfs_u32(data, base + 4, big_endian)?
-    let checksum = cramfs_u32(data, base + 32, big_endian)?
-    let file_count = cramfs_u32(data, base + 44, big_endian)?
-    if size <= 48 { return .None }
-    .Some(CramfsHeader { size, checksum, file_count, big_endian })
-}
-
-/// CRC32 of the CramFS image with the 4-byte checksum field (bytes 32..35)
-/// taken as zero. `size` covers at least the superblock.
-priv fn cramfs_image_crc32(input: std.ReadMap, base: u64, size: u64) -> u64 {
-    let data = input.view_of()
-    let crc = std.hash.crc32_from(std.hash.crc32(data[base..base + 32]), [0u8; 4])
-    crc32_more(crc, input, base + 36, base + size).to_u64()
-}
 
 pub fn sig_cramfs_parse(input: std.ReadMap, off: u64) -> Option<Found> {
     let data = input.view_of()
-    let header = cramfs_parse_header(data, off)?
-    let size = header.size
-    if !has_bytes(data, off, size) { return .None }
+    let h = bytes_at(data, off, 48)?
+    let endian: Endian = match u32le(h, 0) { 0x28CD3D45 => .Little, 0x453DCD28 => .Big, _ => return .None }
+    let size = endian.u32(h, 4)
+    if size <= 48 || !has_bytes(data, off, size) { return .None }
 
-    let crc_bad = cramfs_image_crc32(input, off, size) != header.checksum
-    let endian = if header.big_endian { "big" } else { "little" }
-    let suffix = if crc_bad { " (checksum error)" } else { "" }
-    let desc = "CramFS filesystem, ${endian} endian, ${header.file_count} files, total size: ${size} bytes${suffix}"
+    // The checksum itself, at 32, counts as zeros.
+    let crc = crc32_more(crc32_zeros(h[..32]), input, off + 36, off + size)
+    let ok = crc.to_u64() == endian.u32(h, 32)
     .Some(Found {
         size: size,
-        description: desc,
-        confidence: if crc_bad { CONF_MED } else { CONF_HIGH },
+        description: "CramFS filesystem, ${endian} endian, ${endian.u32(h, 44)} files, total size: ${size} bytes${if ok { "" } else { " (checksum error)" }}",
+        confidence: if ok { CONF_HIGH } else { CONF_MED },
     })
 }

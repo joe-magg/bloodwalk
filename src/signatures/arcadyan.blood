@@ -2,22 +2,18 @@
 /// something.
 namespace bloodwalk
 
-priv const ARCADYAN_MIN_SIZE: u64 = 0x100
-priv const ARCADYAN_MAX_SIZE: u64 = 0x1B0000
+/// Everything from `off` to the end of the file, deobfuscated, if its size is plausible.
+/// Close it.
+pub fn arcadyan_plain(data: [u8], off: u64) -> Option<std.ReadMap> {
+    let size = data.len() - off
+    if size <= 0x100 || size > 0x1B0000 { return .None }
+    // Not `ReadMap.from_vec`, which copies.
+    .Some(std.ReadMap.from_bytes(std.bytes.Bytes.from_vec(extarcadyan_deobfuscate(data, off, size))))
+}
 
 pub fn sig_arcadyan_parse(data: [u8], off: u64) -> Option<Found> {
-    let available = data.len() - off
-    if available <= ARCADYAN_MIN_SIZE || available > ARCADYAN_MAX_SIZE { return .None }
-
-    let deobf = extarcadyan_deobfuscate(data, off, available)
-    if deobf.len() <= 4 { return .None }
-    let plain = std.ReadMap.from_bytes(std.bytes.Bytes.from_vec(move deobf))
+    let plain = arcadyan_plain(data, off)?
     defer close_input(move plain)
-    if lzma_decode(plain, 4, { _p => true }) is .None { return .None }
-
-    .Some(Found {
-        size: 0,
-        description: "Arcadyan obfuscated LZMA",
-        confidence: CONF_HIGH,
-    })
+    let _ = lzma_decode(plain, 4, { _p => true })?
+    .Some(Found { size: 0, description: "Arcadyan obfuscated LZMA", confidence: CONF_HIGH })
 }

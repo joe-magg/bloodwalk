@@ -2,12 +2,12 @@
 /// Only the checksum of the 12-byte stream header is verified before that. A stream that
 /// turns out damaged is still reported, for 7z, which may extract a part of it.
 ///
-/// Deviation: upstream misses streams in the second half of a file (it compares an
+/// Deviation: Binwalk misses streams in the second half of a file (it compares an
 /// offset in the file with the size of what is left of it).
 namespace bloodwalk
 
 priv fn xz_header_ok(data: [u8], at: u64) -> bool {
-    has_bytes(data, at, 12) && std.hash.crc32(data[at + 6..at + 8]) == std.bytes.load_u32_le(data, at + 8)
+    bytes_at(data, at, 12) is .Some(h) && crc32(h, 6, 2) == u32le(h, 8)
 }
 
 /// Only the output of the first stream is passed on, as Binwalk extracts no more.

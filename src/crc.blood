@@ -80,3 +80,12 @@ pub fn crc32(data: [u8], off: u64, n: u64) -> u64 {
     if !has_bytes(data, off, n) { return 0 }
     std.hash.crc32(data[off..off + n]).to_u64()
 }
+
+/// CRC-32 of `before`, followed by four zero bytes: the place of a checksum that leaves
+/// itself out.
+pub fn crc32_zeros(before: [u8]) -> u32 { std.hash.crc32_from(std.hash.crc32(before), [0u8; 4]) }
+
+/// CRC-32 of a header that has its own checksum at `at`.
+pub fn crc32_except(header: [u8], at: u64) -> u64 {
+    std.hash.crc32_from(crc32_zeros(header[..at]), header[at + 4..]).to_u64()
+}

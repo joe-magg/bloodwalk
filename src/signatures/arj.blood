@@ -1,66 +1,44 @@
-/// ARJ: port of binwalk signatures/arj.rs (+ structures/arj.rs). Little-endian
-/// 24-byte header; its "header size" is the extra-header-size byte, and the
-/// original name is read from four bytes past that size.
+/// ARJ. Only the main header of an archive, which calls itself a comment, is extracted. What
+/// Binwalk calls the header size is that of an optional part of it.
 namespace bloodwalk
 
-pub fn sig_arj_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 24) { return .None }
-    // The magic, basic-header size and reserved byte are parsed but unchecked.
-    let header_size = get_u8(data, off + 4)?.to_u64()
-    let version = get_u8(data, off + 5)?
-    let min_version = get_u8(data, off + 6)?
-    let host_os_id = get_u8(data, off + 7)?
-    let internal_flags = get_u8(data, off + 8)?
-    let method_id = get_u8(data, off + 9)?
-    let type_id = get_u8(data, off + 10)?
-    let datetime = get_u32le(data, off + 12)?
-    let compressed_size = get_u32le(data, off + 16)?
-    let uncompressed_size = get_u32le(data, off + 20)?
+priv const ARJ_HOSTS: [(u64, str); 10] = [
+    (0, "MS-DOS"), (1, "PRIMOS"), (2, "UNIX"), (3, "AMIGA"), (4, "MAX-OS"), (5, "OS/2"),
+    (6, "APPLE GS"), (7, "ATARI ST"), (8, "NeXT"), (9, "VAX VMS"),
+]
+priv const ARJ_METHODS: [(u64, str); 5] = [
+    (0, "stored"), (1, "compressed most"), (2, "compressed"), (3, "compressed faster"),
+    (4, "compressed fastest"),
+]
+priv const ARJ_FILE_TYPES: [(u64, str); 5] = [
+    (0, "binary"), (1, "7-bit text"), (2, "comment header"), (3, "directory"), (4, "volume label"),
+]
 
+pub fn sig_arj_parse(data: [u8], off: u64) -> Option<Found> {
+    let h = bytes_at(data, off, 24)?
+    let header_size = h[4].to_u64()
+    let version = h[5]
+    let min_version = h[6]
     if version < 1 || version > 16 || min_version < 1 || min_version > 16 || version < min_version { return .None }
 
+    let internal_flags = h[8]
     let flags = if (internal_flags & 1) != 0 { "password" } else { "no password" }
     if (internal_flags & 4) != 0 { flags = "${flags}|multi-volume" }
     if (internal_flags & 0x10) != 0 { flags = "${flags}|slash-switched" }
     if (internal_flags & 0x20) != 0 { flags = "${flags}|backup" }
 
-    let host_os = match host_os_id {
-        0 => "MS-DOS",
-        1 => "PRIMOS",
-        2 => "UNIX",
-        3 => "AMIGA",
-        4 => "MAX-OS",
-        5 => "OS/2",
-        6 => "APPLE GS",
-        7 => "ATARI ST",
-        8 => "NeXT",
-        9 => "VAX VMS",
-        _ => return .None,
-    }
-    let compression_method = match method_id {
-        0 => "stored",
-        1 => "compressed most",
-        2 => "compressed",
-        3 => "compressed faster",
-        4 => "compressed fastest",
-        _ => return .None,
-    }
-    let file_type = match type_id {
-        0 => "binary",
-        1 => "7-bit text",
-        2 => "comment header",
-        3 => "directory",
-        4 => "volume label",
-        _ => return .None,
-    }
+    let host_os = name_of(ARJ_HOSTS, h[7].to_u64())?
+    let compression_method = name_of(ARJ_METHODS, h[9].to_u64())?
+    let file_type = name_of(ARJ_FILE_TYPES, h[10].to_u64())?
+    let compressed_size = u32le(h, 16)
+    let uncompressed_size = u32le(h, 20)
     if compressed_size > 0x7FFFFFFF || uncompressed_size > 0x7FFFFFFF { return .None }
     if header_size > data.len() - off { return .None }
 
-    let original_name = cstring(data, off + header_size + 4, data.len())
     .Some(Found {
         size: header_size,
-        description: "ARJ archive data, header size: ${header_size}, version ${version}, minimum version to extract: ${min_version}, flags: ${flags}, compression method: ${compression_method}, file type: ${file_type}, original name: ${original_name}, original file date: ${epoch_str(datetime)}, compressed file size: ${compressed_size}, uncompressed file size: ${uncompressed_size}, os: ${host_os}",
+        description: "ARJ archive data, header size: ${header_size}, version ${version}, minimum version to extract: ${min_version}, flags: ${flags}, compression method: ${compression_method}, file type: ${file_type}, original name: ${cstring(data, off + header_size + 4, data.len())}, original file date: ${epoch_str(u32le(h, 12))}, compressed file size: ${compressed_size}, uncompressed file size: ${uncompressed_size}, os: ${host_os}",
         confidence: CONF_MED,
-        declined: file_type != "comment header",
+        declined: h[10] != 2,
     })
 }

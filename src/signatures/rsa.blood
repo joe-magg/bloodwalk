@@ -1,52 +1,34 @@
-/// RSA encrypted session key (an OpenPGP packet): port of binwalk signatures/rsa.rs.
-///
-/// After the magic come a big-endian key ID, a usage byte (1: sign and encrypt,
-/// 2: encrypt only) and the bit length of the encrypted number, which may be up to
-/// 7 bits short of the key size. The next packet must begin right after it.
+/// RSA encrypted session key, an OpenPGP packet: version 3, a key ID, a usage (1: sign and
+/// encrypt, 2: encrypt only), and the encrypted number with its length in bits, which may be
+/// up to 7 less than that of the key. The next packet must begin right after it.
 namespace bloodwalk
 
-@derive(Copy)
-priv struct RsaKeyType {
-    bits: u64
-    /// Number of magic bytes used, and their values.
-    magic_len: u64
-    magic: [u8; 4]
-    /// Where the first byte of the next packet is.
-    terminator_offset: u64
+/// Size of the packet for a key of `bits`.
+priv fn rsa_packet_size(bits: u64) -> u64 { 12 + bits / 8 }
+
+/// A byte that tells the type of the packet and how many bytes its size has, the size, and
+/// the version.
+priv fn rsa_magic(bits: u64) -> Vec<u8> {
+    let size = rsa_packet_size(bits)
+    if size < 256 { [0x84, size.to_u8(), 3] } else { [0x85, (size >> 8).to_u8(), size.to_u8(), 3] }
 }
 
-priv const RSA_KEY_TYPES: [RsaKeyType; 5] = [
-    RsaKeyType { bits: 1024, magic_len: 3, magic: b"\x84\x8C\x03\x00", terminator_offset: 142 },
-    RsaKeyType { bits: 2048, magic_len: 4, magic: b"\x85\x01\x0C\x03", terminator_offset: 271 },
-    RsaKeyType { bits: 3072, magic_len: 4, magic: b"\x85\x01\x8C\x03", terminator_offset: 399 },
-    RsaKeyType { bits: 4096, magic_len: 4, magic: b"\x85\x02\x0C\x03", terminator_offset: 527 },
-    RsaKeyType { bits: 8192, magic_len: 4, magic: b"\x85\x04\x0C\x03", terminator_offset: 1039 },
-]
-
-pub fn rsa_magics() -> Vec<Vec<u8>> {
-    [k.magic[0..k.magic_len].to_vec() for k in RSA_KEY_TYPES]
-}
+pub fn rsa_magics() -> Vec<Vec<u8>> { [rsa_magic(bits) for bits in [1024u64, 2048, 3072, 4096, 8192]] }
 
 pub fn sig_rsa_parse(data: [u8], off: u64) -> Option<Found> {
-    for k in RSA_KEY_TYPES {
-        if !starts_with(data, off, k.magic[0..k.magic_len]) { continue }
-        let size = k.terminator_offset + 1
-        if !has_bytes(data, off, size) || data[off + k.terminator_offset] != 0xD2 { return .None }
+    let (at, size) = if data[off] == 0x84 { (off + 2, data[off + 1].to_u64()) } else { (off + 3, u16be(data, off + 1)) }
+    let packet = bytes_at(data, at, size)?
+    if get_u8(data, at + size)? != 0xD2 { return .None }
 
-        let at = off + k.magic_len
-        let key_id = get_u64be(data, at)?
-        let usage = data[at + 8]
-        if usage != 1 && usage != 2 { return .None }
-        let length = get_u16be(data, at + 9)?
-        if length > k.bits || length + 7 < k.bits { return .None }
-
-        let key_id_hex = std.bytes.Bytes.new()
-        key_id_hex.push_hex(key_id, 16, .Upper)
-        return .Some(Found {
-            size: size,
-            description: "RSA encrypted session key, ${k.bits} bits, can sign: ${usage == 1}, can encrypt: true, key ID: 0x${std.text.from_utf8_lossy(key_id_hex.view_of())}",
-            confidence: CONF_MED,
-        })
-    }
-    .None
+    let bits = (size - rsa_packet_size(0)) * 8
+    let usage = packet[9]
+    let length = u16be(packet, 10)
+    if (usage != 1 && usage != 2) || length > bits || length + 7 < bits { return .None }
+    let key_id = std.bytes.Bytes.new()
+    key_id.push_hex(u64be(packet, 1), 16, .Upper)
+    .Some(Found {
+        size: at + size + 1 - off,
+        description: "RSA encrypted session key, ${bits} bits, can sign: ${usage == 1}, can encrypt: true, key ID: 0x${std.text.from_utf8_lossy(key_id)}",
+        confidence: CONF_MED,
+    })
 }

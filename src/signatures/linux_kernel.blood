@@ -1,43 +1,30 @@
-/// linux_kernel: port of binwalk signatures/linux.rs
-/// (linux_kernel_version_magic + linux_kernel_version_parser +
-/// has_linux_symbol_table).
-///
-/// Requires a file larger than 100 KiB and a NUL-terminated UTF-8 version string
-/// longer than 75 bytes containing "gcc " and "@", ending in '\n', with '.' at
-/// byte 15 and at byte 17 or 18. A symbol table is present iff the 21-byte
-/// NUL-separated 0..9 pattern occurs exactly once in the file. With one, the hit
-/// is at 0 with the whole file size; without, at the magic, sized to the
-/// version and declined.
+/// Linux kernel version. With a symbol table in the file, the hit is the whole file, for
+/// vmlinux-to-elf; without one, it is just the text, and not extracted.
 namespace bloodwalk
 
-/// Rust has_linux_symbol_table: count overlapping occurrences of
-/// NUL '0' NUL '1' ... NUL '9' NUL (21 bytes); true iff exactly one.
+/// Whether the names of the symbols '0' to '9', which are in every table, are in the file
+/// exactly once.
 priv fn linux_kernel_has_symtab(input: std.ReadMap) -> bool {
-    let pat = b"\x000\x001\x002\x003\x004\x005\x006\x007\x008\x009\x00"
-    let .Some(first) = find_input(input, 0, pat) else { return false }
-    find_input(input, first + 1, pat).is_none()
+    let names = b"\x000\x001\x002\x003\x004\x005\x006\x007\x008\x009\x00"
+    let .Some(first) = find_input(input, 0, names) else { return false }
+    find_input(input, first + 1, names).is_none()
 }
 
 pub fn sig_linux_kernel_parse(input: std.ReadMap, off: u64) -> Option<Found> {
     let data = input.view_of()
-    // Sanity check file size; eliminates small text files matching the magic.
-    let file_size = data.len()
-    if file_size <= 102400 { return .None }
-
-    // NUL-terminated UTF-8 version string from off to end of file.
-    let version = cstring(data, off, data.len() - off)
-    if version.len() <= 75 || !version.contains("gcc ") || !version.contains("@")
-        || !version.ends_with("\n") { return .None }
+    // Not a small text file.
+    if data.len() <= 102400 { return .None }
+    let version = cstring(data, off, data.len())
+    if version.len() <= 75 || !version.contains("gcc ") || !version.contains("@") || !version.ends_with("\n") { return .None }
+    // Such as "Linux version 5.10." or "Linux version 2.6.".
     if version.byte(15) != '.' || (version.byte(17) != '.' && version.byte(18) != '.') { return .None }
 
-    let symtab_present = linux_kernel_has_symtab(input)
-    let sym = if symtab_present { "true" } else { "false" }
-    let trimmed = trim_unicode(version)
+    let whole = linux_kernel_has_symtab(input)
     .Some(Found {
-        start: if symtab_present { .Some(0) } else { .None },
-        size: if symtab_present { file_size } else { version.len() },
-        description: "${trimmed}, has symbol table: ${sym}",
+        start: if whole { .Some(0) } else { .None },
+        size: if whole { data.len() } else { version.len() },
+        description: "${trim_unicode(version)}, has symbol table: ${whole}",
         confidence: CONF_LOW,
-        declined: !symtab_present,
+        declined: !whole,
     })
 }

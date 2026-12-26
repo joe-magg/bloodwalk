@@ -3,65 +3,34 @@
 /// one, or what the file has. Binwalk checks neither the header's own checksum nor its size.
 namespace bloodwalk
 
-priv const EFIGPT_BLOCK_SIZE: u64 = 512
-
-@overflow(wrap)
-priv fn efigpt_lba_to_offset(lba: u64) -> u64 {
-    lba * EFIGPT_BLOCK_SIZE
-}
-
-@overflow(wrap)
-priv fn efigpt_entries_end(start: u64, count: u64, size: u64) -> u64 {
-    start + count * size
-}
+/// Position of a block, which wraps as in Binwalk.
+priv fn efigpt_block(lba: u64) -> u64 { lba.wrapping_mul(512) }
 
 pub fn sig_efigpt_parse(data: [u8], off: u64) -> Option<Found> {
-    let gpt = off + EFIGPT_BLOCK_SIZE
-    if !has_bytes(data, gpt, 92) { return .None }
+    let h = bytes_at(data, off + 512, 92)?
+    if u32le(h, 8) != 0x00010000 || !is_zero(h[20..24]) { return .None }
 
-    let revision = get_u32le(data, gpt + 8)?
-    let reserved = get_u32le(data, gpt + 20)?
-    let partition_entry_lba = get_u64le(data, gpt + 72)?
-    let partition_entry_count = get_u32le(data, gpt + 80)?
-    let partition_entry_size = get_u32le(data, gpt + 84)?
-    let partition_entries_crc = get_u32le(data, gpt + 88)?
+    let start = efigpt_block(u64le(h, 72))
+    let entry_size = u32le(h, 84)
+    let end = start.wrapping_add(u32le(h, 80) * entry_size)
+    if start > end || end > data.len() - off { return .None }
+    let entries = data[off + start..off + end]
+    if crc32(entries, 0, entries.len()) != u32le(h, 88) { return .None }
 
-    if reserved != 0 || revision != 0x00010000 { return .None }
-
-    // Rust computes the entry slice bounds with wrapping usize arithmetic
-    // and then uses slice.get(start..end), which requires start <= end <= len.
-    let part_start = efigpt_lba_to_offset(partition_entry_lba)
-    let part_end = efigpt_entries_end(part_start, partition_entry_count, partition_entry_size)
-    let efi_len = data.len() - off
-    if part_start > part_end || part_end > efi_len { return .None }
-
-    let entries_len = part_end - part_start
-    let entries_base = off + part_start
-    if crc32(data, entries_base, entries_len) != partition_entries_crc { return .None }
-
-    // Upstream ignores an entry with less than 56 bytes left for it. An entry
-    // size of 0 cannot get here: it leaves no entries at all.
-    let total_size = 0u64
-    let next_offset = 0u64
-    while next_offset < entries_len && entries_len - next_offset >= 56 {
-        let ent = entries_base + next_offset
-        let .Some(type_guid_p1) = get_u64le(data, ent) else { break }
-        let .Some(type_guid_p2) = get_u64le(data, ent + 8) else { break }
-        if type_guid_p1 != 0 && type_guid_p2 != 0 {
-            let .Some(starting_lba) = get_u64le(data, ent + 32) else { break }
-            let .Some(ending_lba) = get_u64le(data, ent + 40) else { break }
-            let start_offset = efigpt_lba_to_offset(starting_lba)
-            let end_offset = efigpt_lba_to_offset(ending_lba)
-            if start_offset < end_offset && end_offset > total_size {
-                total_size = end_offset
-            }
-        }
-        next_offset = next_offset + partition_entry_size
+    let farthest = 0u64
+    // An entry size of 0 leaves no entries at all.
+    let at = 0u64
+    while bytes_at(entries, at, 56) is .Some(entry) {
+        at = at + entry_size
+        // Unused entries have a zero type.
+        if u64le(entry, 0) == 0 || u64le(entry, 8) == 0 { continue }
+        let last = efigpt_block(u64le(entry, 40))
+        if efigpt_block(u64le(entry, 32)) < last { farthest = std.num.max(farthest, last) }
     }
-    if total_size == 0 { return .None }
+    if farthest == 0 { return .None }
 
     // Binwalk counts what is left of the file from the magic bytes.
-    let size = std.num.min(total_size, data.len() - off - 510)
+    let size = std.num.min(farthest, data.len() - off - 510)
     .Some(Found {
         size: size,
         description: "EFI Global Partition Table, total size: ${size}",

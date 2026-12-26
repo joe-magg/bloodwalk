@@ -1,22 +1,11 @@
-/// Android boot image: port of binwalk signatures/android_bootimg.rs and
-/// structures/android_bootimg.rs.
-///
-/// The 24-byte little-endian header starts with "ANDROID!", then kernel size and
-/// load address, ramdisk size and load address. Confidence is medium at offset 0
-/// and low elsewhere; size is left to the scan.
+/// Android boot image. Its header does not give the size of the whole.
 namespace bloodwalk
 
 pub fn sig_android_bootimg_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 24) { return .None }
-
-    let kernel_size = get_u32le(data, off + 8)?
-    let kernel_load_address = get_u32le(data, off + 12)?
-    let ramdisk_size = get_u32le(data, off + 16)?
-    let ramdisk_load_address = get_u32le(data, off + 20)?
-
+    let h = bytes_at(data, off, 24)?
     .Some(Found {
         size: 0,
-        description: "Android boot image, kernel size: ${kernel_size} bytes, kernel load address: 0x${hex_upper(kernel_load_address)}, ramdisk size: ${ramdisk_size} bytes, ramdisk load address: 0x${hex_upper(ramdisk_load_address)}",
-        confidence: if off == 0 { CONF_MED } else { CONF_LOW },
+        description: "Android boot image, kernel size: ${u32le(h, 8)} bytes, kernel load address: 0x${hex_upper(u32le(h, 12))}, ramdisk size: ${u32le(h, 16)} bytes, ramdisk load address: 0x${hex_upper(u32le(h, 20))}",
+        confidence: conf_at(off),
     })
 }

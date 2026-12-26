@@ -1,6 +1,4 @@
-/// deb: port of binwalk signatures/deb.rs (+ structures/deb.rs).
-///
-/// An ar archive of three members. The size field of the second (control) gives
+/// Debian package: an ar archive of three members. The size field of the second (control) gives
 /// the position of the third (data), whose own size field gives the total. The
 /// padding of odd-sized members is not accounted for, matching Binwalk.
 namespace bloodwalk
@@ -8,8 +6,8 @@ namespace bloodwalk
 /// The 10-byte decimal field at `at`, as Rust's `trim().parse::<usize>()`: with
 /// Unicode white space around it and a leading '+' allowed.
 priv fn deb_size_field(data: [u8], at: u64) -> Option<u64> {
-    if !has_bytes(data, at, 10) { return .None }
-    let text = try { trim_unicode(std.text.from_utf8_slice(data[at..at + 10])?) } catch {
+    let field = bytes_at(data, at, 10)?
+    let text = try { trim_unicode(std.text.from_utf8_slice(field)?) } catch {
         std.Malformed { .. } => return .None,
     }
     let digits: u64 = if text.starts_with("+") { 1 } else { 0 }
@@ -24,7 +22,6 @@ priv fn deb_size_field(data: [u8], at: u64) -> Option<u64> {
 }
 
 pub fn sig_deb_parse(data: [u8], off: u64) -> Option<Found> {
-    if off > data.len() { return .None }
     let control_size = deb_size_field(data, off + 120)?
     // Past the 2-byte end of the control header, the control file, and 48 bytes
     // of the data header.

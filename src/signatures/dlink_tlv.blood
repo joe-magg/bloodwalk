@@ -1,49 +1,21 @@
-/// D-Link TLV firmware: port of binwalk signatures/dlink_tlv.rs
-/// (+ structures/dlink_tlv.rs).
-///
-/// The 0x74-byte little-endian header holds a model name (0x04), board ID
-/// (0x24) and ASCII MD5 checksum (0x4C), then a TLV of type 1 at 0x6C whose
-/// length is the data size. The checksum covers the TLV header and data, or
-/// may be empty. An OpenSSL header after the header is noted in the description.
+/// D-Link TLV firmware. The MD5 checksum in the header can be missing, and covers the header of
+/// the data too. Data in the format of OpenSSL is described as well.
 namespace bloodwalk
 
-priv struct DlinkTlvHeader {
-    model_name: str
-    board_id: str
-    data_size: u64
-    data_checksum: str
-}
-
-priv fn sig_dlink_tlv_header(data: [u8], off: u64) -> Option<DlinkTlvHeader> {
-    if off > data.len() || !has_bytes(data, off, 0x74) { return .None }
-    let model_name = cstring(data, off + 0x04, 0x20)
-    let board_id = cstring(data, off + 0x24, 0x20)
-    let data_checksum = cstring(data, off + 0x4C, 0x20)
-    if model_name.len() == 0 || board_id.len() == 0 { return .None }
-    if get_u32le(data, off + 0x6C)? != 1 { return .None }
-    let data_size = get_u32le(data, off + 0x70)?
-    .Some(DlinkTlvHeader { model_name, board_id, data_size, data_checksum })
-}
-
 pub fn sig_dlink_tlv_parse(data: [u8], off: u64) -> Option<Found> {
-    let header = sig_dlink_tlv_header(data, off)?
-    let data_start = off + 0x6C
-    if !has_bytes(data, data_start, header.data_size + 8) { return .None }
-    let payload = data[data_start..data_start + header.data_size + 8]
-    let md5_hex = std.enc.hex_str(std.crypto.md5(payload))
-    if header.data_checksum.len() > 0 && md5_hex != header.data_checksum { return .None }
+    let h = bytes_at(data, off, 0x74)?
+    let model_name = cstring(h, 0x04, 0x20)
+    let board_id = cstring(h, 0x24, 0x20)
+    if model_name.is_empty() || board_id.is_empty() || u32le(h, 0x6C) != 1 { return .None }
+    let data_checksum = cstring(h, 0x4C, 0x20)
+    let data_size = u32le(h, 0x70)
+    let payload = bytes_at(data, off + 0x6C, data_size + 8)?
+    if !data_checksum.is_empty() && std.enc.hex_str(std.crypto.md5(payload)) != data_checksum { return .None }
 
-    let size = 0x74 + header.data_size
-    let base = "D-Link TLV firmware, model name: ${header.model_name}, board ID: ${header.board_id}, header size: 116 bytes, data size: ${header.data_size} bytes"
-    let description = base
-    let crypt_start = off + 0x74
-    if crypt_start <= data.len() {
-        if openssl_description(data, crypt_start) is .Some(crypt_desc) {
-            description = "${base}, ${crypt_desc}"
-        }
-    }
+    let description = "D-Link TLV firmware, model name: ${model_name}, board ID: ${board_id}, header size: 116 bytes, data size: ${data_size} bytes"
+    if openssl_description(data, off + 0x74) is .Some(encryption) { description.push(", ${encryption}") }
     .Some(Found {
-        size: size,
+        size: 0x74 + data_size,
         description: description,
         confidence: CONF_HIGH,
     })

@@ -1,6 +1,4 @@
-/// svg: port of binwalk signatures/svg.rs (+ structures/svg.rs).
-///
-/// Walks the "<svg " and "</svg>" tags from the match on, each up to its first
+/// SVG. Walks the "<svg " and "</svg>" tags from the match on, each up to its first
 /// '>', until every open one is closed. Exactly one, the head, must name the SVG
 /// namespace.
 namespace bloodwalk
@@ -8,7 +6,7 @@ namespace bloodwalk
 pub fn sig_svg_parse(input: std.ReadMap, off: u64) -> Option<Found> {
     let data = input.view_of()
     let found_head = false
-    // Signed: upstream's count wraps below zero and back, with the same outcome.
+    // Signed: Binwalk's count wraps below zero and back, with the same outcome.
     let unclosed: i64 = 0
     // One search for what both tags share, so that neither is looked for far
     // beyond the other.
@@ -22,7 +20,7 @@ pub fn sig_svg_parse(input: std.ReadMap, off: u64) -> Option<Found> {
         let tag = if is_open { name - 1 } else { name - 2 }
         let end = find_input(input, tag, b">")?
         let text = data[tag..end]
-        try { std.bytes.validate_utf8(text)? } catch { std.Malformed { .. } => return .None }
+        if !is_utf8(text) { return .None }
 
         if find_from(text, 0, b"xmlns=\"http://www.w3.org/2000/svg\"").is_some() {
             if found_head { return .None }

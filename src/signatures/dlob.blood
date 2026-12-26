@@ -1,39 +1,19 @@
-/// DLOB firmware header: port of binwalk signatures/dlob.rs
-/// (+ structures/dlob.rs).
-///
-/// Two consecutive big-endian structures of 12 and 28 bytes, separated by
-/// metadata_size bytes after the first. Both magics agree, the first data_size is
-/// zero, and the input covers the header plus the second data_size. No CRC is checked.
+/// DLOB firmware header: two structures with the same magic, each followed by metadata, and only
+/// the second by data.
 namespace bloodwalk
 
-priv const DLOB_PART1_SIZE: u64 = 12
-priv const DLOB_PART2_SIZE: u64 = 28
-
 pub fn sig_dlob_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, DLOB_PART1_SIZE) { return .None }
+    let first = bytes_at(data, off, 12)?
+    let first_size = 12 + u32be(first, 4)
+    let second = bytes_at(data, off + first_size, 28)?
+    if u32be(first, 8) != 0 || u32be(second, 0) != u32be(first, 0) { return .None }
+    let header_size = first_size + 28 + u32be(second, 4)
+    let data_size = u32be(second, 8)
+    if header_size >= data_size || !has_bytes(data, off, header_size + data_size) { return .None }
 
-    let magic_p1 = get_u32be(data, off)?
-    let metadata_size_p1 = get_u32be(data, off + 4)?
-    let data_size_p1 = get_u32be(data, off + 8)?
-    if data_size_p1 != 0 { return .None }
-
-    let p2_rel = DLOB_PART1_SIZE + metadata_size_p1
-    let p2_abs = off + p2_rel
-    if !has_bytes(data, p2_abs, DLOB_PART2_SIZE) { return .None }
-
-    let magic_p2 = get_u32be(data, p2_abs)?
-    if magic_p1 != magic_p2 { return .None }
-    let metadata_size_p2 = get_u32be(data, p2_abs + 4)?
-    let data_size_p2 = get_u32be(data, p2_abs + 8)?
-
-    let header_size = p2_rel + DLOB_PART2_SIZE + metadata_size_p2
-    if header_size >= data_size_p2 { return .None }
-    if !has_bytes(data, off, header_size + data_size_p2) { return .None }
-
-    let desc = "DLOB firmware header, header size: ${header_size} bytes, data size: ${data_size_p2}"
     .Some(Found {
         size: header_size,
-        description: desc,
+        description: "DLOB firmware header, header size: ${header_size} bytes, data size: ${data_size}",
         confidence: CONF_MED,
     })
 }

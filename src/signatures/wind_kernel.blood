@@ -1,24 +1,12 @@
-/// wind_kernel: port of binwalk signatures/vxworks.rs (WIND kernel version)
-///
-/// The magic "WIND version " (13 bytes) must be followed by a non-empty
-/// NUL-terminated version string (to EOF if unterminated). Size is
-/// 13 + version string length (not including the NUL). Description appends
-/// the version, confidence LOW.
+/// VxWorks WIND kernel version: text up to the next NUL.
 namespace bloodwalk
 
-priv const WIND_KERNEL_MAGIC: [u8; 13] = b"WIND version "
-
 pub fn sig_wind_kernel_parse(data: [u8], off: u64) -> Option<Found> {
-    let magic_size = WIND_KERNEL_MAGIC.len()
-    let version_offset = off + magic_size
-
-    let version_string = cstring(data, version_offset, data.len() - version_offset)
-    if version_string.is_empty() { return .None }
-
-    let size = magic_size + version_string.len()
+    let version = cstring(data, off + 13, data.len())
+    if version.is_empty() { return .None }
     .Some(Found {
-        size: size,
-        description: "VxWorks WIND kernel version ${version_string}",
+        size: 13 + version.len(),
+        description: "VxWorks WIND kernel version ${version}",
         confidence: CONF_LOW,
     })
 }

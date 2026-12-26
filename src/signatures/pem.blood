@@ -1,7 +1,5 @@
-/// PEM certificates and keys: port of binwalk signatures/pem.rs (+ get_pem_size of
-/// extractors/pem.rs). The block runs to the first END line of any type, not
-/// necessarily the one that began it, and its contents must be valid base64. The
-/// parsers do not check the magic again; the scanner calls the right one.
+/// PEM certificates and keys. The block runs to the first END line of any type, not
+/// necessarily the one that began it, and its contents must be valid base64.
 namespace bloodwalk
 
 /// Where the END line at `at` ends, if it is one.
@@ -40,7 +38,7 @@ priv fn pem_base64_value(b: u8) -> Option<u8> {
     .None
 }
 
-/// Port of decode_pem_data: the lines before the second one that starts with
+/// The lines before the second one that starts with
 /// "--", joined, must be what the base64 crate's BASE64_STANDARD decodes: not
 /// empty, padded, and without stray bits in the last character.
 priv fn pem_is_valid(block: [u8]) -> bool {
@@ -72,7 +70,7 @@ priv fn pem_is_valid(block: [u8]) -> bool {
     if padding == 1 && (last & 3) != 0 { return false }
     if padding == 2 && (last & 15) != 0 { return false }
     // Covers what follows the second delimiter as well.
-    try { std.bytes.validate_utf8(block)?; true } catch { std.Malformed { .. } => false }
+    is_utf8(block)
 }
 
 pub fn sig_pem_parse(input: std.ReadMap, off: u64, description: str, file_name: str, mut end_line: NextFound) -> Option<Found> {
