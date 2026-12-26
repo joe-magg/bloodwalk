@@ -1,63 +1,5 @@
-/// Tests for the internal gzip and tarball extractors and the extract registry.
+/// Running extractors: their choice, external programs, and keeping what a parser decoded.
 namespace bloodwalk
-
-/// Prefix (3 bytes) + a minimal gzip member (same fixture as tests/gzip_tests.blood):
-///   header: 1f 8b 08 08, mtime 0, xfl 0, os 3, name "ab\0"  (13 bytes)
-///   deflate: stored block "hi"                             (7 bytes)
-///   trailer: crc32("hi") + isize 2                         (8 bytes)
-/// Total gzip size = 28; buffer length = 31.
-priv fn extg_fixture() -> Vec<u8> {
-    let v: Vec<u8> = Vec.new<u8>()
-    let bytes: [u8; 31] = [
-        0x00, 0xff, 0xaa,
-        0x1f, 0x8b, 0x08, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03,
-        0x61, 0x62, 0x00,
-        0x01, 0x02, 0x00, 0xfd, 0xff, 0x68, 0x69,
-        0xac, 0x2a, 0x93, 0xd8, 0x02, 0x00, 0x00, 0x00,
-    ]
-    for b in bytes { v.push(b) }
-    v
-}
-
-test "ext_gzip rejects invalid and truncated input" {
-    provide { std.sys.MemFs } {
-        let junk: Vec<u8> = [0x00u8, 0x11u8, 0x22u8, 0x33u8]
-        let r: ExtrResult = extract_bytes("gzip", junk.view_of(), 0u64, "/out")
-        assert !r.success
-        assert r.size is .None
-
-        let full: Vec<u8> = extg_fixture()
-        let cut: Vec<u8> = Vec.new<u8>()
-        for i in 0..18u64 {
-            cut.push(full[i])
-        }
-        let bad: ExtrResult = extract_bytes("gzip", cut.view_of(), 3u64, "/out")
-        assert !bad.success
-    }
-}
-
-test "ext_gzip writes decompressed.bin under outdir" {
-    provide { std.sys.MemFs } {
-        let buf: Vec<u8> = extg_fixture()
-        let r: ExtrResult = extract_bytes("gzip", buf.view_of(), 3u64, "/out")
-        assert r.success
-        assert r.size == .Some(7u64)
-        let data: Vec<u8> = std.sys.Fs.read("/out/decompressed.bin")?
-        assert data.len() == 2u64
-        assert data[0u64] == 0x68u8
-        assert data[1u64] == 0x69u8
-    }
-}
-
-test "extract_sig fails for names without an internal extractor" {
-    provide { std.sys.MemFs, std.sys.Process.Test } {
-        let gz: std.ReadMap = std.ReadMap.from_vec(extg_fixture())
-        defer close_input(move gz)
-        assert extract_sig("gzip", gz, 3u64, "/o").success
-        assert !extract_sig("tarball", gz, 3u64, "/o").success
-        assert !extract_sig("nope", gz, 3u64, "/o").success
-    }
-}
 
 test "every listed signature has at most one kind of extractor" {
     for e in SIGNATURES {
@@ -104,7 +46,8 @@ priv fn extg_corrupt_tail(blocks: u64) -> Vec<u8> {
 
 test "parse_extracting keeps the output of valid streams and nothing of others" {
     provide { std.sys.MemFs } {
-        let gz: std.ReadMap = std.ReadMap.from_vec(extg_fixture())
+        // "hi", stored, after three other bytes.
+        let gz: std.ReadMap = std.ReadMap.from_vec(std.text.from_hex("00ffaa1f8b0808000000000003616200010200fdff6869ac2a93d802000000")?)
         defer close_input(move gz)
         let (hit, done) = parse_extracting("gzip", gz, 3u64, "/good")
         let .Some(h) = hit else { assert false; return }

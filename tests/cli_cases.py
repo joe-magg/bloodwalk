@@ -6,6 +6,7 @@ C = H.generated("corpus")
 GZ, ZIP, TAR, ELF, PNG, MIXED = (os.path.join(C, n) for n in ("gzip.gz", "zipdeflate.zip", "tarball.tar", "elf_ls.bin", "png.png", "gzip_and_text.bin"))
 FIRMWARE = os.path.join(H.SAMPLES, "firmware")
 
+UP = "../" * 20
 # Arguments whose output, files and exit code must be the same.
 SAME = [
     ([ZIP],), ([ELF],), (["-Me", ELF],), (["-e", PNG],), (["-e", "-d", "out", GZ],), (["-q", GZ],), (["-q", "-l", "-", GZ],),
@@ -18,7 +19,10 @@ SAME = [
     (["-l", "/nonexistent/x", GZ],), (["-e", "-d", "/proc/x", GZ],), (["-e", "-t", "0", GZ],), (["-L", "-t", "0"],),
     ([GZ, "-y", ""],), ([GZ, "-y", "gzip,"],), ([GZ, "-x", ""],), ([b"\xff.gz"],), (["-t", "x", GZ],), (["-l"],), 
     (["-c", MIXED],), (["-ce", MIXED],), (["-ceM", TAR],), (["-c", "-d", "out", ZIP],), (["-c", "nonexistent"],), (["-cL"],), (["-L", "-s"],),
-    (["-E", "nonexistent"],), (["-E", "/dev/null"],), (["-E"],), (["-q"],), (["-eq"],), (["-p", "x", GZ],),
+    (["--log=l.json", "--directory", "out", "-e", GZ],), (["-y", "gzip,ZIP", "png", "-l", "-", GZ],), ([GZ, "-y", "gzip,ZIP", "png"],), (["-exa,b", GZ],), (["--", "-odd"],), (["-h"],), (["--help"],),
+    (["--quiet=1", GZ],), ([GZ, "-t"],), (["-l", "a", "-l", "b", GZ],), (["-e", "-d", "a/", GZ],),
+    ([UP + GZ[1:]],), (["./.././" + UP + GZ[1:]],), (["/tmp//../" + GZ[1:]],), (["/." + GZ],), (["///" + GZ[1:]],), (["."],),
+    (["-E", "/dev/null"],), (["-E"],), (["-q"],), (["-eq"],), (["-p", "x", GZ],),
 ]
 
 

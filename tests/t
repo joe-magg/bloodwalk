@@ -7,7 +7,7 @@
     tests/t ubi --only fuzz -n 500
 
 Checks, each runnable alone with --only:
-    unit     blood test on the format's own tests
+    unit     blood test
     scan     identical hits, with and without -a
     extract  identical -e -M output trees, where there is something to extract
     tools    identical calls to external tools (stubs record them)
@@ -74,11 +74,11 @@ def affected():
     out = set()
     for c in changed:
         owners = {f for f, spec in FORMATS.items() if c in spec.get("sources", []) or
-                  c in (f"src/signatures/{f}.blood", f"src/extractors/{f}.blood") or fnmatch.fnmatch(c, f"tests/{f}*_tests.blood")}
+                  c in (f"src/signatures/{f}.blood", f"src/extractors/{f}.blood")}
         if c.startswith("tests/samples/"):
             g = os.path.basename(c)[:-3]
             owners = {f for f, spec in FORMATS.items() if any(s.startswith(f"generated/{g}/") for s in spec["samples"])}
-        elif c in ("src/cli.blood", "src/json.blood", "src/entropy.blood", "src/signature_list.blood", "tests/cli_cases.py", "tests/known.txt", "tests/known_tests.blood") or "display" in c:
+        elif c in ("src/cli.blood", "src/json.blood", "src/entropy.blood", "src/signature_list.blood", "tests/cli_cases.py", "tests/known.txt") or "display" in c or c.endswith("_tests.blood"):
             owners = {"cli"}
         elif c.endswith(".md") or c.startswith(("tests/bench", "dependencies/")) or c in ("LICENSE-binwalk", "tests/fetch", "tests/downloads.txt", "tests/t", "tests/harness.py", "tests/cost.py", "tests/formats.toml", "tests/costs.json", ".gitignore", "env.sh", "LICENSE", "Dockerfile", ".dockerignore", "build_docker.sh"):
             continue
@@ -217,16 +217,8 @@ class Runner:
         return ("FAIL", lines) if not self.a.accept_costs else ("ok", [])
 
 
-CLI_TESTS = [f"tests/{n}_tests.blood" for n in ("display", "entropy", "graph", "json", "main")]
-
-
-def unit(names, everything):
-    targets = [] if everything else (CLI_TESTS if "cli" in names else []) + sorted(
-        os.path.join("tests", f) for n in names for f in os.listdir(H.HERE)
-        if fnmatch.fnmatch(f, f"{n}*_tests.blood") or f"tests/{f}" in FORMATS.get(n, {}).get("sources", []))
-    if not everything and not targets:
-        return "none", []
-    out = subprocess.run([BLOOD, "test", *(targets or ["."])], cwd=ROOT, capture_output=True, text=True)
+def unit():
+    out = subprocess.run([BLOOD, "test", "."], cwd=ROOT, capture_output=True, text=True)
     last = (out.stdout.strip().splitlines() or [""])[-1]
     # A refused test did not compile, so it never ran.
     if {"failed=0", "refused=0"} <= set(last.split()):
@@ -329,14 +321,14 @@ def main():
                 return "FAIL", [f"  {type(e).__name__}: {e}"]
 
         with cf.ThreadPoolExecutor(a.j) as ex:
-            units = ex.submit(unit, names, a.all or len(names) > 20) if "unit" in checks else None
+            units = ex.submit(unit) if "unit" in checks else None
             for case, (status, lines) in zip(cases, ex.map(attempt, cases)):
                 record(case, status, lines)
             # Costs count instructions, so they can share the machine too.
             for case, (status, lines) in zip(costs, ex.map(attempt, costs)):
                 record(case, status, lines)
-            if units and units.result()[0] != "none":
-                record(Case("all" if a.all else "+".join(sorted(names))[:40], "unit", "blood test", None), *units.result())
+            if units:
+                record(Case("all", "unit", "blood test", None), *units.result())
 
     if a.accept_costs and seen:
         limits.update(seen)

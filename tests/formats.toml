@@ -4,8 +4,8 @@
 #          tests/samples/G.py, into ~/.cache/bloodwalk-tests; every generated file
 #          must match some format.
 # perf:    large files in $BW_TOOLCHAIN/samples-perf whose extraction is costed.
-# sources: files besides src/signatures/NAME.blood, src/extractors/NAME.blood and
-#          tests/NAME*_tests.blood that affect only the formats listing them.
+# sources: files besides src/signatures/NAME.blood and src/extractors/NAME.blood that
+#          affect only the formats listing them.
 #          A change to any source listed nowhere affects every format.
 
 [aes_sbox]
@@ -26,7 +26,7 @@ samples = ["generated/fsb/btrfs*"]
 [bzip2]
 samples = ["generated/deflate/bzip2*", "generated/deflate_params/l[1-9]-*", "deflate-ext/bz*", "generated/corpus/bzip2*", "upstream/bzip2.bin", "crafted/bzip2*"]
 perf = ["a.bz2"]
-sources = ["src/bzip2dec.blood", "tests/bzip2dec_tests.blood"]
+sources = ["src/bzip2dec.blood"]
 [cab]
 samples = ["real/cab*", "generated/archive/cab*", "realfs/*.cab"]
 [cfe]
@@ -65,11 +65,11 @@ samples = ["generated/disk/fat*", "realfs/fat.img", "crafted/*fat*"]
 samples = ["generated/media/gif*", "crafted/gif*"]
 [gpg]
 samples = ["generated/deflate/gpg*"]
-sources = ["src/extractors/zlib.blood", "src/inflate.blood", "tests/inflate_tests.blood"]
+sources = ["src/extractors/zlib.blood", "src/inflate.blood"]
 [gzip]
 samples = ["generated/deflate/gzip*", "generated/deflate_params/w*", "deflate-ext/gz*", "generated/corpus/gzip*", "upstream/gzip.bin", "crafted/gz_trail.bin"]
 perf = ["a.gz", "3000-small.tar"]
-sources = ["src/extractors/zlib.blood", "src/inflate.blood", "tests/inflate_tests.blood"]
+sources = ["src/extractors/zlib.blood", "src/inflate.blood"]
 [iso9660]
 samples = ["generated/disk/iso*", "realfs/iso.img", "generated/corpus/iso*"]
 [jboot]
@@ -93,7 +93,7 @@ samples = ["generated/compmisc/lzfse*", "realfs/a.lzfse"]
 [lzma]
 samples = ["generated/lzma_xz/lzma*", "generated/lzma_params/lzma*", "crafted/*lzma*", "hostile/*.lzma"]
 perf = ["kernel.lzma", "a.lzma"]
-sources = ["src/lzmadec.blood", "tests/lzmadec_tests.blood"]
+sources = ["src/lzmadec.blood"]
 [lzop]
 samples = ["generated/compmisc/lzop*"]
 [mbr]
@@ -106,7 +106,7 @@ samples = ["generated/crypto/ossl*", "crafted/ossl*", "crafted/enc.bin", "genera
 samples = ["generated/fwheader/packimg*"]
 [pcapng]
 samples = ["generated/media/pcapng*"]
-sources = ["src/extractors/pcap.blood", "tests/pcap_extractor_tests.blood"]
+sources = ["src/extractors/pcap.blood"]
 [pchrom]
 samples = ["generated/platform/pchrom*"]
 [pdf]
@@ -171,7 +171,7 @@ samples = ["real/yaffs*", "generated/fsb/yaffs*", "upstream/yaffs2.bin"]
 samples = ["generated/archive/zip*", "generated/corpus/zip*", "upstream/zip*", "crafted/t.zip"]
 [zlib]
 samples = ["generated/deflate/zlib*", "deflate-ext/zl*", "crafted/a.zlib"]
-sources = ["src/inflate.blood", "tests/inflate_tests.blood"]
+sources = ["src/inflate.blood"]
 [zstd]
 samples = ["generated/compmisc/zstd*", "generated/corpus/zstd*"]
 

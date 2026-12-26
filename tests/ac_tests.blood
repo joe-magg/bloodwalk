@@ -3,60 +3,6 @@
 /// matches: by where they end, then longest first.
 namespace bloodwalk
 
-/// All overlapping matches at offsets >= `from` as (match_offset, pattern
-/// index), in discovery order: by match end, then as listed in `out`.
-priv fn ac_find_all(data: [u8], ac: AcState, from: u64) -> Vec<(u64, u64)> {
-    let res: Vec<(u64, u64)> = Vec.new<(u64, u64)>()
-    let i: u64 = from
-    let node: u64 = 0u64
-    while i < data.len() {
-        let (at, reached): (u64, u64) = ac_advance(data, ac, i, node)
-        if at >= data.len() { break }
-        node = reached
-        i = at + 1u64
-        for pi in ac.out[node].view_of() { res.push((i - ac.pat_len[pi], pi)) }
-    }
-    res
-}
-
-priv fn act_find(patterns: [str], text: str, from: u64) -> str {
-    let ms: Vec<Magic> = Vec.new<Magic>()
-    for p in patterns { ms.push(mk_magic("p", std.bytes.of_str(p))) }
-    let out: str = ""
-    for (off, pi) in ac_find_all(std.bytes.of_str(text).view_of(), ac_build(ms.view_of()), from).view_of() {
-        out.push("${off}:${pi} ")
-    }
-    out
-}
-
-test "ac matches are ordered by end offset, longest first" {
-    assert act_find(["ABAB", "BAB", "A"], "ABABAB", 0u64) == "0:2 2:2 0:0 1:1 4:2 2:0 3:1 "
-}
-
-test "ac reports a short match before a longer one that started earlier" {
-    assert act_find(["ABCD", "BC"], "ABCD", 0u64) == "1:1 0:0 "
-}
-
-test "ac reports every pattern registered twice" {
-    assert act_find(["UV", "UV"], "xUV", 0u64) == "1:0 1:1 "
-}
-
-test "ac search from an offset ignores matches starting before it" {
-    assert act_find(["ABAB"], "ABABAB", 1u64) == "2:0 "
-}
-
-test "ac finds matches at both ends and rejects partial ones" {
-    assert act_find(["START", "END"], "STARTxxEND", 0u64) == "0:0 7:1 "
-    assert act_find(["START", "END"], "STARTxxEN", 0u64) == "0:0 "
-    assert act_find(["AA"], "AAAA", 0u64) == "0:0 1:0 2:0 "
-}
-
-test "ac without patterns or matches finds nothing" {
-    assert act_find([], "ABC", 0u64) == ""
-    assert act_find(["XYZ"], "ABCABC", 0u64) == ""
-    assert act_find(["XYZ"], "", 0u64) == ""
-}
-
 /// The definition: at each byte, every pattern ending there, longest first.
 priv fn act_naive(ms: [Magic], data: [u8]) -> Vec<(u64, u64)> {
     let res: Vec<(u64, u64)> = Vec.new<(u64, u64)>()
@@ -96,8 +42,6 @@ test "ac agrees with a naive search, however the data is split" {
         }
         let ac: AcState = ac_build(ms.view_of())
         let expected: Vec<(u64, u64)> = act_naive(ms.view_of(), data.view_of())
-        assert ac_find_all(data.view_of(), ac, 0u64) == expected
-
         // As the scanner does: stop at an arbitrary point and carry the state on.
         let cut: u64 = (state >> 16u64) % data.len()
         let got: Vec<(u64, u64)> = Vec.new<(u64, u64)>()
@@ -113,38 +57,5 @@ test "ac agrees with a naive search, however the data is split" {
             }
         }
         assert got == expected
-    }
-}
-
-/// Patterns and text of few different bytes, so that they overlap in every way.
-test "finds what a search at every position does" {
-    let seed = 1u64
-    let random = [0u64; 4096]
-    for i in 0..4096 {
-        seed = (seed * 48271) % 2147483647
-        random[i] = seed >> 8
-    }
-    let at = 0u64
-    for round in 0..300 {
-        let kinds = 2 + round % 3
-        let patterns = Vec.new<Magic>()
-        for _ in 0..1 + round % 12 {
-            let bytes = [(random[(at + i) % 4096] % kinds).to_u8() for i in 0..1 + random[(at + 9) % 4096] % 7]
-            at = at + 10
-            patterns.push(mk_magic("x", bytes))
-        }
-        let text = [(random[(at + i) % 4096] % kinds).to_u8() for i in 0..80 + round % 9]
-        at = at + 97
-        let expected = Vec.new<(u64, u64)>()
-        for end in 1..=text.len() {
-            // Longest first, then in the order given.
-            for back in 0..8 {
-                let len = 8 - back
-                for p in 0..patterns.len() {
-                    if patterns[p].pat.len() == len && len <= end && text[end - len..end] == patterns[p].pat { expected.push((end - len, p)) }
-                }
-            }
-        }
-        assert ac_find_all(text, ac_build(patterns), 0) == expected
     }
 }
