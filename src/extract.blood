@@ -35,8 +35,11 @@ pub fn extract_built_in(extractor: BuiltIn, input: std.ReadMap, hit: Hit, outdir
     }
 }
 
-/// Add to what a stream decodes to; false if it cannot be written.
-pub fn save_output(outdir: str, piece: [u8]) -> bool needs { std.sys.Fs } { append_file_under(outdir, "decompressed.bin", piece) }
+/// What a stream decodes to is saved as this one file.
+pub const STREAM_FILE: str = "decompressed.bin"
+
+/// Add to it; false if it cannot be written.
+pub fn save_output(outdir: str, piece: [u8]) -> bool needs { std.sys.Fs } { append_file_under(outdir, STREAM_FILE, piece) }
 
 /// `parse_sig` for a hit that will be extracted. A stream has to be decoded in full to
 /// tell whether it is one, so its output is saved on the way. Nothing remains of streams

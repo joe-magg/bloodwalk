@@ -170,7 +170,10 @@ pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, j
     // passed over some, as the blocks of a file system can look like thousands of streams.
     let ahead = Map.new<u64, Option<Found>>()
     let reach = 0
+    let decoded = false
     let hits = scan_input(state, data) { sig, off =>
+        if !(signature(sig).parse is .Stream(_)) { return parse_sig(sig, data, off, { _p => true }) }
+        decoded = true
         if jobs > 1 && slow_to_parse(sig) && !ahead.contains(off) {
             reach = if reach == 0 || ahead.len() > 0 { 1 } else { std.num.min(reach * 2, jobs * 8) }
             discard(file_path, mut ahead)
@@ -190,7 +193,7 @@ pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, j
         saved.remove(h.offset)
     }
     for off in saved.items_view() { remove_tree_quiet(extraction_output_dir(file_path, off)) }
-    if keep && !used && (std.sys.Fs.exists(base) ?? true) { remove_tree_quiet(base) }
+    if keep && decoded && !used { remove_tree_quiet(base) }
     let count = if o.extract { hits.len() } else { 0 }
     let next = std.sync.Atomic.new(0)
     let parts = std.tasks.par_map(workers(count, jobs).view_of()) { _w =>
@@ -200,7 +203,7 @@ pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, j
             if i >= count { break }
             let st = if hits[i].saved { saved_extraction(hits[i], file_path) } else if taken { refused_extraction(hits[i], file_path) } else { extract_hit(data, hits[i], file_path) }
             if o.matryoshka && st.success && !st.do_not_recurse {
-                let _ = events.send(Event.Extracted { file: file, hit: i, found: get_extracted_files(st.output_dir) })
+                let _ = events.send(Event.Extracted { file: file, hit: i, found: if hits[i].saved { ["${st.output_dir}/${STREAM_FILE}"] } else { get_extracted_files(st.output_dir) } })
             }
             done.push((i, st))
         }
