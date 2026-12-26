@@ -2,7 +2,7 @@
 """LZMA and XZ streams across encoder settings: every header Binwalk looks for, every lc/lp/pb, dictionaries
 smaller than the data (so the window wraps), known and unknown sizes, filters,
 check types, several blocks and streams, and damaged copies of each kind."""
-import lzma, os, random, sys
+import lzma, os, random, shutil, subprocess, sys
 
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
@@ -65,3 +65,27 @@ for j, first in enumerate(X * 3):
     check = [lzma.CHECK_NONE, lzma.CHECK_CRC32, lzma.CHECK_CRC64, lzma.CHECK_SHA256][j % 4]
     parts = [lzma.compress(data(r.randrange(4), r.choice([0, 200, 70_000, 300_000])), format=lzma.FORMAT_XZ, check=check, filters=chain) for _ in range(1 + j % 5 // 4)]
     save(f"xz-{j}", b"".join(parts), damage=2 if j % 2 else 0)
+
+save("lzma-one_byte", lzma.compress(b"x", format=lzma.FORMAT_ALONE))
+save("xz-one_byte", lzma.compress(b"x"))
+
+# Machine code, mostly: instructions that each filter changes, with random operands.
+branches = {
+    "x86": [(b"\xe8", 3, b"\0"), (b"\xe9", 3, b"\xff"), (b"\x0f\x84", 3, b"\xff"), (b"\xe8", 4, b"")],
+    "arm": [(b"", 3, b"\xeb")],
+    "armthumb": [(b"", 1, b"\xf0", 1, b"\xf8"), (b"", 1, b"\xf7", 1, b"\xff")],
+    "powerpc": [(b"\x48", 2, b"\x01"), (b"\x4b", 2, b"\xfd")],
+    "sparc": [(b"\x40\x20", 2, b""), (b"\x7f\xe0", 2, b"")],
+    "arm64": [(b"", 3, b"\x94"), (b"", 3, b"\x97"), (b"", 3, b"\x90"), (b"", 3, b"\xf0")],
+    "riscv": [(b"\xef", 3, b""), (b"\x97", 3, b"\xe7\x80", 2, b""), (b"\x17\x05", 2, b"\x13\x05", 2, b""), (b"\x17", 7, b"")],
+    "ia64": [(b"\x10", 15, b""), (b"\x16", 15, b""), (b"\x1d", 15, b"")],
+}
+for name, forms in branches.items():
+    code = b""
+    while len(code) < 12000:
+        for part in r.choice(forms) if r.random() < 0.7 else (4,):
+            code += part if isinstance(part, bytes) else r.randbytes(part)
+    # The xz program, because Python does not know the last two architectures.
+    p = subprocess.run([shutil.which("xz") or "false", "-c", "--" + name, "--lzma2=preset=1"], input=code, capture_output=True)
+    if p.returncode == 0:
+        save(f"xz-{name}", p.stdout)

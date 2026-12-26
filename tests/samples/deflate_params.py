@@ -42,3 +42,20 @@ for window in (9, 10, 12, 15):
 for level in range(1, 10):
     for kind, data in enumerate(block(r.choice([1, 5000, 80000]))):
         save(f"l{level}-{kind}.bz2", bz2.compress(data, level))
+
+# A randomised block, which bzip2 has not written since 0.9: from a certain byte on, one in
+# every few hundred is changed. Compress what is changed back into the text.
+gaps = [619, 720, 127, 481, 931, 816, 813, 233, 566, 247, 985, 724]
+plain = r.randbytes(sum(gaps) - 50)
+stored, at = bytearray(plain), 0
+for gap in gaps[:-1]:
+    stored[at + gap - 2] ^= 1
+    at += gap
+assert not any(len(set(b[i:i + 4])) == 1 for b in (plain, stored) for i in range(len(b) - 3))  # a run would be shortened
+want, blob = bz2.compress(plain), bytearray(bz2.compress(bytes(stored)))
+blob[10:14] = want[10:14]  # the checksum of the block, then the bit that says randomised
+blob[14] |= 0x80
+bits = f"{int.from_bytes(blob):0{8 * len(blob)}b}"
+end = bits.rindex(f"{0x177245385090:048b}") + 48  # the checksum of the whole: the same for one block
+bits = bits[:end] + f"{int.from_bytes(want[10:14]):032b}" + bits[end + 32:]
+save("l9-randomised.bz2", int(bits, 2).to_bytes(len(blob)))

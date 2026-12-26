@@ -61,3 +61,9 @@ save("gzip_then_cut.bin", gz + b"\x55" * 100 + gz[:-8])
 save("gzip_then_cut_7.bin", gz + b"\x55" * 100 + gz[:-1])
 save("gzip_then_whole.bin", gz + b"\x55" * 100 + gz)
 save("gzip_cut.gz", gz[:-8])
+# Two signatures at one offset, of which the more confident counts: a kernel that starts
+# with a boot sector, and has a partition table in it.
+kernel = bytearray(b"\xb8\xc0\x07\x8e\xd8\xb8\x00\x90\x8e\xc0\xb9\x00\x01\x29\xf6\x29" + bytes(498) + b"!HdrS" + bytes(1529))
+kernel[446:462] = struct.pack("<BxxxBxxxII", 0, 0x83, 1, 3)
+kernel[510:512] = b"\x55\xaa"
+save("kernel_with_partitions.bin", kernel)
