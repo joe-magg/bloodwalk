@@ -212,8 +212,7 @@ test "linux_kernel prefix truncations, varying offsets and garbage never trap" {
     }
 
     // Around the 100 KiB size threshold: <= 102400 rejected, full accepted.
-    let j: u64 = 102388u64
-    while j <= n {
+    for j in 102388..=n {
         let sub: Vec<u8> = tlk_prefix(buf.view_of(), j)
         match parse_slice("linux_kernel", sub.view_of(), off) {
             .Some(h) => {
@@ -224,7 +223,6 @@ test "linux_kernel prefix truncations, varying offsets and garbage never trap" {
             }
             .None => { assert j < n }
         }
-        j = j + 1u64
     }
     match parse_slice("linux_kernel", buf.view_of(), n + 100u64) { .Some(h) => { assert false }, .None => {} }
     match parse_slice("linux_kernel", buf.view_of(), n) { .Some(h) => { assert false }, .None => {} }

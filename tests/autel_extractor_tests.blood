@@ -12,8 +12,7 @@ priv fn extaut_push_u32le(mut v: Vec<u8>, x: u64) {
 /// pre-encoded payload bytes supplied.
 priv fn extaut_fixture(prefix: u64, payload_hex: str, data_size: u64) -> Vec<u8> {
     let v: Vec<u8> = Vec.new<u8>()
-    let p: u64 = 0u64
-    while p < prefix { v.push(0xeeu8); p = p + 1u64 }
+    for p in 0..prefix { v.push(0xeeu8) }
     for b in std.bytes.of_str("ECC0101").view_of() { v.push(b) }
     v.push(0u8)
     extaut_push_u32le(mut v, data_size)
@@ -44,10 +43,8 @@ test "ext_autel decodes blocks and writes autel.decoded" {
         assert data.len() == 57u64
         let text: str = try { std.bytes.to_str(data.view_of()[0u64..21u64])? } catch { std.Malformed { .. } => "" }
         assert text == "Autel decoded block!\n"
-        let k: u64 = 21u64
-        while k < 57u64 {
+        for k in 21..57u64 {
             assert data[k] == 0u8
-            k = k + 1u64
         }
     }
 }
@@ -92,12 +89,10 @@ test "ext_autel rejects invalid header, truncated payload and huge offsets" {
 
         // Every prefix of the fixture never traps.
         let n: u64 = full.len()
-        let i: u64 = 0u64
-        while i < n {
+        for i in 0..n {
             let sub: Vec<u8> = full.slice(0u64, i)
             let r: ExtrResult = extract_bytes("autel", sub.view_of(), 2u64, "/out")
             assert !r.success
-            i = i + 1u64
         }
         assert !(std.sys.Fs.exists("/out/autel.decoded")?)
     }

@@ -3,12 +3,12 @@
 namespace bloodwalk
 
 priv const DTB_MAGIC: [u8; 4] = b"\xd0\x0d\xfe\xed"
-priv const DTB_HEADER_SIZE: u64 = 40u64
-priv const DTB_TOKEN_BEGIN: u64 = 1u64
-priv const DTB_TOKEN_END: u64 = 2u64
-priv const DTB_TOKEN_PROP: u64 = 3u64
-priv const DTB_TOKEN_NOP: u64 = 4u64
-priv const DTB_TOKEN_EOF: u64 = 9u64
+priv const DTB_HEADER_SIZE: u64 = 40
+priv const DTB_TOKEN_BEGIN: u64 = 1
+priv const DTB_TOKEN_END: u64 = 2
+priv const DTB_TOKEN_PROP: u64 = 3
+priv const DTB_TOKEN_NOP: u64 = 4
+priv const DTB_TOKEN_EOF: u64 = 9
 
 pub fn sig_dtb_magics() -> Vec<Magic> { [mk_magic("dtb", DTB_MAGIC.to_vec())] }
 
@@ -39,74 +39,73 @@ pub struct DtbNode {
 /// Parse and validate the fixed 40-byte FDT header.
 pub fn dtb_parse_header(data: [u8], off: u64) -> Option<DtbHeader> {
     if !has_bytes(data, off, DTB_HEADER_SIZE) { return .None }
-    let total_size = get_u32be(data, off + 4u64)?
-    let struct_offset = get_u32be(data, off + 8u64)?
-    let strings_offset = get_u32be(data, off + 12u64)?
-    let mem_offset = get_u32be(data, off + 16u64)?
-    let version = get_u32be(data, off + 20u64)?
-    let min_compatible = get_u32be(data, off + 24u64)?
-    let cpu_id = get_u32be(data, off + 28u64)?
-    let strings_size = get_u32be(data, off + 32u64)?
-    let struct_size = get_u32be(data, off + 36u64)?
+    let total_size = get_u32be(data, off + 4)?
+    let struct_offset = get_u32be(data, off + 8)?
+    let strings_offset = get_u32be(data, off + 12)?
+    let mem_offset = get_u32be(data, off + 16)?
+    let version = get_u32be(data, off + 20)?
+    let min_compatible = get_u32be(data, off + 24)?
+    let cpu_id = get_u32be(data, off + 28)?
+    let strings_size = get_u32be(data, off + 32)?
+    let struct_size = get_u32be(data, off + 36)?
 
-    if version != 17u64 || min_compatible != 16u64 { return .None }
+    if version != 17 || min_compatible != 16 { return .None }
     // Upstream tests the struct alignment with a bitwise `&` and the
     // reservation offset with `%`.
-    if (struct_offset & 4u64) != 0u64 { return .None }
-    if mem_offset % 8u64 != 0u64 { return .None }
+    if (struct_offset & 4) != 0 { return .None }
+    if mem_offset % 8 != 0 { return .None }
     if struct_offset < DTB_HEADER_SIZE || strings_offset < DTB_HEADER_SIZE || mem_offset < DTB_HEADER_SIZE { return .None }
 
     .Some(DtbHeader {
-        total_size: total_size,
-        version: version,
-        cpu_id: cpu_id,
-        struct_offset: struct_offset,
-        strings_offset: strings_offset,
-        struct_size: struct_size,
-        strings_size: strings_size,
+        total_size,
+        version,
+        cpu_id,
+        struct_offset,
+        strings_offset,
+        struct_size,
+        strings_size,
     })
 }
 
 pub fn sig_dtb_parse(data: [u8], off: u64) -> Option<Hit> {
     if !starts_with(data, off, DTB_MAGIC) { return .None }
     let header = dtb_parse_header(data, off)?
-    let struct_end: u64 = off + header.struct_offset + header.struct_size
-    let strings_end: u64 = off + header.strings_offset + header.strings_size
+    let struct_end = off + header.struct_offset + header.struct_size
+    let strings_end = off + header.strings_offset + header.strings_size
     if data.len() < struct_end || data.len() < strings_end { return .None }
 
-    let desc: str = "Device tree blob (DTB), version: ${header.version}, CPU ID: ${header.cpu_id}, total size: ${header.total_size} bytes"
     .Some(Hit {
         name: "dtb",
         offset: off,
         size: header.total_size,
-        description: desc,
+        description: "Device tree blob (DTB), version: ${header.version}, CPU ID: ${header.cpu_id}, total size: ${header.total_size} bytes",
         confidence: CONF_MED,
     })
 }
 
 priv fn dtb_align4(x: u64) -> u64 {
-    let rem: u64 = x % 4u64
-    if rem == 0u64 { x } else { x + (4u64 - rem) }
+    let rem = x % 4
+    if rem == 0 { x } else { x + (4 - rem) }
 }
 
 /// Parse one structure entry at `rel` (relative to the DTB start at `base`),
 /// with `avail` bytes of DTB data from `base`.
 pub fn dtb_parse_node(data: [u8], base: u64, avail: u64, header: DtbHeader, rel: u64) -> DtbNode {
-    let node: DtbNode = DtbNode {
+    let node = DtbNode {
         begin: false,
         end: false,
         eof: false,
         nop: false,
         property: false,
         name: "",
-        data_rel: 0u64,
-        data_len: 0u64,
-        total_size: 0u64,
+        data_rel: 0,
+        data_len: 0,
+        total_size: 0,
     }
-    if rel > avail || avail - rel < 4u64 { return node }
+    if rel > avail || avail - rel < 4 { return node }
     let .Some(token) = get_u32be(data, base + rel) else { return node }
-    let remaining: u64 = avail - rel
-    node.total_size = 4u64
+    let remaining = avail - rel
+    node.total_size = 4
 
     if token == DTB_TOKEN_END {
         node.end = true
@@ -114,27 +113,27 @@ pub fn dtb_parse_node(data: [u8], base: u64, avail: u64, header: DtbHeader, rel:
         node.nop = true
     } else if token == DTB_TOKEN_EOF {
         node.eof = true
-    } else if remaining > 4u64 {
+    } else if remaining > 4 {
         if token == DTB_TOKEN_BEGIN {
-            let name_start: u64 = rel + 4u64
-            let name: str = cstring(data, base + name_start, avail - name_start)
+            let name_start = rel + 4
+            let name = cstring(data, base + name_start, avail - name_start)
             node.name = name
             node.begin = true
-            node.total_size = 4u64 + dtb_align4(node.name.len() + 1u64)
+            node.total_size = 4 + dtb_align4(node.name.len() + 1)
         } else if token == DTB_TOKEN_PROP {
             // Property token plus the 8-byte property header.
-            if remaining >= 12u64 {
-                let .Some(data_len) = get_u32be(data, base + rel + 4u64) else { return node }
-                let .Some(name_offset) = get_u32be(data, base + rel + 8u64) else { return node }
-                node.total_size = 12u64
-                if data_len <= remaining - 12u64 {
-                    node.data_rel = rel + 12u64
+            if remaining >= 12 {
+                let .Some(data_len) = get_u32be(data, base + rel + 4) else { return node }
+                let .Some(name_offset) = get_u32be(data, base + rel + 8) else { return node }
+                node.total_size = 12
+                if data_len <= remaining - 12 {
+                    node.data_rel = rel + 12
                     node.data_len = data_len
-                    node.total_size = 12u64 + dtb_align4(data_len)
-                    let strings_at: u64 = header.strings_offset + name_offset
+                    node.total_size = 12 + dtb_align4(data_len)
+                    let strings_at = header.strings_offset + name_offset
                     if strings_at <= avail {
-                        let name: str = cstring(data, base + strings_at, avail - strings_at)
-                        if name.len() > 0u64 {
+                        let name = cstring(data, base + strings_at, avail - strings_at)
+                        if name.len() > 0 {
                             node.name = name
                             node.property = true
                         }

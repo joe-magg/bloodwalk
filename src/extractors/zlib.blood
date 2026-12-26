@@ -19,14 +19,16 @@ pub fn extract_deflate(input: std.ReadMap, start: u64, around: u64, outdir: str)
 
 /// A 2-byte header, and an Adler-32 at the end, which must be right.
 pub fn ext_zlib(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    if !has_bytes(input.view_of(), off, 3) { return extr_result(false, 0) }
+    let data = input.view_of()
+    if !has_bytes(data, off, 3) { return extr_result(false, 0) }
     let inf = deflate_inflate_stream(input, off + 2, outdir, true)
-    if inf.ok && get_u32be(input.view_of(), off + 2 + inf.consumed) != .Some(inf.adler.to_u64()) { return extr_result(false, 0) }
+    if inf.ok && get_u32be(data, off + 2 + inf.consumed) != .Some(inf.adler.to_u64()) { return extr_result(false, 0) }
     deflate_result(inf, 6)
 }
 
 /// Signed GPG data has a 2-byte header and no checksum.
 pub fn ext_gpg(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    if !has_bytes(input.view_of(), off, 2) { return extr_result(false, 0) }
+    let data = input.view_of()
+    if !has_bytes(data, off, 2) { return extr_result(false, 0) }
     extract_deflate(input, off + 2, 2, outdir)
 }

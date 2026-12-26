@@ -16,8 +16,8 @@ pub fn mk_short_magic(name: str, bytes: Vec<u8>, magic_offset: u64) -> Magic {
 /// Port of `include_signature`: an include list wins over an exclude list, and
 /// names compare case-insensitively.
 pub fn sig_allowed(name: str, include: [str], exclude: [str]) -> bool {
-    let lname: str = ascii_lower(name)
-    if include.len() > 0u64 {
+    let lname = ascii_lower(name)
+    if include.len() > 0 {
         for n in include { if ascii_lower(n) == lname { return true } }
         return false
     }
@@ -39,10 +39,10 @@ pub struct ScanState {
 /// Port of the signature loading loop in `Binwalk::configure`. Under
 /// `search_all`, short patterns are searched for everywhere like any other.
 pub fn scan_state_new(include: [str], exclude: [str], search_all: bool) -> ScanState {
-    let shorts: Vec<Magic> = Vec.new<Magic>()
-    let patterns: Vec<Magic> = Vec.new<Magic>()
-    let names: Set<str> = Set.new<str>()
-    let all: Vec<Magic> = magic_table()
+    let shorts = Vec.new<Magic>()
+    let patterns = Vec.new<Magic>()
+    let names = Set.new<str>()
+    let all = magic_table()
     for m in all.view_of() {
         if !sig_allowed(m.name, include, exclude) { continue }
         names.insert(m.name.clone())
@@ -52,8 +52,8 @@ pub fn scan_state_new(include: [str], exclude: [str], search_all: bool) -> ScanS
             patterns.push(m.clone())
         }
     }
-    let ac: AcState = ac_build(patterns.view_of())
-    ScanState { shorts: shorts, patterns: patterns, ac: ac, signature_count: names.len(), pattern_count: shorts.len() + patterns.len() }
+    let ac = ac_build(patterns.view_of())
+    ScanState { shorts, patterns, ac, signature_count: names.len(), pattern_count: shorts.len() + patterns.len() }
 }
 
 pub fn scan_input(state: ScanState, input: std.ReadMap) -> Vec<Hit> {
@@ -64,8 +64,8 @@ pub fn scan_input(state: ScanState, input: std.ReadMap) -> Vec<Hit> {
 /// name and offset; at most `limit`, and none further than `LOOK_AHEAD` bytes away.
 pub fn upcoming(state: ScanState, input: std.ReadMap, from: u64, limit: u64, wanted: |str| -> bool) -> Vec<(str, u64)> {
     let data = input.view_of()[..std.num.min(input.len(), from.saturating_add(LOOK_AHEAD))]
-    let found: Vec<(str, u64)> = []
-    let node: u64 = 0
+    let found = Vec.new<(str, u64)>()
+    let node = 0u64
     let i = from
     while i < data.len() && found.len() < limit {
         let (at, reached) = ac_advance(data, state.ac, i, node)
@@ -73,7 +73,7 @@ pub fn upcoming(state: ScanState, input: std.ReadMap, from: u64, limit: u64, wan
         node = reached
         i = at + 1
         for pattern in state.ac.out[node] {
-            let name: str = state.patterns[pattern].name
+            let name = state.patterns[pattern].name
             if wanted(name) { found.push((name.clone(), i - state.ac.pat_len[pattern])) }
         }
     }
@@ -85,16 +85,16 @@ priv const LOOK_AHEAD: u64 = 16777216
 /// `scan_input` with something else in place of `parse_sig`, except for the signatures
 /// that use the memo.
 pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |str, u64| -> Option<Hit> from { parse }) -> Vec<Hit> {
-    let data: [u8] = input.view_of()
-    let memo: ScanMemo = scan_memo_new()
-    let hits: Vec<Hit> = Vec.new<Hit>()
-    let available: u64 = data.len()
-    let next_valid: u64 = 0u64
+    let data = input.view_of()
+    let memo = scan_memo_new()
+    let hits = Vec.new<Hit>()
+    let available = data.len()
+    let next_valid = 0u64
 
     // Short signatures: only at their fixed offset from the start of the file,
     // and (upstream quirk) only if data extends past the magic bytes. Only the
     // first valid pattern of each signature counts.
-    let done: str = ""
+    let done = ""
     for m in state.shorts.view_of() {
         if m.name == done { continue }
         if available <= m.magic_offset + m.pat.len() { continue }
@@ -110,19 +110,19 @@ pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |str, u64| -> O
     // pattern ending at a byte is tried. A confident hit of known size restarts
     // the automaton just past that hit; the outer loop ends once a pass makes
     // no forward progress.
-    let released: u64 = 0u64
-    let started: bool = false
-    let prev_valid: u64 = 0u64
+    let released = 0u64
+    let started = false
+    let prev_valid = 0u64
     while next_valid < available && (!started || next_valid > prev_valid) {
         started = true
         prev_valid = next_valid
-        let i: u64 = next_valid
-        let node: u64 = 0u64
-        let restart: bool = false
+        let i = next_valid
+        let node = 0u64
+        let restart = false
         release_behind(input, mut released, i)
         while !restart {
-            let stop: u64 = if available - released > RELEASE_STEP { released + RELEASE_STEP } else { available }
-            let (at, reached): (u64, u64) = ac_advance(data[0u64..stop], state.ac, i, node)
+            let stop = if available - released > RELEASE_STEP { released + RELEASE_STEP } else { available }
+            let (at, reached) = ac_advance(data[0..stop], state.ac, i, node)
             if at >= stop {
                 if stop == available { break }
                 release_pages(input)
@@ -132,16 +132,16 @@ pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |str, u64| -> O
                 continue
             }
             node = reached
-            i = at + 1u64
+            i = at + 1
             for pi in state.ac.out[node].view_of() {
-                let moff: u64 = i - state.ac.pat_len[pi]
-                let name: str = state.patterns[pi].name
-                let found: Option<Hit> = if uses_memo(name) { parse_sig_with(name, input, moff, mut memo) } else { parse(name, moff) }
+                let moff = i - state.ac.pat_len[pi]
+                let name = state.patterns[pi].name
+                let found = if uses_memo(name) { parse_sig_with(name, input, moff, mut memo) } else { parse(name, moff) }
                 let .Some(hit) = found else { continue }
                 // Deviation: upstream's sum wraps around for a header that claims nearly
                 // 2^64 bytes, and it then misses everything after that header.
                 if hit.offset > available || hit.size > available - hit.offset { continue }
-                let skip: bool = hit.confidence >= CONF_MED && hit.size > 0u64
+                let skip = hit.confidence >= CONF_MED && hit.size > 0
                 hits.push(hit.clone())
                 if skip {
                     next_valid = hit.offset + hit.size
@@ -160,13 +160,13 @@ pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |str, u64| -> O
 /// Deviation: upstream orders equal offsets by a random UUID, so its choice
 /// between equal-confidence hits at one offset is arbitrary; ours is stable.
 priv fn resolve_conflicts(sorted: Vec<Hit>, available: u64) -> Vec<Hit> {
-    let out: Vec<Hit> = Vec.new<Hit>()
-    let next_valid: u64 = 0u64
+    let out = Vec.new<Hit>()
+    let next_valid = 0u64
     for h in sorted.view_of() {
-        let n: u64 = out.len()
-        if n > 0u64 && out[n - 1u64].offset == h.offset {
-            if h.confidence <= out[n - 1u64].confidence { continue }
-            let _ = out.pop() ?? h.clone()
+        let n = out.len()
+        if n > 0 && out[n - 1].offset == h.offset {
+            if h.confidence <= out[n - 1].confidence { continue }
+            out.truncate(n - 1)
         } else if h.offset < next_valid {
             continue
         }
@@ -179,11 +179,11 @@ priv fn resolve_conflicts(sorted: Vec<Hit>, available: u64) -> Vec<Hit> {
 
 /// A hit of unknown size runs to the next medium+ confidence hit, or EOF.
 priv fn fill_unknown_sizes(move hits: Vec<Hit>, available: u64) -> Vec<Hit> {
-    let next_off: u64 = available
-    let i: u64 = hits.len()
-    while i > 0u64 {
-        i = i - 1u64
-        if hits[i].size == 0u64 { hits[i].size = next_off - hits[i].offset }
+    let next_off = available
+    let i = hits.len()
+    while i > 0 {
+        i = i - 1
+        if hits[i].size == 0 { hits[i].size = next_off - hits[i].offset }
         if hits[i].confidence >= CONF_MED { next_off = hits[i].offset }
     }
     hits

@@ -7,19 +7,15 @@ priv fn t_ntfs_put_u16(mut b: Vec<u8>, off: u64, v: u64) {
 }
 
 priv fn t_ntfs_put_u64(mut b: Vec<u8>, off: u64, v: u64) {
-    let i: u64 = 0u64
-    while i < 8u64 {
+    for i in 0..8u64 {
         b[off + i] = ((v >> (8u64 * i)) & 255u64).to_u8()
-        i = i + 1u64
     }
 }
 
 priv fn t_ntfs_zeros(n: u64) -> Vec<u8> {
     let out: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < n {
+    for i in 0..n {
         out.push(0u8)
-        i = i + 1u64
     }
     out
 }
@@ -51,24 +47,20 @@ priv fn t_ntfs_make(prefix: u64, bytes_per_sector: u64, sector_count: u64, extra
 
 priv fn t_ntfs_patch_byte(buf: [u8], idx: u64, val: u8) -> Vec<u8> {
     let out: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < buf.len() {
+    for i in 0..buf.len() {
         if i == idx {
             out.push(val)
         } else {
             out.push(buf[i])
         }
-        i = i + 1u64
     }
     out
 }
 
 priv fn t_ntfs_take(buf: [u8], n: u64) -> Vec<u8> {
     let out: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < n && i < buf.len() {
+    for i in 0..std.num.min(n, buf.len()) {
         out.push(buf[i])
-        i = i + 1u64
     }
     out
 }
@@ -143,10 +135,8 @@ test "ntfs rejects truncated, garbage, and hostile offsets" {
     assert sig_ntfs_parse(empty.view_of(), 0u64) is .None
 
     let garbage: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < 64u64 {
+    for i in 0..64u64 {
         garbage.push(0xffu8)
-        i = i + 1u64
     }
     assert sig_ntfs_parse(garbage.view_of(), 0u64) is .None
     assert sig_ntfs_parse(buf.view_of(), buf.len()) is .None
@@ -156,11 +146,9 @@ test "ntfs rejects truncated, garbage, and hostile offsets" {
 test "ntfs every prefix length does not trap" {
     let buf: Vec<u8> = t_ntfs_make(0x40u64, 512u64, 7u64, 0u64)
     let n: u64 = buf.len()
-    let cut: u64 = 0u64
-    while cut < n {
+    for cut in 0..n {
         let p: Vec<u8> = t_ntfs_take(buf.view_of(), cut)
         assert sig_ntfs_parse(p.view_of(), 0x40u64) is .None
-        cut = cut + 1u64
     }
     match sig_ntfs_parse(buf.view_of(), 0x40u64) {
         .Some(h) => {

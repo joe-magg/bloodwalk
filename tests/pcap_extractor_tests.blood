@@ -20,8 +20,7 @@ priv fn xtpcap_u32be(mut b: Vec<u8>, at: u64, v: u64) {
 /// big-endian (endian magic bytes 1A 2B 3C 4D -> read LE 0x4D3C2B1A).
 priv fn xtpcap_valid(prefix: u64, big: bool) -> Vec<u8> {
     let b: Vec<u8> = Vec.new<u8>()
-    let n: u64 = 0u64
-    while n < prefix + 48u64 { b.push(0u8); n = n + 1u64 }
+    for n in 0..prefix + 48u64 { b.push(0u8) }
     let base: u64 = prefix
     let sec: u64 = base
     let idb: u64 = base + 28u64
@@ -54,10 +53,8 @@ test "ext_pcap writes capture.pcapng with exact source slice" {
         assert r.size == .Some(48u64)
         let data: Vec<u8> = std.sys.Fs.read("/out_pcapw/capture.pcapng")?
         assert data.len() == 48u64
-        let i: u64 = 0u64
-        while i < 48u64 {
+        for i in 0..48u64 {
             assert data[i] == buf[6u64 + i]
-            i = i + 1u64
         }
     }
 }
@@ -71,8 +68,7 @@ test "ext_pcap supports big-endian sections and rejects incomplete/garbage input
 
         // Only the section block (block_count = 1) must fail.
         let only_section: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < 28u64 { only_section.push(big[i]); i = i + 1u64 }
+        for i in 0..28u64 { only_section.push(big[i]) }
         let r1: ExtrResult = extract_bytes("pcapng", only_section.view_of(), 0u64, "/out_pcapf")
         assert !r1.success
 
@@ -83,8 +79,7 @@ test "ext_pcap supports big-endian sections and rejects incomplete/garbage input
         assert !r2.success
 
         let junk: Vec<u8> = Vec.new<u8>()
-        let k: u64 = 0u64
-        while k < 64u64 { junk.push(0x41u8); k = k + 1u64 }
+        for k in 0..64u64 { junk.push(0x41u8) }
         let r3: ExtrResult = extract_bytes("pcapng", junk.view_of(), 0u64, "/out_pcapf")
         assert !r3.success
         let exists: bool = std.sys.Fs.exists("/out_pcapf/capture.pcapng")?

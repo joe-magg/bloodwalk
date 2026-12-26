@@ -20,11 +20,11 @@ pub fn sig_pkcs_der_hash_magics() -> Vec<Magic> {
 }
 
 pub fn sig_pkcs_der_hash_parse(data: [u8], off: u64) -> Option<Hit> {
-    let (name, size) = if starts_with(data, off, PKCS_DER_MD5) { ("MD5", 18u64) }
-        else if starts_with(data, off, PKCS_DER_SHA1) { ("SHA1", 15u64) }
-        else if starts_with(data, off, PKCS_DER_SHA256) { ("SHA256", 19u64) }
-        else if starts_with(data, off, PKCS_DER_SHA384) { ("SHA384", 19u64) }
-        else if starts_with(data, off, PKCS_DER_SHA512) { ("SHA512", 18u64) }
+    let (name, size): (str, u64) = if starts_with(data, off, PKCS_DER_MD5) { ("MD5", 18) }
+        else if starts_with(data, off, PKCS_DER_SHA1) { ("SHA1", 15) }
+        else if starts_with(data, off, PKCS_DER_SHA256) { ("SHA256", 19) }
+        else if starts_with(data, off, PKCS_DER_SHA384) { ("SHA384", 19) }
+        else if starts_with(data, off, PKCS_DER_SHA512) { ("SHA512", 18) }
         else { return .None }
     .Some(Hit {
         name: "pkcs_der_hash",

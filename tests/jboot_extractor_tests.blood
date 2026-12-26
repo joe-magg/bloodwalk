@@ -3,10 +3,8 @@ namespace bloodwalk
 
 priv fn jbx_buf(n: u64, fill: u8) -> Vec<u8> {
     let v: Vec<u8> = Vec.with_capacity<u8>(n)
-    let i: u64 = 0u64
-    while i < n {
+    for i in 0..n {
         v.push(fill)
-        i = i + 1u64
     }
     v
 }
@@ -21,15 +19,11 @@ priv fn jbx_sch2_valid(base: u64, tail: u64) -> Vec<u8> {
         0x01, 0x00, 0x00, 0x00, 0xaa, 0xbb, 0xcc, 0xdd,
         0xc3, 0x51, 0x98, 0xc1, 0x28, 0x00, 0x04, 0x00,
     ]
-    let i: u64 = 0u64
-    while i < 40u64 {
+    for i in 0..40u64 {
         v[base + i] = header[i]
-        i = i + 1u64
     }
-    let k: u64 = 0u64
-    while k < 16u64 {
+    for k in 0..16u64 {
         v[base + 40u64 + k] = (0x10u64 + k).to_u8()
-        k = k + 1u64
     }
     v
 }

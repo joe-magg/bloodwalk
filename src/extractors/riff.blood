@@ -3,9 +3,9 @@
 namespace bloodwalk
 
 pub fn ext_riff(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    let hit: Option<Hit> = sig_riff_parse(data, off)
-    let is_wave: bool = match riff_chunk_type(data, off) {
+    let data = input.view_of()
+    let hit = sig_riff_parse(data, off)
+    let is_wave = match riff_chunk_type(data, off) {
         .Some(chunk_type) => chunk_type == "WAVE",
         .None => false,
     }

@@ -71,10 +71,8 @@ priv fn lz_append_v2(mut v: Vec<u8>, header_size: u64, n_lit: u64, n_lmd: u64) {
     lz_push_u32le(mut v, header_size)
     lz_push_u32le(mut v, 0u64) // state_fields
     // Pad up to header_size if it is larger than the 32-byte structure.
-    let i: u64 = 32u64
-    while i < header_size {
+    for i in 32..header_size {
         v.push(0u8)
-        i = i + 1u64
     }
     let j: u64 = 0
     while j < n_lit + n_lmd {
@@ -99,10 +97,8 @@ priv fn lz_append_v1(mut v: Vec<u8>, n_lit_payload: u64, n_lmd_payload: u64) {
     // l_state, m_state, d_state (u16 each) -> total 50 bytes.
     lz_push_bytes(mut v, [0u8, 0u8, 0u8, 0u8, 0u8, 0u8])
     // Remaining frequency-table bytes up to the 770-byte header size.
-    let i: u64 = 50u64
-    while i < 770u64 {
+    for i in 50..770u64 {
         v.push(0u8)
-        i = i + 1u64
     }
     let j: u64 = 0
     while j < n_lit_payload + n_lmd_payload {

@@ -10,9 +10,9 @@ pub struct AcEdge {
     to: u64
 }
 
-priv const AC_DEEP: u8 = 0u8
-priv const AC_SHALLOW: u8 = 1u8
-priv const AC_ACCEPT: u8 = 2u8
+priv const AC_DEEP: u8 = 0
+priv const AC_SHALLOW: u8 = 1
+priv const AC_ACCEPT: u8 = 2
 
 /// Built automaton as a dense DFA: `next[state * 256 + byte]` is the following
 /// state, with failure links already folded in. `out[state]` lists the patterns
@@ -43,28 +43,28 @@ priv fn ac_edge_find(edges: [AcEdge], b: u8) -> Option<u64> {
 
 /// Build the automaton. An empty pattern never matches.
 pub fn ac_build(magics: [Magic]) -> AcState {
-    let goto: Vec<Vec<AcEdge>> = Vec.new<Vec<AcEdge>>()
-    let flink: Vec<u64> = Vec.new<u64>()
-    let out: Vec<Vec<u64>> = Vec.new<Vec<u64>>()
-    let pat_len: Vec<u64> = Vec.new<u64>()
+    let goto = Vec.new<Vec<AcEdge>>()
+    let flink = Vec.new<u64>()
+    let out = Vec.new<Vec<u64>>()
+    let pat_len = Vec.new<u64>()
     goto.push(Vec.new<AcEdge>())
-    flink.push(0u64)
+    flink.push(0)
     out.push(Vec.new<u64>())
 
     // Insert every pattern into the trie.
-    for pi in 0u64..magics.len() {
-        let pat: [u8] = magics[pi].pat.view_of()
+    for pi in 0..magics.len() {
+        let pat = magics[pi].pat.view_of()
         pat_len.push(pat.len())
-        if pat.len() == 0u64 { continue }
-        let s: u64 = 0
+        if pat.len() == 0 { continue }
+        let s = 0u64
         for b in pat {
             let found = ac_edge_find(goto[s].view_of(), b)
             match found {
                 .Some(nx) => { s = nx }
                 .None => {
-                    let ns: u64 = goto.len()
+                    let ns = goto.len()
                     goto.push(Vec.new<AcEdge>())
-                    flink.push(0u64)
+                    flink.push(0)
                     out.push(Vec.new<u64>())
                     goto[s].push(AcEdge { b: b, to: ns })
                     s = ns
@@ -74,31 +74,30 @@ pub fn ac_build(magics: [Magic]) -> AcState {
         out[s].push(pi)
     }
 
-    let nstates: u64 = goto.len()
+    let nstates = goto.len()
 
     // BFS failure links; merge failure-state outputs so each state's output
     // list is complete.
-    let q: Vec<u64> = Vec.new<u64>()
-    let qh: u64 = 0
+    let q = Vec.new<u64>()
+    let qh = 0u64
     for e in goto[0].view_of() {
-        let root_child: u64 = e.to
-        flink[root_child] = 0u64
-        q.push(root_child)
+        flink[e.to] = 0
+        q.push(e.to)
     }
     while qh < q.len() {
-        let r: u64 = q[qh]
-        qh = qh + 1u64
+        let r = q[qh]
+        qh = qh + 1
         for e in goto[r].view_of() {
-            let b: u8 = e.b
-            let u: u64 = e.to
-            let mut_f: u64 = flink[r]
+            let b = e.b
+            let u = e.to
+            let mut_f = flink[r]
             let target = ac_edge_find(goto[mut_f].view_of(), b)
             loop {
                 match target {
                     .Some(t) => { flink[u] = t; break }
                     .None => {
-                        if mut_f == 0u64 {
-                            flink[u] = 0u64
+                        if mut_f == 0 {
+                            flink[u] = 0
                             break
                         }
                         mut_f = flink[mut_f]
@@ -107,7 +106,7 @@ pub fn ac_build(magics: [Magic]) -> AcState {
                 // Recompute target for the next failure state.
                 target = ac_edge_find(goto[mut_f].view_of(), b)
             }
-            let extra: Vec<u64> = Vec.new<u64>()
+            let extra = Vec.new<u64>()
             for p in out[flink[u]].view_of() {
                 extra.push(p)
             }
@@ -120,82 +119,82 @@ pub fn ac_build(magics: [Magic]) -> AcState {
 
     // Fold failure links into a dense table. `q` is in BFS order, so a state's
     // failure row is always complete before the state itself is filled.
-    let next: Vec<u32> = Vec.with_capacity<u32>(nstates * 256u64)
-    let k: u64 = 0u64
-    while k < nstates * 256u64 { next.push(0u32); k = k + 1u64 }
+    let next = Vec.with_capacity<u32>(nstates * 256)
+    let k = 0u64
+    while k < nstates * 256 { next.push(0); k = k + 1 }
     for e in goto[0].view_of() { next[e.b.to_u64()] = e.to.to_u32() }
     for st in q.view_of() {
-        let row: u64 = st * 256u64
-        let frow: u64 = flink[st] * 256u64
-        let c: u64 = 0u64
-        while c < 256u64 { next[row + c] = next[frow + c]; c = c + 1u64 }
+        let row = st * 256
+        let frow = flink[st] * 256
+        let c = 0u64
+        while c < 256 { next[row + c] = next[frow + c]; c = c + 1 }
         for e in goto[st].view_of() { next[row + e.b.to_u64()] = e.to.to_u32() }
     }
-    let kind: Vec<u8> = Vec.filled<u8>(nstates, AC_DEEP)
+    let kind = Vec.filled<u8>(nstates, AC_DEEP)
     kind[0] = AC_SHALLOW
-    let pairs: [u8; 8192] = [0u8; 8192]
-    let mids: [u8; 8192] = [0u8; 8192]
+    let pairs = [0u8; 8192]
+    let mids = [0u8; 8192]
     for first in goto[0].view_of() {
         kind[first.to] = AC_SHALLOW
-        if out[first.to].len() > 0u64 {
+        if out[first.to].len() > 0 {
             // A one-byte pattern may be followed by anything. (None exist now.)
-            for second in 0u64..256u64 {
-                let p: u64 = first.b.to_u64() | (second << 8u64)
-                pairs[p >> 3u64] = pairs[p >> 3u64] | (1u64 << (p & 7u64)).to_u8()
+            for second in 0..256 {
+                let p = first.b.to_u64() | (second << 8)
+                pairs[p >> 3] = pairs[p >> 3] | (1 << (p & 7)).to_u8()
             }
             mids = [255u8; 8192]
         }
         for second in goto[first.to].view_of() {
-            let p: u64 = first.b.to_u64() | (second.b.to_u64() << 8u64)
-            pairs[p >> 3u64] = pairs[p >> 3u64] | (1u64 << (p & 7u64)).to_u8()
+            let p = first.b.to_u64() | (second.b.to_u64() << 8)
+            pairs[p >> 3] = pairs[p >> 3] | (1 << (p & 7)).to_u8()
             for third in goto[second.to].view_of() {
-                let m: u64 = second.b.to_u64() | (third.b.to_u64() << 8u64)
-                mids[m >> 3u64] = mids[m >> 3u64] | (1u64 << (m & 7u64)).to_u8()
+                let m = second.b.to_u64() | (third.b.to_u64() << 8)
+                mids[m >> 3] = mids[m >> 3] | (1 << (m & 7)).to_u8()
             }
             // A two-byte pattern may be followed by anything.
-            if out[second.to].len() > 0u64 {
-                for third in 0u64..256u64 {
-                    let m: u64 = second.b.to_u64() | (third << 8u64)
-                    mids[m >> 3u64] = mids[m >> 3u64] | (1u64 << (m & 7u64)).to_u8()
+            if out[second.to].len() > 0 {
+                for third in 0..256 {
+                    let m = second.b.to_u64() | (third << 8)
+                    mids[m >> 3] = mids[m >> 3] | (1 << (m & 7)).to_u8()
                 }
             }
         }
     }
-    for st in 0u64..nstates { if out[st].len() > 0u64 { kind[st] = AC_ACCEPT } }
+    for st in 0..nstates { if out[st].len() > 0 { kind[st] = AC_ACCEPT } }
 
-    AcState { next: next, kind: kind, pairs: pairs, mids: mids, out: out, pat_len: pat_len }
+    AcState { next, kind, pairs, mids, out, pat_len }
 }
 
 @inline(always)
 @overflow(wrap)
 priv fn ac_pair(pairs: [u8; 8192], word: u64, shift: u64) -> u64 {
-    let p: u64 = (word >> shift) & 0xFFFFu64
-    (pairs[p >> 3u64].to_u64() >> (p & 7u64)) & 1u64
+    let p = (word >> shift) & 0xFFFF
+    (pairs[p >> 3].to_u64() >> (p & 7)) & 1
 }
 
 /// First position from `from` where a pattern may start, judging by its first
 /// three bytes; near the end of `data` by two, and failing that the last byte.
 @overflow(wrap)
 priv fn ac_next_start(data: [u8], ac: AcState, from: u64) -> u64 {
-    let n: u64 = data.len()
-    let i: u64 = from
-    while i + 10u64 <= n {
-        let even: u64 = std.bytes.load_u64_le(data, i)
-        let odd: u64 = std.bytes.load_u64_le(data, i + 1u64)
-        let found: u64 = ac_pair(ac.pairs, even, 0u64) | (ac_pair(ac.pairs, odd, 0u64) << 1u64)
-            | (ac_pair(ac.pairs, even, 16u64) << 2u64) | (ac_pair(ac.pairs, odd, 16u64) << 3u64)
-            | (ac_pair(ac.pairs, even, 32u64) << 4u64) | (ac_pair(ac.pairs, odd, 32u64) << 5u64)
-            | (ac_pair(ac.pairs, even, 48u64) << 6u64) | (ac_pair(ac.pairs, odd, 48u64) << 7u64)
-        while found != 0u64 {
-            let at: u64 = i + found.trailing_zeros()
-            if ac_pair(ac.mids, data[at + 1u64].to_u64() | (data[at + 2u64].to_u64() << 8u64), 0u64) != 0u64 { return at }
-            found = found & (found - 1u64)
+    let n = data.len()
+    let i = from
+    while i + 10 <= n {
+        let even = std.bytes.load_u64_le(data, i)
+        let odd = std.bytes.load_u64_le(data, i + 1)
+        let found = ac_pair(ac.pairs, even, 0) | (ac_pair(ac.pairs, odd, 0) << 1)
+            | (ac_pair(ac.pairs, even, 16) << 2) | (ac_pair(ac.pairs, odd, 16) << 3)
+            | (ac_pair(ac.pairs, even, 32) << 4) | (ac_pair(ac.pairs, odd, 32) << 5)
+            | (ac_pair(ac.pairs, even, 48) << 6) | (ac_pair(ac.pairs, odd, 48) << 7)
+        while found != 0 {
+            let at = i + found.trailing_zeros()
+            if ac_pair(ac.mids, data[at + 1].to_u64() | (data[at + 2].to_u64() << 8), 0) != 0 { return at }
+            found = found & (found - 1)
         }
-        i = i + 8u64
+        i = i + 8
     }
-    while i + 2u64 <= n {
-        if ac_pair(ac.pairs, data[i].to_u64() | (data[i + 1u64].to_u64() << 8u64), 0u64) != 0u64 { return i }
-        i = i + 1u64
+    while i + 2 <= n {
+        if ac_pair(ac.pairs, data[i].to_u64() | (data[i + 1].to_u64() << 8), 0) != 0 { return i }
+        i = i + 1
     }
     i
 }
@@ -203,10 +202,10 @@ priv fn ac_next_start(data: [u8], ac: AcState, from: u64) -> u64 {
 /// End of the run of `b` that starts at `from`.
 @overflow(wrap)
 priv fn ac_run_end(data: [u8], from: u64, b: u8) -> u64 {
-    let same: u64 = b.to_u64() * 0x0101010101010101u64
-    let i: u64 = from
-    while i + 8u64 <= data.len() && std.bytes.load_u64_le(data, i) == same { i = i + 8u64 }
-    while i < data.len() && data[i] == b { i = i + 1u64 }
+    let same = b.to_u64() * 0x0101010101010101
+    let i = from
+    while i + 8 <= data.len() && std.bytes.load_u64_le(data, i) == same { i = i + 8 }
+    while i < data.len() && data[i] == b { i = i + 1 }
     i
 }
 
@@ -215,24 +214,24 @@ priv fn ac_run_end(data: [u8], from: u64, b: u8) -> u64 {
 /// `(data.len(), node)` when the input is exhausted.
 @overflow(wrap)
 pub fn ac_advance(data: [u8], ac: AcState, from: u64, node: u64) -> (u64, u64) {
-    let i: u64 = from
-    let s: u64 = node
-    let n: u64 = data.len()
-    let next: [u32] = ac.next.view_of()
-    let kind: [u8] = ac.kind.view_of()
+    let i = from
+    let s = node
+    let n = data.len()
+    let next = ac.next.view_of()
+    let kind = ac.kind.view_of()
     while i < n {
         if kind[s] == AC_SHALLOW {
             // A one-byte match is found again by starting over at that byte.
-            i = ac_next_start(data, ac, if s == 0u64 { i } else { i - 1u64 })
+            i = ac_next_start(data, ac, if s == 0 { i } else { i - 1 })
             s = next[data[i].to_u64()].to_u64()
             if kind[s] == AC_ACCEPT { return (i, s) }
-            i = i + 1u64
+            i = i + 1
             if i >= n { break }
         }
-        let to: u64 = next[s * 256u64 + data[i].to_u64()].to_u64()
+        let to = next[s * 256 + data[i].to_u64()].to_u64()
         if kind[to] == AC_ACCEPT { return (i, to) }
         // Long runs of one byte, usually padding, settle in one state.
-        i = if to == s { ac_run_end(data, i, data[i]) } else { i + 1u64 }
+        i = if to == s { ac_run_end(data, i, data[i]) } else { i + 1 }
         s = to
     }
     (n, s)

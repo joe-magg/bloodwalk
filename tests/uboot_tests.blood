@@ -58,8 +58,7 @@ test "U-Boot rejects non-digit start, empty/invalid version, bad magic" {
 test "U-Boot description truncates to 100 characters, not bytes" {
     // 1 digit + 120 ASCII letters => shown 1 + 99 = 100 characters.
     let ascii: Vec<u8> = tub_build(0u64, b"2", false)
-    let i: u64 = 0u64
-    while i < 120u64 { ascii.push(0x41u8); i = i + 1u64 }
+    for i in 0..120u64 { ascii.push(0x41u8) }
     match sig_uboot_parse(ascii.view_of(), 0u64) {
         .Some(h) => {
             assert h.size == 121u64
@@ -70,11 +69,9 @@ test "U-Boot description truncates to 100 characters, not bytes" {
     }
     // 'é' is two bytes; 100 characters of "2" + 99 * 'é' => 199 bytes shown.
     let unicode: Vec<u8> = tub_build(0u64, [0x32u8], false)
-    let k: u64 = 0u64
-    while k < 110u64 {
+    for k in 0..110u64 {
         unicode.push(0xC3u8)
         unicode.push(0xA9u8)
-        k = k + 1u64
     }
     match sig_uboot_parse(unicode.view_of(), 0u64) {
         .Some(h) => {
@@ -91,8 +88,7 @@ test "U-Boot prefix loop never traps" {
     let n: u64 = 0u64
     while n <= full.len() {
         let sub: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < n { sub.push(full[i]); i = i + 1u64 }
+        for i in 0..n { sub.push(full[i]) }
         let r: Option<Hit> = sig_uboot_parse(sub.view_of(), start)
         if n < start + 8u64 {
             assert r is .None

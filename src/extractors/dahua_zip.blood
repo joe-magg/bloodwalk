@@ -3,11 +3,11 @@
 namespace bloodwalk
 
 pub fn ext_dahua_zip(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let r: ExtrResult = extr_result(false, 0u64)
+    let r = extr_result(false, 0)
     let .Some((eof, _)) = zip_eocd_info(input, off) else { return r }
     r.size = .Some(eof - off)
     r.success = true
-    if eof > input.len() || eof < off + 2u64 {
+    if eof > input.len() || eof < off + 2 {
         r.success = false
         return r
     }
@@ -15,10 +15,10 @@ pub fn ext_dahua_zip(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult ne
         r.success = false
         return r
     }
-    let data: [u8] = input.view_of()
-    let at: u64 = off + 2u64
+    let data = input.view_of()
+    let at = off + 2
     while at < eof {
-        let next: u64 = if eof - at > RELEASE_STEP { at + RELEASE_STEP } else { eof }
+        let next = if eof - at > RELEASE_STEP { at + RELEASE_STEP } else { eof }
         if !append_file_under(outdir, "dahua.zip", data[at..next]) {
             r.success = false
             return r

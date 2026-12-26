@@ -26,13 +26,10 @@ test "pkcs der hash rejects short/corrupt prefixes and never traps" {
     let ms: Vec<Magic> = sig_pkcs_der_hash_magics()
     for m in ms.view_of() {
         let pat: [u8] = m.pat.view_of()
-        let n: u64 = 0u64
-        while n < pat.len() {
+        for n in 0..pat.len() {
             let p: Vec<u8> = Vec.new<u8>()
-            let i: u64 = 0u64
-            while i < n { p.push(pat[i]); i = i + 1u64 }
+            for i in 0..n { p.push(pat[i]) }
             assert sig_pkcs_der_hash_parse(p.view_of(), 0u64) is .None
-            n = n + 1u64
         }
         let bad: Vec<u8> = pat.to_vec()
         bad[pat.len() - 1u64] = bad[pat.len() - 1u64] ^ 1u8

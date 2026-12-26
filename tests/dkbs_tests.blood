@@ -25,11 +25,9 @@ priv fn dkbs_t_make(big_value: u64, little: bool, board: str, version: str, boot
 
 test "dkbs string checks, endianness and truncation" {
     let big: Vec<u8> = dkbs_t_make(4u64, false, "B", "1", "s", 4u64)
-    let n: u64 = 0u64
-    while n <= big.len() {
+    for n in 0..=big.len() {
         let r: Option<Hit> = sig_dkbs_parse(big.view_of()[0..n], 7u64)
         if n < big.len() { assert r.is_none() } else { assert r.is_some() }
-        n = n + 1u64
     }
     let .Some(h) = sig_dkbs_parse(big.view_of(), 7u64) else { assert false; return }
     assert h.offset == 0u64

@@ -19,18 +19,15 @@ priv fn extvx_put_u32(mut buf: Vec<u8>, at: u64, v: u64, big: bool) {
 /// name_ptr = k+1, value_ptr = k+0x100, type = stype, group = 0.
 priv fn extvx_build(start: u64, big: bool, count: u64, stype: u64) -> Vec<u8> {
     let buf: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < start { buf.push(0xaau8); i = i + 1u64 }
+    for i in 0..start { buf.push(0xaau8) }
     let need: u64 = start + count * 16u64
     while buf.len() < need { buf.push(0u8) }
-    let k: u64 = 0u64
-    while k < count {
+    for k in 0..count {
         let e: u64 = start + k * 16u64
         extvx_put_u32(mut buf, e, k + 1u64, big)
         extvx_put_u32(mut buf, e + 4u64, k + 0x100u64, big)
         extvx_put_u32(mut buf, e + 8u64, stype, big)
         extvx_put_u32(mut buf, e + 12u64, 0u64, big)
-        k = k + 1u64
     }
     buf
 }

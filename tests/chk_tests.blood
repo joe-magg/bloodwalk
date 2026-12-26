@@ -79,8 +79,7 @@ test "chk accepts 41-byte header boundary and rejects header_size bounds" {
 
 test "chk rejects empty or invalid board ID" {
     let empty: Vec<u8> = ck_t_raw()
-    let i: u64 = 40u64
-    while i < 64u64 { empty[i] = 0u8; i = i + 1u64 }
+    for i in 40..64u64 { empty[i] = 0u8 }
     assert sig_chk_parse(empty.view_of(), 0u64) is .None
 
     let invalid_utf8: Vec<u8> = ck_t_raw()

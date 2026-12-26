@@ -2,10 +2,8 @@
 namespace bloodwalk
 
 priv fn lzma_t_push_u64le(mut v: Vec<u8>, x: u64) {
-    let i: u64 = 0u64
-    while i < 8u64 {
+    for i in 0..8u64 {
         v.push(((x >> (i * 8u64)) & 255u64).to_u8())
-        i = i + 1u64
     }
 }
 
@@ -30,11 +28,9 @@ priv fn lzma_t_known_stream() -> Vec<u8> {
 
 priv fn lzma_t_prepend(prefix_len: u64, body: [u8], suffix_len: u64, fill: u8) -> Vec<u8> {
     let v: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < prefix_len { v.push(fill); i = i + 1u64 }
+    for i in 0..prefix_len { v.push(fill) }
     for b in body { v.push(b) }
-    let j: u64 = 0u64
-    while j < suffix_len { v.push(fill); j = j + 1u64 }
+    for j in 0..suffix_len { v.push(fill) }
     v
 }
 
@@ -63,8 +59,7 @@ test "lzma: known-size stream reports uncompressed size and ignores trailing dat
     // Patching the header back to unknown size is accepted (the stream has an
     // end marker), and reports -1.
     let u: Vec<u8> = s.clone()
-    let i: u64 = 0u64
-    while i < 8u64 { u[5u64 + i] = 0xFFu8; i = i + 1u64 }
+    for i in 0..8u64 { u[5u64 + i] = 0xFFu8 }
     let hit2 = parse_slice("lzma", u.view_of(), 0u64)
     let .Some(h2) = hit2 else { assert false; return }
     assert h2.size == 52u64
@@ -104,8 +99,7 @@ test "lzma: corrupt header fields, wrong known size and truncation are rejected"
 
     // Truncated header.
     let short: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < 13u64 { short.push(s[i]); i = i + 1u64 }
+    for i in 0..13u64 { short.push(s[i]) }
     assert parse_slice("lzma", short.view_of(), 0u64).is_none()
 }
 
@@ -116,8 +110,7 @@ test "lzma: header lookalike, prefix truncations and garbage never trap" {
 
     let s: Vec<u8> = lzma_t_unknown_stream()
     let full: Vec<u8> = lzma_t_prepend(3u64, s.view_of(), 0u64, 0xAAu8)
-    let n: u64 = 0u64
-    while n <= full.len() {
+    for n in 0..=full.len() {
         let slice = full.view_of()[0u64..n]
         let r: Option<Hit> = parse_slice("lzma", slice, 3u64)
         if n < full.len() {
@@ -126,14 +119,11 @@ test "lzma: header lookalike, prefix truncations and garbage never trap" {
             let .Some(h) = r else { assert false; return }
             assert h.size == 34u64
         }
-        n = n + 1u64
     }
 
     let g: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < 64u64 {
+    for i in 0..64u64 {
         g.push(((i * 53u64 + 7u64) % 256u64).to_u8())
-        i = i + 1u64
     }
     assert parse_slice("lzma", g.view_of(), 0u64).is_none()
     let empty: Vec<u8> = Vec.new<u8>()

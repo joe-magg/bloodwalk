@@ -4,18 +4,17 @@
 namespace bloodwalk
 
 pub fn ext_uimage(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    let .Some(hit) = sig_uimage_parse(input, off) else { return extr_result(false, 0u64) }
-    let header: u64 = 64u64
-    let .Some(data_size) = get_u32be(data, off + 12u64) else { return extr_result(false, hit.size) }
-    if hit.size != header + data_size {
+    let data = input.view_of()
+    let .Some(hit) = sig_uimage_parse(input, off) else { return extr_result(false, 0) }
+    let .Some(data_size) = get_u32be(data, off + 12) else { return extr_result(false, hit.size) }
+    if hit.size != UIMAGE_HEADER_SIZE + data_size {
         // Invalid data CRC: the extractor reports success with only the
         // header size and writes no file.
         return extr_result(true, hit.size)
     }
-    let name_off: u64 = off + 32u64
-    let name: str = cstring(data, name_off, data.len() - name_off)
-    let base: str = if name.len() == 0u64 { "uimage_data" } else { name.replace(" ", "_") }
-    let ok: bool = carve_input(outdir, "${base}.bin", input, off + header, data_size)
+    let name_off = off + 32
+    let name = cstring(data, name_off, data.len() - name_off)
+    let base = if name.len() == 0 { "uimage_data" } else { name.replace(" ", "_") }
+    let ok = carve_input(outdir, "${base}.bin", input, off + UIMAGE_HEADER_SIZE, data_size)
     extr_result(ok, hit.size)
 }

@@ -14,8 +14,7 @@ priv fn xtjpeg_jfif() -> Vec<u8> {
     xtjpeg_pair(mut v, 0x4Au8, 0x46u8)
     xtjpeg_pair(mut v, 0x49u8, 0x46u8)
     v.push(0x00u8)
-    let i: u64 = 0u64
-    while i < 9u64 { v.push(0x41u8); i = i + 1u64 }
+    for i in 0..9u64 { v.push(0x41u8) }
     v
 }
 
@@ -29,8 +28,7 @@ priv fn xtjpeg_sos_header(mut v: Vec<u8>) {
 
 priv fn xtjpeg_prefixed(prefix: u64, body: [u8]) -> Vec<u8> {
     let v: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < prefix { v.push(0x77u8); i = i + 1u64 }
+    for i in 0..prefix { v.push(0x77u8) }
     for b in body { v.push(b) }
     v
 }
@@ -49,10 +47,8 @@ test "ext_jpeg writes image.jpg for the marker-walk size" {
         assert r.size == .Some(body.len())
         let data: Vec<u8> = std.sys.Fs.read("/out_jpeg/image.jpg")?
         assert data.len() == body.len()
-        let i: u64 = 0u64
-        while i < body.len() {
+        for i in 0..body.len() {
             assert data[i] == buf[3u64 + i]
-            i = i + 1u64
         }
     }
 }
@@ -76,8 +72,7 @@ test "ext_jpeg stops at EOI inside SOS and rejects bad input" {
         assert !bad.success
         assert bad.size is .None
         let junk: Vec<u8> = Vec.new<u8>()
-        let k: u64 = 0u64
-        while k < 32u64 { junk.push(0x41u8); k = k + 1u64 }
+        for k in 0..32u64 { junk.push(0x41u8) }
         let jr: ExtrResult = extract_bytes("jpeg", junk.view_of(), 0u64, "/out_badj")
         assert !jr.success
         let exists: bool = std.sys.Fs.exists("/out_badj/image.jpg")?
@@ -94,8 +89,7 @@ test "ext_jpeg prefix truncations never trap" {
         let n: u64 = 0u64
         while n <= total {
             let p: Vec<u8> = Vec.new<u8>()
-            let i: u64 = 0u64
-            while i < n { p.push(buf[i]); i = i + 1u64 }
+            for i in 0..n { p.push(buf[i]) }
             let r: ExtrResult = extract_bytes("jpeg", p.view_of(), 2u64, "/out_truncj")
             if n < total {
                 assert !r.success

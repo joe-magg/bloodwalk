@@ -1,12 +1,9 @@
 /// gzip: port of binwalk signatures/gzip.rs (+ structures/gzip.rs).
 ///
-/// gzip registers the 3-byte magic 1f 8b 08 (deflate compression method).
-/// Size determination follows Rust's gzip_parser: parse the gzip header, then
-/// dry-run a raw DEFLATE stream at the end of the header. The dry run accepts
-/// and sizes the stream exactly as flate2/miniz_oxide 0.8.0 does (including
-/// its wrapping 32 KiB window), and requires at least one decompressed byte.
-/// Total size is header size + consumed deflate bytes + 4-byte CRC + 4-byte
-/// ISIZE; CRC/ISIZE values are not checked, as in Rust.
+/// The 3-byte magic 1f 8b 08 is deflate compression. The gzip header is parsed
+/// and the raw DEFLATE stream after it dry-run as miniz_oxide 0.8.0 does, with
+/// its wrapping 32 KiB window and at least one decompressed byte. Total size is
+/// header + deflate bytes + 8; CRC and ISIZE are not checked.
 namespace bloodwalk
 
 priv struct GzipInfo {
@@ -18,21 +15,21 @@ priv struct GzipInfo {
 
 priv fn gzip_os_name(id: u64) -> Option<str> {
     match id {
-        0u64 => .Some("FAT filesystem (MS-DOS, OS/2, NT/Win32"),
-        1u64 => .Some("Amiga"),
-        2u64 => .Some("VMS (or OpenVMS)"),
-        3u64 => .Some("Unix"),
-        4u64 => .Some("VM/CMS"),
-        5u64 => .Some("Atari TOS"),
-        6u64 => .Some("HPFS filesystem (OS/2, NT)"),
-        7u64 => .Some("Macintosh"),
-        8u64 => .Some("Z-System"),
-        9u64 => .Some("CP/M"),
-        10u64 => .Some("TOPS-20"),
-        11u64 => .Some("NTFS filesystem (NT)"),
-        12u64 => .Some("QDOS"),
-        13u64 => .Some("Acorn RISCOS"),
-        255u64 => .Some("unknown"),
+        0 => .Some("FAT filesystem (MS-DOS, OS/2, NT/Win32"),
+        1 => .Some("Amiga"),
+        2 => .Some("VMS (or OpenVMS)"),
+        3 => .Some("Unix"),
+        4 => .Some("VM/CMS"),
+        5 => .Some("Atari TOS"),
+        6 => .Some("HPFS filesystem (OS/2, NT)"),
+        7 => .Some("Macintosh"),
+        8 => .Some("Z-System"),
+        9 => .Some("CP/M"),
+        10 => .Some("TOPS-20"),
+        11 => .Some("NTFS filesystem (NT)"),
+        12 => .Some("QDOS"),
+        13 => .Some("Acorn RISCOS"),
+        255 => .Some("unknown"),
         _ => .None,
     }
 }
@@ -40,92 +37,76 @@ priv fn gzip_os_name(id: u64) -> Option<str> {
 /// Port of structures::gzip::parse_gzip_header.
 priv fn parse_gzip_header(data: [u8], off: u64) -> Option<GzipInfo> {
     if off > data.len() { return .None }
-    let avail: u64 = data.len() - off
-    if avail < 10u64 { return .None }
+    let avail = data.len() - off
+    if avail < 10 { return .None }
 
-    let method_b = get_u8(data, off + 2u64)?
-    let flags_b = get_u8(data, off + 3u64)?
-    let timestamp = get_u32le(data, off + 4u64)?
-    let osid_b = get_u8(data, off + 9u64)?
-    let method: u64 = method_b.to_u64()
-    let flags: u64 = flags_b.to_u64()
-    let osid: u64 = osid_b.to_u64()
+    let method = get_u8(data, off + 2)?.to_u64()
+    let flags = get_u8(data, off + 3)?.to_u64()
+    let timestamp = get_u32le(data, off + 4)?
+    let osid = get_u8(data, off + 9)?.to_u64()
+    if method != 8 || (flags & 224) != 0 { return .None }
+    let os = gzip_os_name(osid)?
 
-    // Sanity checks matching Rust: deflate compression, reserved flag bits clear, known OS id.
-    if method != 8u64 { return .None }
-    if (flags & 224u64) != 0u64 { return .None }
-    let os = match gzip_os_name(osid) { .Some(s) => s, .None => return .None }
-
-    let pos: u64 = 10u64
-
+    let pos = 10u64
     // Optional extra field: 4-byte header (id u16, extra_data_len u16) + extra data.
-    if (flags & 4u64) != 0u64 {
-        if pos + 4u64 > avail { return .None }
-        let extra_len = get_u16le(data, off + pos + 2u64)?
-        if extra_len > avail - pos - 4u64 { return .None }
-        pos = pos + 4u64 + extra_len
+    if (flags & 4) != 0 {
+        if pos + 4 > avail { return .None }
+        let extra_len = get_u16le(data, off + pos + 2)?
+        if extra_len > avail - pos - 4 { return .None }
+        pos = pos + 4 + extra_len
     }
 
     // Optional NUL-terminated original file name.
-    let original_name: str = ""
-    if (flags & 8u64) != 0u64 {
+    let original_name = ""
+    if (flags & 8) != 0 {
         if pos > avail { return .None }
-        let name: str = cstring(data, off + pos, avail - pos)
-        pos = pos + name.len() + 1u64
+        let name = cstring(data, off + pos, avail - pos)
+        pos = pos + name.len() + 1
         original_name = name
     }
 
     // Optional NUL-terminated comment (advances header size, not displayed).
-    if (flags & 16u64) != 0u64 {
+    if (flags & 16) != 0 {
         if pos > avail { return .None }
-        let comment: str = cstring(data, off + pos, avail - pos)
-        pos = pos + comment.len() + 1u64
+        let comment = cstring(data, off + pos, avail - pos)
+        pos = pos + comment.len() + 1
     }
 
     // Optional 2-byte header checksum field.
-    if (flags & 2u64) != 0u64 {
-        pos = pos + 2u64
+    if (flags & 2) != 0 {
+        pos = pos + 2
     }
 
     // The deflate data must start within the available bytes.
     if pos > avail { return .None }
-
-    .Some(GzipInfo { size: pos, timestamp: timestamp, os: os, original_name: original_name })
+    .Some(GzipInfo { size: pos, timestamp, os, original_name })
 }
 
 pub fn sig_gzip_magics() -> Vec<Magic> { [mk_magic("gzip", b"\x1F\x8B\x08")] }
 
 pub fn sig_gzip_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
-    let data: [u8] = input.view_of()
-    // Dry-run parse of the header and raw inflate of the deflate stream,
-    // mirroring Binwalk's gzip_decompress dry run + parse_gzip_header.
-    let hdr = match parse_gzip_header(data, off) { .Some(h) => h, .None => return .None }
-
-    let deflate_start: u64 = off + hdr.size
+    let data = input.view_of()
+    let hdr = parse_gzip_header(data, off)?
+    let deflate_start = off + hdr.size
     if deflate_start >= data.len() { return .None }
 
-    let inf: DfResult = deflate_inflate(input, deflate_start)
-    if !inf.ok || inf.out_len == 0u64 { return .None }
+    let inf = deflate_inflate(input, deflate_start)
+    if !inf.ok || inf.out_len == 0 { return .None }
     sig_gzip_hit(data, off, inf.consumed)
 }
 
 /// The hit for a stream already known to be valid, of `deflate_data_size` bytes.
 pub fn sig_gzip_hit(data: [u8], off: u64, deflate_data_size: u64) -> Option<Hit> {
     let hdr = parse_gzip_header(data, off)?
-    let total_size: u64 = hdr.size + deflate_data_size + 4u64 + 4u64
-
-    let original_file_name_text: str = ""
-    if hdr.original_name.len() > 0u64 {
-        original_file_name_text = " original file name: \"${hdr.original_name}\","
-    }
-
-    let description: str = "gzip compressed data,${original_file_name_text} operating system: ${hdr.os}, timestamp: ${epoch_str(hdr.timestamp)}, total size: ${total_size} bytes"
-
+    let total_size = hdr.size + deflate_data_size + 8
+    let original_file_name_text = if hdr.original_name.len() > 0 {
+        " original file name: \"${hdr.original_name}\","
+    } else { "" }
     .Some(Hit {
         name: "gzip",
         offset: off,
         size: total_size,
-        description: description,
+        description: "gzip compressed data,${original_file_name_text} operating system: ${hdr.os}, timestamp: ${epoch_str(hdr.timestamp)}, total size: ${total_size} bytes",
         confidence: CONF_HIGH,
     })
 }

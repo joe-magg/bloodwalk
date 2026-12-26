@@ -16,10 +16,8 @@ priv fn tex_put_u16le(mut buf: Vec<u8>, at: u64, v: u64) {
 /// TRX v2 at `off`, total_size 48, partitions at 32 and 40 (8 bytes each).
 priv fn tex_fixture(off: u64) -> Vec<u8> {
     let buf: Vec<u8> = Vec.new<u8>()
-    let p: u64 = 0u64
-    while p < off {
+    for p in 0..off {
         buf.push(0x55u8)
-        p = p + 1u64
     }
     while buf.len() < off + 32u64 {
         buf.push(0u8)
@@ -73,10 +71,8 @@ test "ext_trx rejects bad checksum and truncated input" {
 
         let full: Vec<u8> = tex_fixture(off)
         let cut: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < off + 30u64 {
+        for i in 0..off + 30u64 {
             cut.push(full[i])
-            i = i + 1u64
         }
         let cr: ExtrResult = extract_bytes("trx", cut.view_of(), off, "/out")
         assert !cr.success
@@ -87,10 +83,8 @@ test "ext_trx rejects out-of-order partitions" {
     provide { std.sys.MemFs } {
         let off: u64 = 4u64
         let buf: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < 60u64 {
+        for i in 0..60u64 {
             buf.push(0u8)
-            i = i + 1u64
         }
         tex_put_u32le(mut buf, off, 0x30524448u64)
         tex_put_u32le(mut buf, off + 4u64, 48u64)

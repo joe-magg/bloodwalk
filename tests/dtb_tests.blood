@@ -202,10 +202,8 @@ priv fn dtbt_build(base: u64, struct_bytes: Vec<u8>, strings: Vec<u8>) -> Vec<u8
     let strings_offset: u64 = struct_offset + struct_bytes.len()
     let total: u64 = strings_offset + strings.len()
     let v: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < base {
+    for i in 0..base {
         v.push(0xAAu8)
-        i = i + 1u64
     }
     dtbt_push_u32be(mut v, 0xD00DFEEDu64)
     dtbt_push_u32be(mut v, total)

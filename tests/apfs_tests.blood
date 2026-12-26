@@ -9,29 +9,23 @@ priv fn t_apfs_put_u32(mut b: Vec<u8>, off: u64, v: u64) {
 }
 
 priv fn t_apfs_put_u64(mut b: Vec<u8>, off: u64, v: u64) {
-    let i: u64 = 0u64
-    while i < 8u64 {
+    for i in 0..8u64 {
         b[off + i] = ((v >> (8u64 * i)) & 255u64).to_u8()
-        i = i + 1u64
     }
 }
 
 priv fn t_apfs_zeros(n: u64) -> Vec<u8> {
     let out: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < n {
+    for i in 0..n {
         out.push(0u8)
-        i = i + 1u64
     }
     out
 }
 
 priv fn t_apfs_take(buf: [u8], n: u64) -> Vec<u8> {
     let out: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < n && i < buf.len() {
+    for i in 0..std.num.min(n, buf.len()) {
         out.push(buf[i])
-        i = i + 1u64
     }
     out
 }
@@ -188,8 +182,7 @@ test "apfs every prefix length does not trap" {
     let buf: Vec<u8> = t_apfs_make(512u64, 1u64, 0u64, 0u64, 0u64, 0u64, 512u64, 512u64)
     let n: u64 = buf.len()
     assert n == 0x100u64 + 512u64
-    let cut: u64 = 0u64
-    while cut < n {
+    for cut in 0..n {
         let p: Vec<u8> = t_apfs_take(buf.view_of(), cut)
         match sig_apfs_parse(p.view_of(), 0x120u64) {
             .Some(h) => {
@@ -198,7 +191,6 @@ test "apfs every prefix length does not trap" {
             }
             .None => { }
         }
-        cut = cut + 1u64
     }
     match sig_apfs_parse(buf.view_of(), 0x120u64) {
         .Some(h) => {

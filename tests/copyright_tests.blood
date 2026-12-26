@@ -8,10 +8,8 @@ priv fn copyright_append_ascii(mut out: Vec<u8>, s: str) {
 
 priv fn copyright_prepend(v: [u8], n: u64, fill: u8) -> Vec<u8> {
     let out: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < n {
+    for i in 0..n {
         out.push(fill)
-        i = i + 1u64
     }
     for b in v { out.push(b) }
     out
@@ -107,10 +105,8 @@ test "copyright rejects invalid UTF-8 in string" {
 
 test "copyright rejects garbage bytes" {
     let g: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < 64u64 {
+    for i in 0..64u64 {
         g.push(0xffu8)
-        i = i + 1u64
     }
     assert parse_slice("copyright", g.view_of(), 0u64) is .None
     assert parse_slice("copyright", g.view_of(), 10u64) is .None
@@ -120,10 +116,8 @@ test "copyright truncates description to 100 characters" {
     // "Copyright " (10 chars) + 150 'a' => 160 chars.
     let d: Vec<u8> = Vec.new<u8>()
     copyright_append_ascii(mut d, "Copyright ")
-    let i: u64 = 0u64
-    while i < 150u64 {
+    for i in 0..150u64 {
         d.push(0x61u8)
-        i = i + 1u64
     }
     d.push(0x00u8)
     match parse_slice("copyright", d.view_of(), 0u64) {
@@ -142,11 +136,9 @@ test "copyright truncates description by chars not bytes" {
     // "copyright " (10 chars) + 120 two-byte U+00E9 chars.
     let d: Vec<u8> = Vec.new<u8>()
     copyright_append_ascii(mut d, "copyright ")
-    let i: u64 = 0u64
-    while i < 120u64 {
+    for i in 0..120u64 {
         d.push(0xc3u8)
         d.push(0xa9u8)
-        i = i + 1u64
     }
     d.push(0x00u8)
     match parse_slice("copyright", d.view_of(), 0u64) {

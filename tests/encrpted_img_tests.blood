@@ -3,8 +3,7 @@ namespace bloodwalk
 
 test "encrpted_img parser accepts any suffix and never traps" {
     let empty: [u8] = []
-    let n: u64 = 0u64
-    while n <= 8u64 {
+    for n in 0..=8u64 {
         let buf: Vec<u8> = Vec.new<u8>()
         for _ in 0..n { buf.push(0u8) }
         let .Some(h) = sig_encrpted_img_parse(empty, 0u64) else { assert false; return }
@@ -12,7 +11,6 @@ test "encrpted_img parser accepts any suffix and never traps" {
         assert h.confidence == CONF_MED
         let .Some(low) = sig_encrpted_img_parse(buf.view_of(), 3u64) else { assert false; return }
         assert low.confidence == CONF_LOW
-        n = n + 1u64
     }
     let .Some(far) = sig_encrpted_img_parse(empty, 0xFFFFFFFFFFFFFFFFu64) else { assert false; return }
     assert far.offset == 0xFFFFFFFFFFFFFFFFu64

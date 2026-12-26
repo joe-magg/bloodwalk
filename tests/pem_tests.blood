@@ -93,10 +93,8 @@ test "every registered key magic prefix is recognized for its type" {
         let buf: Vec<u8> = Vec.new<u8>()
         buf.push(0x5au8)
         // Append the actual full magic bytes.
-        let i: u64 = 0u64
-        while i < m.pat.len() {
+        for i in 0..m.pat.len() {
             buf.push(m.pat[i])
-            i = i + 1u64
         }
         pem_t_push_str(mut buf, "\nAQID\n")
         // Extractor accepts any END marker, not necessarily the matching one.
@@ -121,10 +119,8 @@ test "truncated, bad base64, non-utf8 and garbage PEM candidates are rejected" {
     // Cut before the END marker arrives (no END at all).
     let no_end: Vec<u8> = Vec.new<u8>()
     let cutoff: u64 = 3u64 + 37u64
-    let i: u64 = 0u64
-    while i < cutoff {
+    for i in 0..cutoff {
         no_end.push(full[i])
-        i = i + 1u64
     }
     assert parse_slice("pem_certificate", no_end.view_of(), 3u64).is_none()
 
@@ -181,10 +177,8 @@ test "every prefix truncation of the valid certificate fixture never traps" {
     let n: u64 = 0u64
     while n < full.len() {
         let p: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < n {
+        for i in 0..n {
             p.push(full[i])
-            i = i + 1u64
         }
         let r: Option<Hit> = parse_slice("pem_certificate", p.view_of(), 3u64)
         if n < min_ok_len {
@@ -211,10 +205,8 @@ test "every prefix truncation of the valid public key fixture never traps" {
     let n: u64 = 0u64
     while n < full.len() {
         let p: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < n {
+        for i in 0..n {
             p.push(full[i])
-            i = i + 1u64
         }
         let r: Option<Hit> = parse_slice("pem_public_key", p.view_of(), 2u64)
         if n < min_ok_len {

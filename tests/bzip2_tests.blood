@@ -12,15 +12,11 @@ priv fn bzt_repetitive() -> Vec<u8> { bzt_from_hex("425a683931415926535905cd3754
 
 priv fn bzt_prefixed(prefix_len: u64, body: [u8]) -> Vec<u8> {
     let v: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < prefix_len {
+    for i in 0..prefix_len {
         v.push(0x55u8)
-        i = i + 1u64
     }
-    let j: u64 = 0u64
-    while j < body.len() {
+    for j in 0..body.len() {
         v.push(body[j])
-        j = j + 1u64
     }
     v
 }
@@ -142,10 +138,8 @@ test "bzip2: corrupt stream fields are rejected" {
 test "bzip2: trailing bytes ignored for size; garbage and OOB rejected" {
     let s: Vec<u8> = bzt_hello()
     let mut_buf: Vec<u8> = bzt_prefixed(4u64, s.view_of())
-    let k: u64 = 0u64
-    while k < 11u64 {
+    for k in 0..11u64 {
         mut_buf.push(0x99u8)
-        k = k + 1u64
     }
     let hit = parse_slice("bzip2", mut_buf.view_of(), 4u64)
     let .Some(h) = hit else { assert false; return }
@@ -154,10 +148,8 @@ test "bzip2: trailing bytes ignored for size; garbage and OOB rejected" {
     assert h.description == "bzip2 compressed data, total size: 42 bytes"
 
     let g: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < 64u64 {
+    for i in 0..64u64 {
         g.push(((i * 37u64 + 11u64) % 256u64).to_u8())
-        i = i + 1u64
     }
     assert parse_slice("bzip2", g.view_of(), 0u64).is_none()
     let empty: Vec<u8> = Vec.new<u8>()

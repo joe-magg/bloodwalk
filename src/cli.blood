@@ -74,7 +74,7 @@ priv fn takes_many(name: str) -> bool { name == "exclude" || name == "include" }
 
 priv fn push_split(mut into: Vec<str>, text: str) {
     // An empty name is kept: as an --include it allows nothing, not everything.
-    for part in text.split(",") { into.push(part.clone()) }
+    into.append_move(text.split(","))
 }
 
 /// Apply one option. Returns an error message, "" on success.
@@ -83,23 +83,23 @@ priv fn apply_option(mut o: Options, name: str, values: [str]) -> str {
         "list" => o.list = true,
         "stdin" => o.stdin = true,
         "carve" => o.carve = true,
-        "png" => o.png = .Some(values[0u64].clone()),
+        "png" => o.png = .Some(values[0].clone()),
         "quiet" => o.quiet = true,
         "verbose" => o.verbose = true,
         "extract" => o.extract = true,
         "matryoshka" => o.matryoshka = true,
         "search-all" => o.search_all = true,
         "entropy" => o.entropy = true,
-        "log" => o.log_file = values[0u64].clone(),
-        "directory" => o.directory = values[0u64].clone(),
+        "log" => o.log_file = values[0].clone(),
+        "directory" => o.directory = values[0].clone(),
         "exclude" => { for v in values { push_split(mut o.exclude, v) } },
         "include" => { for v in values { push_split(mut o.include, v) } },
         "threads" => {
-            let n: Option<u64> = try { .Some(std.num.parse_u64(values[0u64])?) } catch {
+            let n: Option<u64> = try { .Some(std.num.parse_u64(values[0])?) } catch {
                 std.Malformed { .. } => .None,
                 std.Overflow { .. } => .None,
             }
-            let .Some(count) = n else { return "error: invalid value '${values[0u64]}' for '--threads <THREADS>'" }
+            let .Some(count) = n else { return "error: invalid value '${values[0]}' for '--threads <THREADS>'" }
             o.threads = .Some(count)
         },
         _ => return "error: unexpected argument '--${name}' found",
@@ -108,19 +108,19 @@ priv fn apply_option(mut o: Options, name: str, values: [str]) -> str {
 }
 
 /// Parse arguments (without the program name), of which there must be some to not get
-/// the help text. `.Err("help")` and
-/// `.Err("version")` request those texts; any other error is a message.
+/// the help text. `.Err("help")` and `.Err("version")` request those texts; any other
+/// error is a message.
 pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
     if args.len() == 0 { return .Err("help") }
-    let o: Options = Options {}
-    let seen: Set<str> = Set.new<str>()
-    let only_files: bool = false
-    let i: u64 = 0u64
+    let o = Options {}
+    let seen = Set.new<str>()
+    let only_files = false
+    let i = 0u64
     while i < args.len() {
-        let a: str = args[i].clone()
-        i = i + 1u64
+        let a = args[i].clone()
+        i = i + 1
         if only_files || a == "-" || !a.starts_with("-") {
-            if o.file_name.len() > 0u64 { return .Err("error: unexpected argument '${a}' found") }
+            if o.file_name.len() > 0 { return .Err("error: unexpected argument '${a}' found") }
             o.file_name = a
             continue
         }
@@ -128,23 +128,23 @@ pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
 
         // Split into option names plus the value attached to the last one, as in
         // `--log=F` or `-edout`.
-        let names: Vec<str> = Vec.new<str>()
+        let names = Vec.new<str>()
         let attached: Option<str> = .None
         if a.starts_with("--") {
-            let body: str = a[2u64..]
-            let eq: u64 = body.find("=") ?? body.len()
-            names.push(body[0u64..eq].clone())
-            if eq < body.len() { attached = .Some(body[eq + 1u64..].clone()) }
+            let body = a[2..]
+            let eq = body.find("=") ?? body.len()
+            names.push(body[0..eq].clone())
+            if eq < body.len() { attached = .Some(body[eq + 1..].clone()) }
         } else {
-            let k: u64 = 1u64
+            let k = 1u64
             while k < a.len() {
-                let name: str = long_name(a.byte(k))
-                if name.len() == 0u64 { return .Err("error: unexpected argument '${a}' found") }
-                k = k + 1u64
-                let valued: bool = takes_value(name)
+                let name = long_name(a.byte(k))
+                if name.len() == 0 { return .Err("error: unexpected argument '${a}' found") }
+                k = k + 1
+                let valued = takes_value(name)
                 names.push(name)
                 if valued && k < a.len() {
-                    if a.byte(k) == '=' { k = k + 1u64 }
+                    if a.byte(k) == '=' { k = k + 1 }
                     attached = .Some(a[k..].clone())
                     break
                 }
@@ -153,35 +153,35 @@ pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
 
         for name in names.view_of() {
             if name == "help" || name == "version" { return .Err(name.clone()) }
-            let values: Vec<str> = Vec.new<str>()
+            let values = Vec.new<str>()
             if takes_value(name) {
                 match attached {
                     .Some(v) => values.push(v.clone()),
                     .None => {
                         // Like clap's `num_args = 1..`, --include/--exclude take
                         // every argument up to the next option.
-                        while i < args.len() && !args[i].starts_with("-") && (values.len() == 0u64 || takes_many(name)) {
+                        while i < args.len() && !args[i].starts_with("-") && (values.len() == 0 || takes_many(name)) {
                             values.push(args[i].clone())
-                            i = i + 1u64
+                            i = i + 1
                         }
                         // '-' is a legal value: for --log, standard output.
-                        if values.len() == 0u64 && i < args.len() && args[i] == "-" {
+                        if values.len() == 0 && i < args.len() && args[i] == "-" {
                             values.push("-")
-                            i = i + 1u64
+                            i = i + 1
                         }
                     },
                 }
-                if values.len() == 0u64 { return .Err("error: a value is required for '--${name}' but none was supplied") }
+                if values.len() == 0 { return .Err("error: a value is required for '--${name}' but none was supplied") }
             } else if attached is .Some(_) && a.starts_with("--") {
                 return .Err("error: unexpected value for '--${name}'")
             }
-            let problem: str = apply_option(mut o, name, values.view_of())
-            if problem.len() > 0u64 { return .Err(problem) }
+            let problem = apply_option(mut o, name, values.view_of())
+            if problem.len() > 0 { return .Err(problem) }
             if seen.contains(name) && !takes_many(name) { return .Err("error: the argument '--${name}' cannot be used multiple times") }
             seen.insert(name.clone())
         }
     }
-    if o.include.len() > 0u64 && o.exclude.len() > 0u64 {
+    if o.include.len() > 0 && o.exclude.len() > 0 {
         return .Err("error: the argument '--include' cannot be used with '--exclude'")
     }
     if o.entropy && o.extract { return .Err("error: the argument '--entropy' cannot be used with '--extract'") }

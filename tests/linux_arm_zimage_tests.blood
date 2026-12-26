@@ -99,8 +99,7 @@ test "zImage prefix loop never traps" {
     let n: u64 = 0u64
     while n <= full.len() {
         let sub: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < n { sub.push(full[i]); i = i + 1u64 }
+        for i in 0..n { sub.push(full[i]) }
         match sig_linux_arm_zimage_parse(sub.view_of(), off) {
             .Some(h) => {
                 assert n == full.len()

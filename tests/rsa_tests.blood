@@ -13,10 +13,8 @@ priv fn rsa_t_valid_1024() -> Vec<u8> {
     rsa_t_push_bytes(mut out, [0xdeu8, 0xadu8, 0xbeu8, 0xefu8])
     let start: u64 = out.len()
     let total: u64 = 143u64
-    let i: u64 = 0u64
-    while i < total {
+    for i in 0..total {
         out.push(0u8)
-        i = i + 1u64
     }
     out[start + 0u64] = 0x84u8
     out[start + 1u64] = 0x8cu8
@@ -44,10 +42,8 @@ priv fn rsa_t_build_2048(usage: u8, b0: u8, b1: u8, term: u8, keyid_last: u8) ->
     rsa_t_push_bytes(mut out, [0x11u8, 0x22u8])
     let start: u64 = out.len()
     let total: u64 = 272u64
-    let i: u64 = 0u64
-    while i < total {
+    for i in 0..total {
         out.push(0u8)
-        i = i + 1u64
     }
     out[start + 0u64] = 0x85u8
     out[start + 1u64] = 0x01u8
@@ -126,16 +122,12 @@ test "rsa bad terminator, usage, valid bytes, truncation and garbage rejected" {
 
     // Truncated 1024 fixture: every length less than 4 + 143 rejects.
     let full: Vec<u8> = rsa_t_valid_1024()
-    let i: u64 = 0u64
-    while i < 4u64 + 143u64 {
+    for i in 0..4u64 + 143u64 {
         let p: Vec<u8> = Vec.new<u8>()
-        let j: u64 = 0u64
-        while j < i {
+        for j in 0..i {
             p.push(full[j])
-            j = j + 1u64
         }
         assert sig_rsa_parse(p.view_of(), 4u64).is_none()
-        i = i + 1u64
     }
 
     // Garbage without any RSA magic.
@@ -152,10 +144,8 @@ test "every prefix truncation of the valid 1024-bit RSA fixture never traps" {
     let n: u64 = 0u64
     while n < full.len() {
         let p: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < n {
+        for i in 0..n {
             p.push(full[i])
-            i = i + 1u64
         }
         let r: Option<Hit> = sig_rsa_parse(p.view_of(), 4u64)
         if n < complete_len {

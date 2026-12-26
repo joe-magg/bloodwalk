@@ -9,15 +9,13 @@ priv fn arx_nibble(b: u8) -> u8 {
 
 priv fn arx_zeros(n: u64) -> Vec<u8> {
     let out: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < n { out.push(0u8); i = i + 1u64 }
+    for i in 0..n { out.push(0u8) }
     out
 }
 
 priv fn arx_prepend(v: [u8], n: u64, fill: u8) -> Vec<u8> {
     let out: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < n { out.push(fill); i = i + 1u64 }
+    for i in 0..n { out.push(fill) }
     for b in v { out.push(b) }
     out
 }
@@ -47,11 +45,9 @@ priv fn arx_make(rel_len: u64, stream: [u8]) -> Vec<u8> {
     while i < 136u64 { f.push(d[i]); i = i + 1u64 }
     i = 36u64
     while i < 104u64 { f.push(d[i]); i = i + 1u64 }
-    let k: u64 = 0u64
-    while k < 16u64 {
+    for k in 0..16u64 {
         f.push(arx_nibble(d[4u64 + k * 2u64 + 1u64]))
         f.push(arx_nibble(d[4u64 + k * 2u64]))
-        k = k + 1u64
     }
     i = 136u64
     while i < rel_len { f.push(d[i]); i = i + 1u64 }

@@ -2,11 +2,14 @@
 /// (linux_arm_zimage_magic/parser) and structures/linux.rs
 /// (parse_linux_arm_zimage_header).
 ///
-/// Magic is at header offset 36, in either byte order of 0x016F2818. The
-/// header begins 36 bytes earlier with eight identical little-endian u32 NOPs:
-/// 0xE1A00000 means little endian, 0x0000A0E1 big endian. Size stays 0 (the
-/// scan fills it in) and confidence is medium.
+/// Magic is at header offset 36, in either byte order of 0x016F2818. The header
+/// starts 36 bytes earlier with eight identical little-endian u32 NOPs:
+/// 0xE1A00000 means little endian, 0x0000A0E1 big endian. Size stays 0.
 namespace bloodwalk
+
+priv const LINUX_ARM_ZIMAGE_MAGIC_OFFSET: u64 = 36
+priv const LINUX_ARM_ZIMAGE_NOP_LE: u64 = 0xE1A00000
+priv const LINUX_ARM_ZIMAGE_NOP_BE: u64 = 0x0000A0E1
 
 pub fn sig_linux_arm_zimage_magics() -> Vec<Magic> {
     [
@@ -16,29 +19,25 @@ pub fn sig_linux_arm_zimage_magics() -> Vec<Magic> {
 }
 
 pub fn sig_linux_arm_zimage_parse(data: [u8], off: u64) -> Option<Hit> {
-    let MAGIC_OFFSET: u64 = 36u64
-    let NOP_LE: u64 = 0xE1A00000u64
-    let NOP_BE: u64 = 0x0000A0E1u64
-
-    if off < MAGIC_OFFSET { return .None }
+    if off < LINUX_ARM_ZIMAGE_MAGIC_OFFSET { return .None }
     if !starts_with(data, off, b"\x18\x28\x6f\x01")
         && !starts_with(data, off, b"\x01\x6f\x28\x18") { return .None }
 
-    let start: u64 = off - MAGIC_OFFSET
-    if !has_bytes(data, start, 32u64) { return .None }
+    let start = off - LINUX_ARM_ZIMAGE_MAGIC_OFFSET
+    if !has_bytes(data, start, 32) { return .None }
 
     let nop1 = get_u32le(data, start)?
-    for i in 1u64..8u64 {
-        if get_u32le(data, start + i * 4u64)? != nop1 { return .None }
+    for i in 1..8 {
+        if get_u32le(data, start + i * 4)? != nop1 { return .None }
     }
-    let endianness: str = if nop1 == NOP_LE { "little" }
-        else if nop1 == NOP_BE { "big" }
+    let endianness = if nop1 == LINUX_ARM_ZIMAGE_NOP_LE { "little" }
+        else if nop1 == LINUX_ARM_ZIMAGE_NOP_BE { "big" }
         else { return .None }
 
     .Some(Hit {
         name: "linux_arm_zimage",
         offset: start,
-        size: 0u64,
+        size: 0,
         description: "Linux ARM boot executable zImage, ${endianness} endian",
         confidence: CONF_MED,
     })

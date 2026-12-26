@@ -28,10 +28,8 @@ test "ext_gzip rejects invalid and truncated input" {
 
         let full: Vec<u8> = extg_fixture()
         let cut: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < 18u64 {
+        for i in 0..18u64 {
             cut.push(full[i])
-            i = i + 1u64
         }
         let bad: ExtrResult = extract_bytes("gzip", cut.view_of(), 3u64, "/out")
         assert !bad.success

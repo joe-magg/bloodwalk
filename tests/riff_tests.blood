@@ -11,23 +11,19 @@ priv fn triff_u32le(mut v: Vec<u8>, x: u64) {
 
 priv fn triff_ascii(mut v: Vec<u8>, s: str) {
     let bs: Vec<u8> = std.bytes.of_str(s)
-    let i: u64 = 0u64
-    while i < bs.len() {
+    for i in 0..bs.len() {
         v.push(bs[i])
-        i = i + 1u64
     }
 }
 
 /// prefix + RIFF + file_size + 4-byte type + payload of 0x22.
 priv fn triff_build(prefix: u64, typ: str, file_size: u64, payload_len: u64) -> Vec<u8> {
     let v: Vec<u8> = Vec.new<u8>()
-    let p: u64 = 0u64
-    while p < prefix { v.push(0x11u8); p = p + 1u64 }
+    for p in 0..prefix { v.push(0x11u8) }
     triff_ascii(mut v, "RIFF")
     triff_u32le(mut v, file_size)
     triff_ascii(mut v, typ)
-    let j: u64 = 0u64
-    while j < payload_len { v.push(0x22u8); j = j + 1u64 }
+    for j in 0..payload_len { v.push(0x22u8) }
     v
 }
 
@@ -145,8 +141,7 @@ test "riff rejects bad magic, bad UTF-8, short headers and garbage" {
     assert sig_riff_parse(empty.view_of(), 0u64) is .None
     assert sig_riff_parse(short.view_of(), 18446744073709551615u64) is .None
     let junk: Vec<u8> = Vec.new<u8>()
-    let j: u64 = 0u64
-    while j < 64u64 { junk.push(0x55u8); j = j + 1u64 }
+    for j in 0..64u64 { junk.push(0x55u8) }
     assert sig_riff_parse(junk.view_of(), 0u64) is .None
 }
 
@@ -155,8 +150,7 @@ test "riff prefix truncations never trap" {
     let n: u64 = 0u64
     while n <= full.len() {
         let p: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < n { p.push(full[i]); i = i + 1u64 }
+        for i in 0..n { p.push(full[i]) }
         let hit = sig_riff_parse(p.view_of(), 4u64)
         if n < 16u64 {
             assert hit is .None

@@ -33,24 +33,18 @@ test "aes tables reject corrupt or short magic and never trap" {
     let all: Vec<Magic> = aet_magics_all()
     for m in all.view_of() {
         let pat: [u8] = m.pat.view_of()
-        let i: u64 = 0u64
-        while i < pat.len() {
+        for i in 0..pat.len() {
             let buf: Vec<u8> = b"\xaa\xbb".to_vec()
-            let j: u64 = 0u64
-            while j < i {
+            for j in 0..i {
                 buf.push(pat[j])
-                j = j + 1u64
             }
             assert parse_slice(m.name, buf.view_of(), 2u64) is .None
-            i = i + 1u64
         }
         // A flipped first byte never matches any other table pattern.
         let bad: Vec<u8> = b"\xaa".to_vec()
         bad.push(pat[0] ^ 0x80u8)
-        let j2: u64 = 1u64
-        while j2 < pat.len() {
+        for j2 in 1..pat.len() {
             bad.push(pat[j2])
-            j2 = j2 + 1u64
         }
         assert parse_slice(m.name, bad.view_of(), 1u64) is .None
         let empty: Vec<u8> = Vec.new<u8>()

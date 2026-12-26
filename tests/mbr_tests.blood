@@ -3,10 +3,8 @@ namespace bloodwalk
 
 priv fn mbr_t_zeros(n: u64) -> Vec<u8> {
     let b: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < n {
+    for i in 0..n {
         b.push(0u8)
-        i = i + 1u64
     }
     b
 }
@@ -149,10 +147,8 @@ test "mbr truncated prefixes below 512 never trap" {
 
 test "mbr garbage returns none" {
     let g: Vec<u8> = mbr_t_zeros(2048u64)
-    let i: u64 = 0u64
-    while i < 2048u64 {
+    for i in 0..2048u64 {
         g[i] = ((i * 53u64 + 7u64) & 255u64).to_u8()
-        i = i + 1u64
     }
     g[510u64] = 0x55u8
     g[511u64] = 0xaau8

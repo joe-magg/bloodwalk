@@ -18,8 +18,7 @@ priv fn tjpeg_jfif() -> Vec<u8> {
     tjpeg_pair(mut v, 0xFFu8, 0xE0u8)
     tjpeg_pair(mut v, 0x00u8, 0x10u8)
     tjpeg_bytes(mut v, [0x4Au8, 0x46u8, 0x49u8, 0x46u8, 0x00u8])
-    let i: u64 = 0u64
-    while i < 9u64 { v.push(0x41u8); i = i + 1u64 }
+    for i in 0..9u64 { v.push(0x41u8) }
     v
 }
 
@@ -32,8 +31,7 @@ priv fn tjpeg_sos_header(mut v: Vec<u8>) {
 
 priv fn tjpeg_prefixed(prefix: u64, body: [u8]) -> Vec<u8> {
     let v: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < prefix { v.push(0x99u8); i = i + 1u64 }
+    for i in 0..prefix { v.push(0x99u8) }
     for b in body { v.push(b) }
     v
 }
@@ -59,8 +57,7 @@ test "jpeg marker walks three valid starts and decline rule" {
     tjpeg_pair(mut exif, 0xFFu8, 0xE1u8)
     tjpeg_pair(mut exif, 0x00u8, 0x10u8)
     tjpeg_bytes(mut exif, [0x45u8, 0x78u8, 0x69u8, 0x66u8, 0u8, 0u8])
-    let bi: u64 = 0u64
-    while bi < 8u64 { exif.push(0x42u8); bi = bi + 1u64 }
+    for bi in 0..8u64 { exif.push(0x42u8) }
     tjpeg_pair(mut exif, 0xFFu8, 0xD9u8)
     match parse_slice("jpeg", exif.view_of(), 0u64) {
         .Some(h) => {
@@ -74,8 +71,7 @@ test "jpeg marker walks three valid starts and decline rule" {
     tjpeg_pair(mut dqt, 0xFFu8, 0xD8u8)
     tjpeg_pair(mut dqt, 0xFFu8, 0xDBu8)
     tjpeg_pair(mut dqt, 0x00u8, 0x43u8)
-    let di: u64 = 0u64
-    while di < 65u64 { dqt.push(1u8); di = di + 1u64 }
+    for di in 0..65u64 { dqt.push(1u8) }
     tjpeg_pair(mut dqt, 0xFFu8, 0xD9u8)
     match parse_slice("jpeg", dqt.view_of(), 0u64) {
         .Some(h) => {
@@ -186,8 +182,7 @@ test "jpeg prefix truncations never trap" {
     let n: u64 = 0u64
     while n <= total {
         let p: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < n { p.push(buf[i]); i = i + 1u64 }
+        for i in 0..n { p.push(buf[i]) }
         let hit = parse_slice("jpeg", p.view_of(), lead)
         if n == total {
             match hit {

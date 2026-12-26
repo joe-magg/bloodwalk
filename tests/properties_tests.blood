@@ -75,33 +75,25 @@ test "reader u32/u64/u24 getters round-trip seeded LE and BE encodings" (seed: u
 /// used by reader.crc32, but written independently.
 priv fn pr_crc32_msb(data: [u8], off: u64, n: u64) -> u64 {
     let crc: u64 = 4294967295u64
-    let i: u64 = 0u64
-    while i < n {
+    for i in 0..n {
         let b: u64 = data[off + i].to_u64()
         let rev: u64 = 0u64
-        let k: u64 = 0u64
-        while k < 8u64 {
+        for k in 0..8u64 {
             rev = (rev << 1u64) | ((b >> k) & 1u64)
-            k = k + 1u64
         }
         crc = crc ^ (rev << 24u64)
-        let j: u64 = 0u64
-        while j < 8u64 {
+        for j in 0..8u64 {
             if (crc & 2147483648u64) != 0u64 {
                 crc = ((crc << 1u64) & 4294967295u64) ^ 0x04C11DB7u64
             } else {
                 crc = (crc << 1u64) & 4294967295u64
             }
-            j = j + 1u64
         }
-        i = i + 1u64
     }
     let fin: u64 = crc ^ 4294967295u64
     let rev32: u64 = 0u64
-    let k: u64 = 0u64
-    while k < 32u64 {
+    for k in 0..32u64 {
         rev32 = (rev32 << 1u64) | ((fin >> k) & 1u64)
-        k = k + 1u64
     }
     rev32
 }
@@ -125,10 +117,8 @@ test "reader.crc32 matches independent MSB-first reference on seeded bytes" (see
         let b: Vec<u8> = Vec.new<u8>()
         b.push(0x12u8)
         b.push(0x34u8)
-        let i: u64 = 0u64
-        while i < n {
+        for i in 0..n {
             b.push(t.draw<u8>())
-            i = i + 1u64
         }
         let data: [u8] = b.view_of()
         crc32(data, 2u64, n) == pr_crc32_msb(data, 2u64, n)
@@ -136,10 +126,8 @@ test "reader.crc32 matches independent MSB-first reference on seeded bytes" (see
 }
 
 priv fn pr_push_token(mut b: Vec<u8>, tok: [u8]) {
-    let i: u64 = 0u64
-    while i < tok.len() {
+    for i in 0..tok.len() {
         b.push(tok[i])
-        i = i + 1u64
     }
 }
 

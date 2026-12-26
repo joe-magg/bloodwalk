@@ -165,8 +165,7 @@ test "vxworks_symtab prefix loop, varying offsets and garbage never trap" {
         i = i + 1u64
     }
 
-    let p: u64 = 1u64
-    while p <= 24u64 {
+    for p in 1..=24u64 {
         let b: Vec<u8> = tvx_build(p, false, 250u64, 0x500u64, 0u64)
         match sig_vxworks_symtab_parse(b.view_of(), p + 8u64) {
             .Some(h) => {
@@ -175,7 +174,6 @@ test "vxworks_symtab prefix loop, varying offsets and garbage never trap" {
             }
             .None => { assert false }
         }
-        p = p + 1u64
     }
 
     let g: Vec<u8> = Vec.new<u8>()

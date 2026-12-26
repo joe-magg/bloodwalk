@@ -3,8 +3,7 @@ namespace bloodwalk
 
 priv fn xtmbr_zeros(n: u64) -> Vec<u8> {
     let b: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < n { b.push(0u8); i = i + 1u64 }
+    for i in 0..n { b.push(0u8) }
     b
 }
 
@@ -41,10 +40,8 @@ test "ext_mbr carves partition with exact name and bytes" {
         assert r.size == .Some(2048u64)
         let data: Vec<u8> = std.sys.Fs.read("/out_mbrw/Linux_partition.0")?
         assert data.len() == 1536u64
-        let i: u64 = 0u64
-        while i < 1536u64 {
+        for i in 0..1536u64 {
             assert data[i] == buf[512u64 + i]
-            i = i + 1u64
         }
     }
 }

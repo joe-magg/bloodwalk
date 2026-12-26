@@ -9,8 +9,8 @@ pub fn sig_riff_magics() -> Vec<Magic> { [mk_magic("riff", b"RIFF")] }
 /// The trimmed type string, or None if the header is short, magic wrong or
 /// the type bytes are not UTF-8.
 pub fn riff_chunk_type(data: [u8], off: u64) -> Option<str> {
-    if !has_bytes(data, off, 12u64) || !starts_with(data, off, b"RIFF") { return .None }
-    let chunk_type: str = try { trim_unicode(std.text.from_utf8_slice(data[off + 8u64..off + 12u64])?) } catch {
+    if !has_bytes(data, off, 12) || !starts_with(data, off, b"RIFF") { return .None }
+    let chunk_type = try { trim_unicode(std.text.from_utf8_slice(data[off + 8..off + 12])?) } catch {
         std.Malformed { .. } => return .None,
     }
     .Some(chunk_type)
@@ -18,14 +18,14 @@ pub fn riff_chunk_type(data: [u8], off: u64) -> Option<str> {
 
 pub fn sig_riff_parse(data: [u8], off: u64) -> Option<Hit> {
     let chunk_type = riff_chunk_type(data, off)?
-    let file_size = get_u32le(data, off + 4u64)?
-    let total_size: u64 = file_size + 8u64
+    let file_size = get_u32le(data, off + 4)?
+    let total_size = file_size + 8
     .Some(Hit {
         name: "riff",
         offset: off,
         size: total_size,
         description: "RIFF image, encoding type: ${chunk_type}, total size: ${total_size} bytes",
         confidence: CONF_MED,
-        declined: off == 0u64 && total_size == data.len(),
+        declined: off == 0 && total_size == data.len(),
     })
 }

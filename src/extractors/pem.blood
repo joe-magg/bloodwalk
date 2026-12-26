@@ -3,28 +3,14 @@
 /// are checked by the signature parser, not here.
 namespace bloodwalk
 
-priv fn ext_pem_size(data: [u8], off: u64) -> Option<u64> {
-    let from: u64 = off
-    while find_from(data, from, std.bytes.of_str("-----END ")) is .Some(at) {
-        for kind in ["PUBLIC KEY", "CERTIFICATE", "PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY", "DSA PRIVATE KEY", "OPENSSH PRIVATE KEY"] {
-            let marker: str = "-----END ${kind}-----"
-            if !starts_with(data, at, std.bytes.of_str(marker)) { continue }
-            let end: u64 = at + marker.len()
-            while end < data.len() && (data[end] == 0x0Du8 || data[end] == 0x0Au8) { end = end + 1u64 }
-            return .Some(end - off)
-        }
-        from = at + 1u64
-    }
-    .None
-}
-
 pub fn ext_pem(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    let certificate: bool = starts_with(data, off, std.bytes.of_str("-----BEGIN CERTIFICATE-----"))
-    let r: ExtrResult = extr_result(false, 0u64)
+    let data = input.view_of()
+    let certificate = starts_with(data, off, b"-----BEGIN CERTIFICATE-----")
+    let r = extr_result(false, 0)
     r.do_not_recurse = true
-    if !starts_with(data, off, std.bytes.of_str("-----BEGIN ")) { return r }
-    let .Some(size) = ext_pem_size(data, off) else { return r }
+    if !starts_with(data, off, b"-----BEGIN ") { return r }
+    let found = NextFound {}
+    let .Some(size) = pem_size(input, off, mut found) else { return r }
     r.success = carve_input(outdir, if certificate { "pem.crt" } else { "pem.key" }, input, off, size)
     r.size = .Some(size)
     r

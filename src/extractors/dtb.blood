@@ -5,33 +5,29 @@
 namespace bloodwalk
 
 pub fn ext_dtb(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    let fail: ExtrResult = extr_result(false, 0u64)
+    let data = input.view_of()
+    let fail = extr_result(false, 0)
     let .Some(header) = dtb_parse_header(data, off) else { return fail }
     if off > data.len() || header.total_size > data.len() - off { return fail }
-    let avail: u64 = header.total_size
+    let avail = header.total_size
 
-    let names: Vec<str> = Vec.new<str>()
-    let rel: u64 = header.struct_offset
-    let have_prev: bool = false
-    let prev: u64 = 0u64
+    let names = Vec.new<str>()
+    let rel = header.struct_offset
+    let have_prev = false
+    let prev = 0u64
 
     while (!have_prev || prev < rel) && rel < avail {
         let node = dtb_parse_node(data, off, avail, header, rel)
         if node.begin {
-            if node.name.len() > 0u64 {
-                names.push(node.name.clone())
-            }
+            if node.name.len() > 0 { names.push(node.name.clone()) }
         } else if node.end {
-            if names.len() > 0u64 {
-                names.truncate(names.len() - 1u64)
-            }
+            if names.len() > 0 { names.truncate(names.len() - 1) }
         } else if node.eof {
             return extr_result(true, avail)
         } else if node.property {
-            let dir_path: str = std.text.join(names, "/")
+            let dir_path = std.text.join(names, "/")
             if !make_dir_under(outdir, dir_path) { break }
-            let path: str = "${dir_path}/${node.name}"
+            let path = "${dir_path}/${node.name}"
             if !carve_input(outdir, path, input, off + node.data_rel, node.data_len) { break }
         } else if !node.nop {
             break

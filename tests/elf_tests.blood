@@ -294,8 +294,7 @@ test "header type and version checks reject" {
 test "truncated header rejected at every length" {
     let elf: Vec<u8> = valid_elf64()
     let n: u64 = 24u64
-    let len: u64 = 1u64
-    while len <= n {
+    for len in 1..=n {
         let t: Vec<u8> = Vec.new<u8>()
         let i: u64 = 0
         while i < len { t.push(elf[i]); i = i + 1u64 }
@@ -303,7 +302,6 @@ test "truncated header rejected at every length" {
             .Some(h) => assert len == n && h.offset == 0u64,
             .None => assert len < n,
         }
-        len = len + 1u64
     }
 }
 

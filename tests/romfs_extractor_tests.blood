@@ -3,20 +3,16 @@ namespace bloodwalk
 
 priv fn extr_buf(n: u64) -> Vec<u8> {
     let v: Vec<u8> = Vec.with_capacity<u8>(n)
-    let i: u64 = 0u64
-    while i < n {
+    for i in 0..n {
         v.push(0u8)
-        i = i + 1u64
     }
     v
 }
 
 priv fn extr_put_bytes(mut v: Vec<u8>, off: u64, s: str) {
     let bs: Vec<u8> = std.bytes.of_str(s)
-    let i: u64 = 0u64
-    while i < bs.len() {
+    for i in 0..bs.len() {
         v[off + i] = bs[i]
-        i = i + 1u64
     }
 }
 
@@ -35,10 +31,8 @@ priv fn extr_put_u32be(mut v: Vec<u8>, off: u64, val: u64) {
 priv fn extr_build(base: u64) -> Vec<u8> {
     let image_size: u64 = 192u64
     let v: Vec<u8> = extr_buf(base + image_size)
-    let i: u64 = 0u64
-    while i < base {
+    for i in 0..base {
         v[i] = 0x5au8
-        i = i + 1u64
     }
     extr_put_bytes(mut v, base, "-rom1fs-")
     extr_put_u32be(mut v, base + 8u64, image_size)
@@ -85,10 +79,8 @@ priv fn extr_build(base: u64) -> Vec<u8> {
 
 priv fn extr_eq(a: [u8], b: [u8]) -> bool {
     if a.len() != b.len() { return false }
-    let i: u64 = 0u64
-    while i < a.len() {
+    for i in 0..a.len() {
         if a[i] != b[i] { return false }
-        i = i + 1u64
     }
     true
 }

@@ -7,17 +7,18 @@ namespace bloodwalk
 pub fn sig_bmp_magics() -> Vec<Magic> { [mk_magic("bmp", b"BM")] }
 
 pub fn sig_bmp_parse(data: [u8], off: u64) -> Option<Hit> {
-    if !has_bytes(data, off, 14u64) { return .None }
-    let remaining: u64 = data.len() - off
-    let size = get_u32le(data, off + 2u64)?
-    let bits_offset = get_u32le(data, off + 10u64)?
-    if remaining < size || size == 0u64 || bits_offset == 0u64 || bits_offset > remaining { return .None }
+    if !has_bytes(data, off, 14) { return .None }
+    let remaining = data.len() - off
+    let size = get_u32le(data, off + 2)?
+    let bits_offset = get_u32le(data, off + 10)?
+    if remaining < size || size == 0 || bits_offset == 0 || bits_offset > remaining { return .None }
     // The DIB header size; upstream panics when fewer than 4 bytes follow.
-    let header_size = get_u32le(data, off + 14u64)?
-    if header_size != 12u64 && header_size != 40u64 && header_size != 108u64 && header_size != 124u64 {
-        return .None
+    let header_size = get_u32le(data, off + 14)?
+    match header_size {
+        12 | 40 | 108 | 124 => {}
+        _ => return .None,
     }
-    if bits_offset < 14u64 + header_size { return .None }
+    if bits_offset < 14 + header_size { return .None }
     .Some(Hit {
         name: "bmp",
         offset: off,

@@ -329,15 +329,13 @@ test "big-endian v4 accepted with exact description" {
 
 test "compression names 0..6 and rejection above 6" {
     let names: Vec<str> = ["unknown", "gzip", "lzma", "lzo", "xz", "lz4", "zstd"]
-    let i: u64 = 0u64
-    while i < 7u64 {
+    for i in 0..7u64 {
         let buf: Vec<u8> = build_v4(5u64)
         put_u16le(mut buf, 5u64 + 20u64, i)
         let hit = sig_squashfs_parse(buf.view_of(), 5u64)
         let .Some(h) = hit else { assert false; return }
         let expected: str = "SquashFS file system, little endian, version: 4.0, compression: ${names[i]}, inode count: 42, block size: 131072, image size: 300 bytes, created: 2024-11-02 21:29:35"
         assert h.description == expected
-        i = i + 1u64
     }
     let bad: Vec<u8> = build_v4(5u64)
     put_u16le(mut bad, 5u64 + 20u64, 7u64)
@@ -480,10 +478,8 @@ test "uid_start wraps when added to the match offset (Rust release semantics)" {
     let buf: Vec<u8> = build_v4(prefix)
     // offset + uid_start wraps to 80, where the prefix holds UID entry 0.
     put_u64le(mut buf, prefix + 48u64, 18446744073709551596u64)
-    let i: u64 = 80u64
-    while i < 88u64 {
+    for i in 80..88u64 {
         buf[i] = 0u8
-        i = i + 1u64
     }
     let hit = sig_squashfs_parse(buf.view_of(), prefix)
     let .Some(h) = hit else { assert false; return }
@@ -551,10 +547,8 @@ test "truncated superblock prefixes return None and never trap" {
 
 test "garbage, empty, out-of-range offsets and missing UID entry return None" {
     let g: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < 400u64 {
+    for i in 0..400u64 {
         g.push(((i * 73u64 + 19u64) % 256u64).to_u8())
-        i = i + 1u64
     }
     assert sig_squashfs_parse(g.view_of(), 0u64) is .None
     let empty: Vec<u8> = Vec.new<u8>()

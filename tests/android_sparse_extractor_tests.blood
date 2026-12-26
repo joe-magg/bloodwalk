@@ -17,10 +17,8 @@ priv fn asx_put_u32le(mut buf: Vec<u8>, at: u64, v: u64) {
 /// 28-byte sparse header at `off` preceded by 0xAA prefix bytes.
 priv fn asx_header(off: u64, block_size: u64, block_count: u64, total_chunks: u64) -> Vec<u8> {
     let buf: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < off { buf.push(0xAAu8); i = i + 1u64 }
-    let z: u64 = 0u64
-    while z < 28u64 { buf.push(0u8); z = z + 1u64 }
+    for i in 0..off { buf.push(0xAAu8) }
+    for z in 0..28u64 { buf.push(0u8) }
     asx_put_u32le(mut buf, off, 0xED26FF3Au64)
     asx_put_u16le(mut buf, off + 4u64, 1u64)
     asx_put_u16le(mut buf, off + 6u64, 0u64)
@@ -36,8 +34,7 @@ priv fn asx_header(off: u64, block_size: u64, block_count: u64, total_chunks: u6
 priv fn asx_append_chunk(mut buf: Vec<u8>, chunk_type: u64, blocks: u64,
         total_size: u64, payload: [u8]) {
     let base: u64 = buf.len()
-    let i: u64 = 0u64
-    while i < 12u64 { buf.push(0u8); i = i + 1u64 }
+    for i in 0..12u64 { buf.push(0u8) }
     asx_put_u16le(mut buf, base, chunk_type)
     asx_put_u16le(mut buf, base + 2u64, 0u64)
     asx_put_u32le(mut buf, base + 4u64, blocks)

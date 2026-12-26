@@ -7,12 +7,10 @@ priv fn dlink_tlv_t_put_u32le(mut v: Vec<u8>, off: u64, x: u64) {
 
 priv fn dlink_tlv_t_buf(size: u64, kind: u64, model: str, board: str) -> Vec<u8> {
     let v: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < 0x74u64 {
+    for i in 0..0x74u64 {
         if i >= 4u64 && i - 4u64 < model.len() { v.push(model.byte(i - 4u64)) }
         else if i >= 0x24u64 && i - 0x24u64 < board.len() { v.push(board.byte(i - 0x24u64)) }
         else { v.push(0u8) }
-        i = i + 1u64
     }
     dlink_tlv_t_put_u32le(mut v, 0x6cu64, kind)
     dlink_tlv_t_put_u32le(mut v, 0x70u64, size)
@@ -21,11 +19,9 @@ priv fn dlink_tlv_t_buf(size: u64, kind: u64, model: str, board: str) -> Vec<u8>
 
 test "dlink_tlv truncation and rejection" {
     let full: Vec<u8> = dlink_tlv_t_buf(0u64, 1u64, "M", "B")
-    let n: u64 = 0u64
-    while n <= full.len() {
+    for n in 0..=full.len() {
         let r: Option<Hit> = sig_dlink_tlv_parse(full.view_of()[0..n], 0u64)
         if n < 0x74u64 { assert r.is_none() } else { assert r.is_some() }
-        n = n + 1u64
     }
     assert sig_dlink_tlv_parse(dlink_tlv_t_buf(0u64, 2u64, "M", "B").view_of(), 0u64).is_none()
     assert sig_dlink_tlv_parse(dlink_tlv_t_buf(0u64, 1u64, "", "B").view_of(), 0u64).is_none()

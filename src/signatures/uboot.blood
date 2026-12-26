@@ -6,32 +6,29 @@
 namespace bloodwalk
 
 pub fn sig_uboot_magics() -> Vec<Magic> {
-    [mk_magic("uboot", b"U-Boot\x20")]
+    [mk_magic("uboot", b"U-Boot ")]
 }
 
 pub fn sig_uboot_parse(data: [u8], off: u64) -> Option<Hit> {
-    let NUMBER_OFFSET: u64 = 7u64
-
     if !starts_with(data, off, b"U-Boot ") { return .None }
-    let at: u64 = off + NUMBER_OFFSET
+    let at = off + 7
     let first = get_u8(data, at)?
-    if first < 0x30u8 || first > 0x39u8 { return .None }
+    if first < 0x30 || first > 0x39 { return .None }
 
-    let version: str = cstring(data, at, data.len() - at)
-    if version.len() == 0u64 { return .None }
+    let version = cstring(data, at, data.len() - at)
+    if version.len() == 0 { return .None }
 
     // Rust's `{:.100}` counts characters, not bytes.
-    let shown: u64 = 0u64
-    let chars: u64 = 0u64
+    let shown = 0u64
+    let chars = 0u64
     while shown < version.len() {
-        if (version.byte(shown) & 0xC0u8) != 0x80u8 {
-            if chars == 100u64 { break }
-            chars = chars + 1u64
+        if (version.byte(shown) & 0xC0) != 0x80 {
+            if chars == 100 { break }
+            chars = chars + 1
         }
-        shown = shown + 1u64
+        shown = shown + 1
     }
-    let truncated: str = version[0u64..shown].clone()
-
+    let truncated = version[0..shown].clone()
     .Some(Hit {
         name: "uboot",
         offset: off,

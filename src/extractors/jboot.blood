@@ -2,8 +2,7 @@
 namespace bloodwalk
 
 pub fn ext_jboot_sch2(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let .Some(hit) = sig_jboot_sch2_parse(input.view_of(), off) else { return extr_result(false, 0u64) }
-    let header: u64 = 40u64
-    let ok: bool = carve_input(outdir, "kernel.bin", input, off + header, hit.size - header)
+    let .Some(hit) = sig_jboot_sch2_parse(input.view_of(), off) else { return extr_result(false, 0) }
+    let ok = carve_input(outdir, "kernel.bin", input, off + JBOOT_SCH2_HEADER_SIZE, hit.size - JBOOT_SCH2_HEADER_SIZE)
     extr_result(ok, hit.size)
 }

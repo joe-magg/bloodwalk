@@ -196,11 +196,9 @@ test "lzmadec: corrupt check byte and truncated stream fail without trapping" {
     let bad: Vec<u8> = s.clone()
     bad[58u64] = bad[58u64] ^ 0x01u8
     assert !lzma_auto_decompress_vec(bad.view_of(), 0u64).ok
-    let n: u64 = 0u64
-    while n < s.len() {
+    for n in 0..s.len() {
         let cut: Vec<u8> = s.slice(0u64, n)
         assert !lzma_auto_decompress_vec(cut.view_of(), 0u64).ok
-        n = n + 1u64
     }
 }
 

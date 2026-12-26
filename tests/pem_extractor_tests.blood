@@ -3,8 +3,7 @@ namespace bloodwalk
 
 priv fn xtpem_str(mut v: Vec<u8>, s: str) {
     let bs: Vec<u8> = std.bytes.of_str(s)
-    let i: u64 = 0u64
-    while i < bs.len() { v.push(bs[i]); i = i + 1u64 }
+    for i in 0..bs.len() { v.push(bs[i]) }
 }
 
 /// 3-byte prefix + certificate (64-byte block including trailing CRLF) + 0xEE.
@@ -37,10 +36,8 @@ test "ext_pem writes pem.crt for certificates and pem.key for keys" {
         assert r.size == .Some(64u64)
         let data: Vec<u8> = std.sys.Fs.read("/out_pemw/pem.crt")?
         assert data.len() == 64u64
-        let i: u64 = 0u64
-        while i < 64u64 {
+        for i in 0..64u64 {
             assert data[i] == cert[3u64 + i]
-            i = i + 1u64
         }
 
         let key: Vec<u8> = xtpem_pub()
@@ -49,10 +46,8 @@ test "ext_pem writes pem.crt for certificates and pem.key for keys" {
         assert r2.size == .Some(57u64)
         let kd: Vec<u8> = std.sys.Fs.read("/out_pemw2/pem.key")?
         assert kd.len() == 57u64
-        let j: u64 = 0u64
-        while j < 57u64 {
+        for j in 0..57u64 {
             assert kd[j] == key[2u64 + j]
-            j = j + 1u64
         }
     }
 }

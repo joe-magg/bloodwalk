@@ -174,8 +174,7 @@ test "zero data size is accepted and declined regardless of data CRC" {
     // Keep the 64-byte header and drop the payload; point data_size at 0 and
     // set the data CRC to crc32(empty) == 0, then recompute the header CRC.
     let cut: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < off + 64u64 { cut.push(buf[i]); i = i + 1u64 }
+    for i in 0..off + 64u64 { cut.push(buf[i]) }
     tu_put_u32be(mut cut, off + 12u64, 0u64)
     tu_put_u32be(mut cut, off + 24u64, 0u64)
     tu_put_u32be(mut cut, off + 4u64, 0u64)

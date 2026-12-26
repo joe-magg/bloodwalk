@@ -4,14 +4,14 @@
 namespace bloodwalk
 
 /// Files below this size are read normally, which is cheaper than mapping.
-priv const MAP_MIN: u64 = 1048576u64
+priv const MAP_MIN: u64 = 1048576
 /// Long sequential passes release what they have read this often.
-pub const RELEASE_STEP: u64 = 4194304u64
+pub const RELEASE_STEP: u64 = 4194304
 
 /// Drop all resident pages of a mapped file. Does nothing to data in memory.
 pub fn release_pages(input: std.ReadMap) {
     if input.len() < MAP_MIN { return }
-    let _ = try { input.advise(std.MmapAdvice.DontNeed)? } catch { std.os.Errno { .. } => {} }
+    let _ = try { input.advise(std.MmapAdvice.DontNeed)?; true } catch { std.os.Errno { .. } => false }
 }
 
 /// For decoders: release input once `at` is far enough past `mark`, the position
@@ -26,48 +26,48 @@ pub fn release_behind(input: std.ReadMap, mut mark: u64, at: u64) {
 /// Like any program that maps files, this crashes if the file is truncated
 /// while in use.
 pub fn open_input(path: str) -> std.ReadMap needs { std.sys.Fs } fails { std.sys.IoError } {
-    let os_path: std.path.OsPath = std.path.OsPath.from_str(path)
-    let st: std.sys.Stat = std.sys.Fs.stat_follow_os(os_path)?
+    let os_path = std.path.OsPath.from_str(path)
+    let st = std.sys.Fs.stat_follow_os(os_path)?
     if st.kind is std.sys.FileKind.File && st.len >= MAP_MIN { return std.sys.Fs.mmap_ro_os(os_path)? }
-    let bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(st.len + 1u64)
+    let bytes = std.bytes.Bytes.with_capacity(st.len + 1)
     std.sys.Fs.read_into(path, mut bytes)?
     std.ReadMap.from_bytes(move bytes)
 }
 
 pub fn close_input(move input: std.ReadMap) {
-    let _ = try { std.ReadMap.close(move input)? } catch { std.os.Errno { .. } => {} }
+    let _ = try { std.ReadMap.close(move input)?; true } catch { std.os.Errno { .. } => false }
 }
 
 /// `crc32` of part of an input that may be too large to keep resident.
 pub fn crc32_input(input: std.ReadMap, off: u64, n: u64) -> u64 {
-    let data: [u8] = input.view_of()
-    if !has_bytes(data, off, n) { return 0u64 }
-    let crc: u32 = 0xFFFFFFFFu32
-    let at: u64 = off
-    let end: u64 = off + n
+    let data = input.view_of()
+    if !has_bytes(data, off, n) { return 0 }
+    let crc = 0xFFFFFFFFu32
+    let at = off
+    let end = off + n
     while end - at > RELEASE_STEP {
         crc = crc32_update(crc, data, at, RELEASE_STEP)
         release_pages(input)
         at = at + RELEASE_STEP
     }
-    (crc32_update(crc, data, at, end - at) ^ 0xFFFFFFFFu32).to_u64()
+    (crc32_update(crc, data, at, end - at) ^ 0xFFFFFFFF).to_u64()
 }
 
 /// Carve `input[off .. off + size]` into `root/filename`; false when the range
 /// is out of bounds.
 pub fn carve_input(root: str, filename: str, input: std.ReadMap, off: u64, size: u64) -> bool needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
+    let data = input.view_of()
     if off > data.len() || size > data.len() - off { return false }
-    let at: u64 = if size > RELEASE_STEP { off + RELEASE_STEP } else { off + size }
-    let end: u64 = off + size
+    let at = if size > RELEASE_STEP { off + RELEASE_STEP } else { off + size }
+    let end = off + size
     if !write_file_under(root, filename, data[off..at]) { return false }
     if at == end { return true }
     try {
-        let fd: std.os.Fd = std.sys.Fs.open(safe_join(root, filename), std.sys.OpenHow.Append)?
+        let fd = std.sys.Fs.open(safe_join(root, filename), std.sys.OpenHow.Append)?
         defer std.sys.Fs.close_quiet(move fd)
         while at < end {
             release_pages(input)
-            let next: u64 = if end - at > RELEASE_STEP { at + RELEASE_STEP } else { end }
+            let next = if end - at > RELEASE_STEP { at + RELEASE_STEP } else { end }
             std.sys.Fs.write_all(fd, data[at..next])?
             at = next
         }
@@ -78,31 +78,31 @@ pub fn carve_input(root: str, filename: str, input: std.ReadMap, off: u64, size:
 
 /// `find_from` for searches that may run through a large input.
 pub fn find_input(input: std.ReadMap, from: u64, pat: [u8]) -> Option<u64> {
-    let data: [u8] = input.view_of()
-    let at: u64 = from
+    let data = input.view_of()
+    let at = from
     while at < data.len() && data.len() - at > RELEASE_STEP {
-        let stop: u64 = at + RELEASE_STEP
-        if find_from(data[0u64..stop], at, pat) is .Some(found) {
+        let stop = at + RELEASE_STEP
+        if find_from(data[0..stop], at, pat) is .Some(found) {
             // Callers may take many short hops through the file.
             if found / RELEASE_STEP != from / RELEASE_STEP { release_pages(input) }
             return .Some(found)
         }
         release_pages(input)
         // A match may straddle the boundary.
-        at = stop - (pat.len() - 1u64)
+        at = stop - (pat.len() - 1)
     }
     find_from(data, at, pat)
 }
 
 /// `text_end` up to the end of an input, for text that may be large.
 pub fn text_end_input(input: std.ReadMap, from: u64) -> u64 {
-    let data: [u8] = input.view_of()
-    let at: u64 = from
+    let data = input.view_of()
+    let at = from
     while at < data.len() && data.len() - at > RELEASE_STEP {
-        let stop: u64 = at + RELEASE_STEP
+        let stop = at + RELEASE_STEP
         // Do not split a character. More than 3 continuation bytes are malformed.
-        for _k in 0u64..3u64 { if (data[stop] & 0xC0u8) == 0x80u8 { stop = stop - 1u64 } }
-        let end: u64 = text_end(data, at, stop)
+        for _ in 0..3 { if (data[stop] & 0xC0) == 0x80 { stop = stop - 1 } }
+        let end = text_end(data, at, stop)
         if end < stop { return end }
         release_pages(input)
         at = stop
