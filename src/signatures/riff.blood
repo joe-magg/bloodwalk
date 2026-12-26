@@ -4,8 +4,6 @@
 /// header's 32-bit size field plus 8 and is not bounds-checked here.
 namespace bloodwalk
 
-pub fn sig_riff_magics() -> Vec<Magic> { [mk_magic("riff", b"RIFF")] }
-
 /// The trimmed type string, or None if the header is short, magic wrong or
 /// the type bytes are not UTF-8.
 pub fn riff_chunk_type(data: [u8], off: u64) -> Option<str> {
@@ -16,12 +14,11 @@ pub fn riff_chunk_type(data: [u8], off: u64) -> Option<str> {
     .Some(chunk_type)
 }
 
-pub fn sig_riff_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_riff_parse(data: [u8], off: u64) -> Option<Found> {
     let chunk_type = riff_chunk_type(data, off)?
     let file_size = get_u32le(data, off + 4)?
     let total_size = file_size + 8
-    .Some(Hit {
-        name: "riff",
+    .Some(Found {
         offset: off,
         size: total_size,
         description: "RIFF image, encoding type: ${chunk_type}, total size: ${total_size} bytes",

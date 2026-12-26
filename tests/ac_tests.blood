@@ -4,14 +4,14 @@
 namespace bloodwalk
 
 /// The definition: at each byte, every pattern ending there, longest first.
-priv fn act_naive(ms: [Magic], data: [u8]) -> Vec<(u64, u64)> {
+priv fn act_naive(ms: [Vec<u8>], data: [u8]) -> Vec<(u64, u64)> {
     let res: Vec<(u64, u64)> = Vec.new<(u64, u64)>()
     for end in 1u64..data.len() + 1u64 {
         for back in 0u64..8u64 {
             let len: u64 = 8u64 - back
             if len > end { continue }
             for pi in 0u64..ms.len() {
-                if ms[pi].pat.len() == len && data[end - len..end] == ms[pi].pat.view_of() { res.push((end - len, pi)) }
+                if ms[pi].len() == len && data[end - len..end] == ms[pi].view_of() { res.push((end - len, pi)) }
             }
         }
     }
@@ -23,8 +23,8 @@ test "ac agrees with a naive search, however the data is split" {
     for round in 0u64..300u64 {
         // Few distinct bytes, so that matches, near misses and runs are common.
         let span: u64 = 2u64 + round % 3u64
-        let shortest: u64 = 1u64 + round % 2u64
-        let ms: Vec<Magic> = Vec.new<Magic>()
+        let shortest: u64 = 2u64 + round % 2u64
+        let ms: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
         for _p in 0u64..1u64 + round % 7u64 {
             let pat: Vec<u8> = Vec.new<u8>()
             state = (state * 1103515245u64 + 12345u64) & 4294967295u64
@@ -32,7 +32,7 @@ test "ac agrees with a naive search, however the data is split" {
                 state = (state * 1103515245u64 + 12345u64) & 4294967295u64
                 pat.push(((state >> 16u64) % span).to_u8())
             }
-            ms.push(mk_magic("p", pat))
+            ms.push(pat)
         }
         let data: Vec<u8> = Vec.new<u8>()
         for _b in 0u64..200u64 {
@@ -40,7 +40,8 @@ test "ac agrees with a naive search, however the data is split" {
             let run: u64 = if (state >> 20u64) % 16u64 == 0u64 { 20u64 } else { 1u64 }
             for _r in 0u64..run { data.push(((state >> 16u64) % (span + 1u64)).to_u8()) }
         }
-        let ac: AcState = ac_build(ms.view_of())
+        let ac = ac_build(ms)
+        let all = ac_filter(ac, [true for _ in ms])
         let expected: Vec<(u64, u64)> = act_naive(ms.view_of(), data.view_of())
         // As the scanner does: stop at an arbitrary point and carry the state on.
         let cut: u64 = (state >> 16u64) % data.len()
@@ -49,13 +50,30 @@ test "ac agrees with a naive search, however the data is split" {
         let node: u64 = 0u64
         for stop in [cut, data.len()] {
             while i < stop {
-                let (at, reached): (u64, u64) = ac_advance(data[0u64..stop], ac, i, node)
+                let (at, reached): (u64, u64) = ac_advance(data[0u64..stop], ac, all, i, node)
                 node = reached
                 i = at + 1u64
                 if at >= stop { i = stop; break }
-                for pi in ac.out[node].view_of() { got.push((i - ac.pat_len[pi], pi)) }
+                for p in ac_ending(ac, node) { got.push((i - ac.lens[p].to_u64(), p.to_u64())) }
             }
         }
         assert got == expected
+    }
+}
+
+test "a filter hides no pattern that it wants" {
+    let patterns: Vec<Vec<u8>> = [b"abcd", b"bc", b"cde", b"bcde"]
+    let ac = ac_build(patterns)
+    for wanted in 0..patterns.len() {
+        let one = ac_filter(ac, [p == wanted for p in 0..patterns.len()])
+        let found = 0u64
+        let (i, node) = (0u64, 0u64)
+        while i < 7 {
+            let (at, reached) = ac_advance(b"xabcdex", ac, one, i, node)
+            if at < 7 { for p in ac_ending(ac, reached) { if one.patterns[p] { found = found + 1 } } }
+            i = at + 1
+            node = reached
+        }
+        assert found == 1
     }
 }

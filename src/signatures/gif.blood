@@ -6,13 +6,6 @@
 /// "GIF image, <W>x<H> pixels, total size: <N> bytes" with high confidence.
 namespace bloodwalk
 
-pub fn sig_gif_magics() -> Vec<Magic> {
-    [
-        mk_magic("gif", b"GIF87a"),
-        mk_magic("gif", b"GIF89a"),
-    ]
-}
-
 /// Port of parse_gif_flags: returns the actual color table size in bytes.
 priv fn gif_color_table_size(flags: u64) -> u64 {
     if (flags & 0x80) == 0 { return 0 }
@@ -105,14 +98,13 @@ priv fn gif_data_size(data: [u8], base: u64) -> Option<u64> {
     }
 }
 
-pub fn sig_gif_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_gif_parse(data: [u8], off: u64) -> Option<Found> {
     let (image_width, image_height, header_size) = gif_parse_header(data, off)?
     if !has_bytes(data, off, header_size) { return .None }
 
     let gif_data_payload_size = gif_data_size(data, off + header_size)?
     let total_size = header_size + gif_data_payload_size
-    .Some(Hit {
-        name: "gif",
+    .Some(Found {
         offset: off,
         size: total_size,
         description: "GIF image, ${image_width}x${image_height} pixels, total size: ${total_size} bytes",

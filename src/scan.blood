@@ -1,80 +1,99 @@
 /// Scan engine: port of `Binwalk::scan` (src/binwalk.rs).
 namespace bloodwalk
 
-priv fn magic_named(name: str, pat: Vec<u8>, short: bool, magic_offset: u64) -> Magic {
-    Magic { name: name.clone(), pat: pat.clone(), short: short, magic_offset: magic_offset }
-}
-
-pub fn mk_magic(name: str, bytes: Vec<u8>) -> Magic {
-    magic_named(name, bytes, false, 0)
-}
-
-pub fn mk_short_magic(name: str, bytes: Vec<u8>, magic_offset: u64) -> Magic {
-    magic_named(name, bytes, true, magic_offset)
-}
-
 /// Port of `include_signature`: an include list wins over an exclude list, and
-/// names compare case-insensitively.
+/// upper case is accepted. `name` is in lower case.
 pub fn sig_allowed(name: str, include: [str], exclude: [str]) -> bool {
-    let lname = ascii_lower(name)
-    if include.len() > 0 {
-        for n in include { if ascii_lower(n) == lname { return true } }
-        return false
-    }
-    for n in exclude { if ascii_lower(n) == lname { return false } }
-    true
+    if include.len() > 0 { include.any({ n => ascii_lower(n) == name }) }
+    else { !exclude.any({ n => ascii_lower(n) == name }) }
 }
 
-/// Scanner configuration, built once per run and shared by every file:
-/// `patterns` feed the automaton, `shorts` only match at a fixed offset.
+/// Finds every magic of every signature. Which of them count is up to `ScanState`.
+priv const MAGICS: Automaton = ac_build(all_magics())
+
+/// The signature of each pattern of `MAGICS`, by its number.
+priv const MAGIC_SIGS: [Sig; 320] = magic_sigs()
+
+priv fn all_magics() -> Vec<Vec<u8>> {
+    let all: Vec<Vec<u8>> = []
+    for sig in Sig.values() {
+        let magics = signature(sig).magics
+        all.append_move(magics())
+    }
+    all
+}
+
+priv fn magic_sigs() -> [Sig; 320] {
+    let sigs = [Sig.Gzip; 320]
+    let n = 0u64
+    for sig in Sig.values() {
+        let magics = signature(sig).magics
+        for _ in magics() {
+            sigs[n] = sig
+            n = n + 1
+        }
+    }
+    sigs
+}
+
+/// Magic bytes looked for at one offset only.
+priv struct FixedMagic {
+    sig: Sig
+    at: u64
+    bytes: Vec<u8>
+}
+
+/// Scanner configuration, built once per run and shared by every file.
 pub struct ScanState {
-    shorts: Vec<Magic>
-    patterns: Vec<Magic>
-    ac: AcState
+    fixed: Vec<FixedMagic>
+    /// The patterns of `MAGICS` to search for everywhere.
+    wanted: AcFilter
     signature_count: u64
-    /// Of all allowed signatures, short ones included.
+    /// Magics of all allowed signatures.
     pattern_count: u64
 }
 
 /// Port of the signature loading loop in `Binwalk::configure`. Under
 /// `search_all`, short patterns are searched for everywhere like any other.
 pub fn scan_state_new(include: [str], exclude: [str], search_all: bool) -> ScanState {
-    let shorts = Vec.new<Magic>()
-    let patterns = Vec.new<Magic>()
-    let names = Set.new<str>()
-    let all = magic_table()
-    for m in all.view_of() {
-        if !sig_allowed(m.name, include, exclude) { continue }
-        names.insert(m.name.clone())
-        if m.short && !search_all {
-            shorts.push(m.clone())
-        } else {
-            patterns.push(m.clone())
-        }
+    let sigs = Sig.values()
+    let allowed = [sig_allowed(sig.name(), include, exclude) for sig in sigs]
+    let fixed: Vec<FixedMagic> = []
+    for sig in sigs {
+        let s = signature(sig)
+        if search_all || !allowed[sig.tag()] { continue }
+        let .Some(at) = s.only_at else { continue }
+        let magics = s.magics
+        for bytes in move magics() { fixed.push(FixedMagic { sig, at, bytes }) }
     }
-    let ac = ac_build(patterns.view_of())
-    ScanState { shorts, patterns, ac, signature_count: names.len(), pattern_count: shorts.len() + patterns.len() }
+    let everywhere = [allowed[MAGIC_SIGS[p].tag()] && (search_all || signature(MAGIC_SIGS[p]).only_at is .None) for p in 0..MAGICS.n_patterns]
+    ScanState {
+        signature_count: allowed.count({ a => a }),
+        pattern_count: fixed.len() + everywhere.count({ e => e }),
+        wanted: ac_filter(MAGICS, everywhere),
+        fixed,
+    }
 }
 
 pub fn scan_input(state: ScanState, input: std.ReadMap) -> Vec<Hit> {
-    scan_parsing(state, input) { name, off => parse_sig(name, input, off) }
+    scan_parsing(state, input) { sig, off => parse_sig(sig, input, off) }
 }
 
 /// The next matches of the signatures that `wanted` picks, from the one at `from` on, as
-/// name and offset; at most `limit`, and none further than `LOOK_AHEAD` bytes away.
-pub fn upcoming(state: ScanState, input: std.ReadMap, from: u64, limit: u64, wanted: |str| -> bool) -> Vec<(str, u64)> {
+/// signature and offset; at most `limit`, and none further than `LOOK_AHEAD` bytes away.
+pub fn upcoming(state: ScanState, input: std.ReadMap, from: u64, limit: u64, wanted: |Sig| -> bool) -> Vec<(Sig, u64)> {
     let data = input.view_of()[..std.num.min(input.len(), from.saturating_add(LOOK_AHEAD))]
-    let found = Vec.new<(str, u64)>()
+    let found = Vec.new<(Sig, u64)>()
     let node = 0u64
     let i = from
     while i < data.len() && found.len() < limit {
-        let (at, reached) = ac_advance(data, state.ac, i, node)
+        let (at, reached) = ac_advance(data, MAGICS, state.wanted, i, node)
         if at >= data.len() { break }
         node = reached
         i = at + 1
-        for pattern in state.ac.out[node] {
-            let name = state.patterns[pattern].name
-            if wanted(name) { found.push((name.clone(), i - state.ac.pat_len[pattern])) }
+        for p in ac_ending(MAGICS, node) {
+            let sig = MAGIC_SIGS[p]
+            if state.wanted.patterns[p] && wanted(sig) { found.push((sig, i - MAGICS.lens[p].to_u64())) }
         }
     }
     found
@@ -82,9 +101,9 @@ pub fn upcoming(state: ScanState, input: std.ReadMap, from: u64, limit: u64, wan
 
 priv const LOOK_AHEAD: u64 = 16777216
 
-/// `scan_input` with something else in place of `parse_sig`, except for the signatures
-/// that use the memo.
-pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |str, u64| -> Option<Hit> from { parse }) -> Vec<Hit> {
+/// `scan_input` with something else in place of `parse_sig`, except for the parsers
+/// that remember something.
+pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |Sig, u64| -> Option<Found> from { parse }) -> Vec<Hit> {
     let data = input.view_of()
     let memo = scan_memo_new()
     let hits = Vec.new<Hit>()
@@ -94,15 +113,13 @@ pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |str, u64| -> O
     // Short signatures: only at their fixed offset from the start of the file,
     // and (upstream quirk) only if data extends past the magic bytes. Only the
     // first valid pattern of each signature counts.
-    let done = ""
-    for m in state.shorts.view_of() {
-        if m.name == done { continue }
-        if available <= m.magic_offset + m.pat.len() { continue }
-        if !starts_with(data, m.magic_offset, m.pat.view_of()) { continue }
-        if parse(m.name, m.magic_offset) is .Some(hit) {
-            if hit.confidence >= CONF_HIGH { next_valid = hit.offset + hit.size }
-            done = m.name.clone()
-            hits.push(hit.clone())
+    let done: Option<Sig> = .None
+    for m in state.fixed {
+        if done == .Some(m.sig) || available <= m.at + m.bytes.len() || !starts_with(data, m.at, m.bytes) { continue }
+        if parse(m.sig, m.at) is .Some(found) {
+            if found.confidence >= CONF_HIGH { next_valid = found.offset + found.size }
+            done = .Some(m.sig)
+            hits.push(Hit.of(m.sig, found.clone()))
         }
     }
 
@@ -122,7 +139,7 @@ pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |str, u64| -> O
         release_behind(input, mut released, i)
         while !restart {
             let stop = if available - released > RELEASE_STEP { released + RELEASE_STEP } else { available }
-            let (at, reached) = ac_advance(data[0..stop], state.ac, i, node)
+            let (at, reached) = ac_advance(data[0..stop], MAGICS, state.wanted, i, node)
             if at >= stop {
                 if stop == available { break }
                 release_pages(input)
@@ -133,18 +150,23 @@ pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |str, u64| -> O
             }
             node = reached
             i = at + 1
-            for pi in state.ac.out[node].view_of() {
-                let moff = i - state.ac.pat_len[pi]
-                let name = state.patterns[pi].name
-                let found = if uses_memo(name) { parse_sig_with(name, input, moff, mut memo) } else { parse(name, moff) }
-                let .Some(hit) = found else { continue }
+            for p in ac_ending(MAGICS, node) {
+                if !state.wanted.patterns[p] { continue }
+                let sig = MAGIC_SIGS[p]
+                let magic_at = i - MAGICS.lens[p].to_u64()
+                let result = match signature(sig).parse {
+                    .Memo(parse_with) => parse_with(input, magic_at, mut memo).clone(),
+                    _ => parse(sig, magic_at).clone(),
+                }
+                let .Some(hit) = result else { continue }
                 // Deviation: upstream's sum wraps around for a header that claims nearly
                 // 2^64 bytes, and it then misses everything after that header.
                 if hit.offset > available || hit.size > available - hit.offset { continue }
+                let end = hit.offset + hit.size
                 let skip = hit.confidence >= CONF_MED && hit.size > 0
-                hits.push(hit.clone())
+                hits.push(Hit.of(sig, hit))
                 if skip {
-                    next_valid = hit.offset + hit.size
+                    next_valid = end
                     restart = true
                     break
                 }

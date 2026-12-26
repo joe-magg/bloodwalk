@@ -8,9 +8,7 @@ namespace bloodwalk
 
 priv const RTK_MAGIC_SIZE: u64 = 4
 
-pub fn sig_rtk_magics() -> Vec<Magic> { [mk_short_magic("rtk", b"RTK0", 0)] }
-
-pub fn sig_rtk_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_rtk_parse(data: [u8], off: u64) -> Option<Found> {
     if off > data.len() || !has_bytes(data, off, 32) { return .None }
 
     let image_size = get_u32le(data, off + 4)?
@@ -18,8 +16,7 @@ pub fn sig_rtk_parse(data: [u8], off: u64) -> Option<Hit> {
     let header_size = header_field + RTK_MAGIC_SIZE
     if image_size != data.len() - off { return .None }
 
-    .Some(Hit {
-        name: "rtk",
+    .Some(Found {
         offset: off,
         size: header_size,
         description: "RTK firmware header, header size: ${header_size} bytes, image size: ${image_size}",

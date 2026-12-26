@@ -180,7 +180,7 @@ pub fn format_results(file_path: str, hits: [Hit], extractions: [HitExtraction],
             if !extractions[i].attempted && !hits[i].declined { continue }
             if !delimited { out.push(delim) }
             delimited = true
-            out.push(text_line(format_extraction_message(hits[i].name, hits[i].offset, extractions[i]), extraction_ansi(extractions[i]), color))
+            out.push(text_line(format_extraction_message(hits[i].sig.name(), hits[i].offset, extractions[i]), extraction_ansi(extractions[i]), color))
         }
     }
     out.push(delim)

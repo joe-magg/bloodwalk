@@ -44,24 +44,18 @@ A signature has magic bytes, which are searched for, and a parser, which decides
 whether a match is real. This one finds a made-up FooBar header: the magic bytes,
 then the size of the data as a 32-bit little-endian number, then the data.
 
-`src/signatures/foobar.blood`:
+The parser goes into `src/signatures/foobar.blood`:
 
 ```blood
 namespace bloodwalk
 
-priv const FOOBAR_MAGIC: [u8; 4] = b"FoBr"
 priv const FOOBAR_HEADER_SIZE: u64 = 8
 
-pub fn sig_foobar_magics() -> Vec<Magic> {
-    [mk_magic("foobar", FOOBAR_MAGIC.to_vec())]
-}
-
-pub fn sig_foobar_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_foobar_parse(data: [u8], off: u64) -> Option<Found> {
     let data_size = get_u32le(data, off + 4)?
     let size = FOOBAR_HEADER_SIZE + data_size
     if data_size == 0 || !has_bytes(data, off, size) { return .None }
-    .Some(Hit {
-        name: "foobar",
+    .Some(Found {
         offset: off,
         size: size,
         description: "FooBar file, total size: ${size} bytes",
@@ -70,10 +64,19 @@ pub fn sig_foobar_parse(data: [u8], off: u64) -> Option<Hit> {
 }
 ```
 
-Then register it:
+Everything else about it is in `src/registry.blood`. Add `Foobar` to `enum Sig`, in the
+same place as in Binwalk's `magic.rs`; its name for users will be `foobar`. The compiler
+then asks for the rest, in `signature`:
 
-- `src/registry.blood`: add it to the list of signatures, in the same place as in
-  Binwalk's `magic.rs`, and to the functions that return its magic bytes and parse it.
+```blood
+        .Foobar => Signature { description: "FooBar file", magics: { => [b"FoBr"] }, parse: .Bytes(sig_foobar_parse), extractor: .None },
+```
+
+If it says `bounds_check` for `MAGICS`, the magic bytes have outgrown an array in
+`src/ac.blood`: make it larger.
+
+Then add tests:
+
 - `tests/known.txt`: a small file that has one and a damaged one that must be
   rejected, with what Binwalk finds in them. `blood test .` tries many damaged
   copies of them as well.
@@ -83,23 +86,25 @@ Then register it:
 About parsers:
 
 - `off` is where the magic bytes are, which may not be where the file starts.
-  Return the start in `Hit.offset`.
+  Return the start in `Found.offset`.
 - Input is untrusted. Read it with the functions in `src/reader.blood`, which
   check bounds. Arithmetic that overflows stops the program.
 - After a hit of `CONF_MED` or more, the scan continues at its end, so a wrong
   size hides what follows. Use `size: 0` if the size is unknown.
-- Use `mk_short_magic` for magic bytes too short to search for everywhere. They
-  are only compared at one offset, unless `-a` is given.
-- A parser that reads through a lot of data should take `input: std.ReadMap` and
-  release what it has read; see `src/pages.blood`.
+- Magic bytes must be at least 2 bytes. If they are too short to search for everywhere,
+  add `only_at: .Some(0)`: they are then only compared at that offset, unless `-a` is given.
+- A parser that reads through a lot of data should take `input: std.ReadMap`, release
+  what it has read (see `src/pages.blood`), and be registered as `.Input`. One that would
+  search the same data again for each match is a `.Memo`; see `src/scan_memo.blood`.
 
 ## Adding an extractor
 
-If a program can extract the format, add its command to `external_tool` in
-`src/extractors/external.blood`, and the program to `dependencies/`:
+If a program can extract the format, add it to `enum Tool` and `external_tool` in
+`src/extractors/external.blood`, and to `dependencies/`. The signature then has
+`extractor: .Tool(.Unfoobar)`.
 
 ```blood
-        "foobar" => .Some(ExternalTool { command: "unfoobar", extension: "bin", args: ["-x", CARVED] }),
+        .Unfoobar => ExternalTool { command: "unfoobar", extension: "bin", args: ["-x", CARVED] },
 ```
 
 `CARVED` stands for the file with the extracted data. The program runs in the
@@ -117,6 +122,7 @@ pub fn ext_foobar(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs
 }
 ```
 
-and add it to `has_internal_extractor` and `extract_sig` in `src/extract.blood`.
+and add it to `enum BuiltIn` and `extract_built_in` in `src/extract.blood`. The signature
+then has `extractor: .BuiltIn(.Foobar)`.
 Write files only with `carve_input` and the functions in `src/chroot.blood`: they
 keep file names from the input inside `outdir`.

@@ -19,8 +19,6 @@ priv struct RomfsEntry {
     data_offset: u64
 }
 
-pub fn sig_romfs_magics() -> Vec<Magic> { [mk_magic("romfs", b"-rom1fs-")] }
-
 priv fn romfs_align16(x: u64) -> u64 {
     let rem = x % 16
     if rem > 0 { x + (16 - rem) } else { x }
@@ -133,7 +131,7 @@ priv fn romfs_process_entries(data: [u8], base: u64, img_len: u64, start: u64,
     .Some(count)
 }
 
-pub fn sig_romfs_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_romfs_parse(data: [u8], off: u64) -> Option<Found> {
     let header = romfs_parse_header(data, off)?
     // Extraction dry run: the image must fit after `off` and contain at least
     // one root file entry that parses cleanly.
@@ -144,8 +142,7 @@ pub fn sig_romfs_parse(data: [u8], off: u64) -> Option<Hit> {
     if n_root == 0 { return .None }
 
     let size = header.image_size
-    .Some(Hit {
-        name: "romfs",
+    .Some(Found {
         offset: off,
         size: size,
         description: "RomFS filesystem, volume name: \"${header.volume_name}\", total size: ${size} bytes",

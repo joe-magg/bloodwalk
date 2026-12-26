@@ -5,9 +5,7 @@
 /// header checksum must be the CRC-32C of its bytes from +0x20 on.
 namespace bloodwalk
 
-pub fn sig_btrfs_magics() -> Vec<Magic> { [mk_magic("btrfs", b"_BHRfS_M")] }
-
-pub fn sig_btrfs_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_btrfs_parse(data: [u8], off: u64) -> Option<Found> {
     if off < 0x10040 || off > data.len() { return .None }
     let start = off - 0x10040
     if !has_bytes(data, start, 0x11000) { return .None }
@@ -25,8 +23,7 @@ pub fn sig_btrfs_parse(data: [u8], off: u64) -> Option<Hit> {
     let stripe_size = get_u32le(data, sb + 0x9c)?
 
     let desc = "BTRFS file system, node size: ${node_size}, sector size: ${sector_size}, leaf size: ${leaf_size}, stripe size: ${stripe_size}, bytes used: ${bytes_used}, total size: ${total_bytes} bytes"
-    .Some(Hit {
-        name: "btrfs",
+    .Some(Found {
         offset: start,
         size: total_bytes,
         description: desc,

@@ -25,9 +25,7 @@ priv fn sig_dlink_tlv_header(data: [u8], off: u64) -> Option<DlinkTlvHeader> {
     .Some(DlinkTlvHeader { model_name, board_id, data_size, data_checksum })
 }
 
-pub fn sig_dlink_tlv_magics() -> Vec<Magic> { [mk_magic("dlink_tlv", b"\x64\x80\x19\x40")] }
-
-pub fn sig_dlink_tlv_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_dlink_tlv_parse(data: [u8], off: u64) -> Option<Found> {
     let header = sig_dlink_tlv_header(data, off)?
     let data_start = off + 0x6C
     if !has_bytes(data, data_start, header.data_size + 8) { return .None }
@@ -44,8 +42,7 @@ pub fn sig_dlink_tlv_parse(data: [u8], off: u64) -> Option<Hit> {
             description = "${base}, ${crypt_desc}"
         }
     }
-    .Some(Hit {
-        name: "dlink_tlv",
+    .Some(Found {
         offset: off,
         size: size,
         description: description,

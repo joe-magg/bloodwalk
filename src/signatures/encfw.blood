@@ -11,12 +11,8 @@ priv const ENCFW_MODELS: [([u8; 4], str); 5] = [
     (b"\x0a\x14\xe4\x24", "D-Link DIR-850 rev B"),
 ]
 
-pub fn sig_encfw_magics() -> Vec<Magic> {
-    let magics = Vec.new<Magic>()
-    for (magic, _name) in ENCFW_MODELS {
-        magics.push(mk_short_magic("encfw", magic.to_vec(), 0))
-    }
-    magics
+pub fn encfw_magics() -> Vec<Vec<u8>> {
+    [m.0.to_vec() for m in ENCFW_MODELS]
 }
 
 priv fn sig_encfw_model(data: [u8], off: u64) -> Option<str> {
@@ -27,10 +23,9 @@ priv fn sig_encfw_model(data: [u8], off: u64) -> Option<str> {
     .None
 }
 
-pub fn sig_encfw_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_encfw_parse(data: [u8], off: u64) -> Option<Found> {
     let model = sig_encfw_model(data, off)?
-    .Some(Hit {
-        name: "encfw",
+    .Some(Found {
         offset: off,
         size: 0,
         description: "Known encrypted firmware, ${model}",

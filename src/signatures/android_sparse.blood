@@ -12,9 +12,7 @@ priv const ANDROID_SPARSE_CHUNK_TYPE_DONT_CARE: u64 = 0xCAC3
 priv const ANDROID_SPARSE_CHUNK_TYPE_CRC: u64 = 0xCAC4
 priv const ANDROID_SPARSE_MAX_UNSPARSED: u64 = 17179869184
 
-pub fn sig_android_sparse_magics() -> Vec<Magic> { [mk_magic("android_sparse", ANDROID_SPARSE_MAGIC.to_vec())] }
-
-pub fn sig_android_sparse_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_android_sparse_parse(data: [u8], off: u64) -> Option<Found> {
     // parse_android_sparse_header: 28-byte fixed header.
     if !has_bytes(data, off, ANDROID_SPARSE_HEADER_SIZE) || !starts_with(data, off, ANDROID_SPARSE_MAGIC) { return .None }
     let major_version = get_u16le(data, off + 4)?
@@ -83,8 +81,7 @@ pub fn sig_android_sparse_parse(data: [u8], off: u64) -> Option<Hit> {
     if processed_chunk_count != chunk_count { return .None }
 
     let total_size = next_chunk_offset - off
-    .Some(Hit {
-        name: "android_sparse",
+    .Some(Found {
         offset: off,
         size: total_size,
         description: "Android sparse image, version ${major_version}.${minor_version}, header size: ${header_size}, block size: ${block_size}, chunk count: ${chunk_count}, total size: ${total_size} bytes",

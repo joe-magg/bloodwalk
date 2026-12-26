@@ -12,8 +12,6 @@ priv const EFIGPT_MAGIC: [u8; 10] = b"\x55\xaaEFI PART"
 priv const EFIGPT_MAGIC_OFFSET: u64 = 510
 priv const EFIGPT_BLOCK_SIZE: u64 = 512
 
-pub fn sig_efigpt_magics() -> Vec<Magic> { [mk_magic("efigpt", EFIGPT_MAGIC.to_vec())] }
-
 @overflow(wrap)
 priv fn efigpt_lba_to_offset(lba: u64) -> u64 {
     lba * EFIGPT_BLOCK_SIZE
@@ -24,7 +22,7 @@ priv fn efigpt_entries_end(start: u64, count: u64, size: u64) -> u64 {
     start + count * size
 }
 
-pub fn sig_efigpt_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_efigpt_parse(data: [u8], off: u64) -> Option<Found> {
     if !starts_with(data, off, EFIGPT_MAGIC) || off < EFIGPT_MAGIC_OFFSET { return .None }
     let base = off - EFIGPT_MAGIC_OFFSET
     let gpt = base + EFIGPT_BLOCK_SIZE
@@ -74,8 +72,7 @@ pub fn sig_efigpt_parse(data: [u8], off: u64) -> Option<Hit> {
     // Rust's available_data is measured from the magic match offset.
     let available_data = data.len() - off
     let size = std.num.min(total_size, available_data)
-    .Some(Hit {
-        name: "efigpt",
+    .Some(Found {
         offset: base,
         size: size,
         description: "EFI Global Partition Table, total size: ${size}",

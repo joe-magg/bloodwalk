@@ -26,9 +26,7 @@ priv fn lz4_xxh32_short(data: [u8]) -> u32 requires data.len() < 16 {
     h ^ (h >> 16)
 }
 
-pub fn sig_lz4_magics() -> Vec<Magic> { [mk_magic("lz4", b"\x04\x22\x4D\x18")] }
-
-pub fn sig_lz4_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_lz4_parse(data: [u8], off: u64) -> Option<Found> {
     if !has_bytes(data, off, 6) || !starts_with(data, off, b"\x04\x22\x4D\x18") { return .None }
     let flags = data[off + 4]
     // Reserved bits of both descriptor bytes.
@@ -50,8 +48,7 @@ pub fn sig_lz4_parse(data: [u8], off: u64) -> Option<Hit> {
         if block_size == 0 {
             // Upstream counts a block checksum for the end mark too.
             let size = block + content_checksum - off
-            return .Some(Hit {
-                name: "lz4",
+            return .Some(Found {
                 offset: off,
                 size: size,
                 description: "LZ4 compressed data, total size: ${size} bytes",

@@ -5,9 +5,7 @@
 /// cabinet, such as a signature, which then counts towards the total size.
 namespace bloodwalk
 
-pub fn sig_cab_magics() -> Vec<Magic> { [mk_magic("cab", b"MSCF\x00\x00\x00\x00")] }
-
-pub fn sig_cab_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_cab_parse(data: [u8], off: u64) -> Option<Found> {
     let header_size = 40
     if !has_bytes(data, off, header_size) { return .None }
 
@@ -34,8 +32,7 @@ pub fn sig_cab_parse(data: [u8], off: u64) -> Option<Hit> {
     }
     if total_size > data.len() - off { return .None }
 
-    .Some(Hit {
-        name: "cab",
+    .Some(Found {
         offset: off,
         size: total_size,
         description: "Microsoft Cabinet archive, file count: ${file_count}, folder count: ${folder_count}, header size: ${header_size}, total size: ${total_size} bytes",

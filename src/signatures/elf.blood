@@ -7,8 +7,6 @@
 namespace bloodwalk
 
 /// ELF files start with these bytes.
-pub fn sig_elf_magics() -> Vec<Magic> { [mk_magic("elf", b"\x7f\x45\x4c\x46")] }
-
 priv fn elf_class(v: u64) -> Option<str> {
     match v {
         1 => .Some("32"),
@@ -255,7 +253,7 @@ priv fn elf_lookup(table: [(u64, str)], v: u64) -> Option<str> {
     .None
 }
 
-pub fn sig_elf_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_elf_parse(data: [u8], off: u64) -> Option<Found> {
     // e_ident (16 bytes) + type/machine/version (8 bytes, endian-dependent).
     if !has_bytes(data, off, 24) { return .None }
 
@@ -283,8 +281,7 @@ pub fn sig_elf_parse(data: [u8], off: u64) -> Option<Hit> {
 
     let type_s = elf_lookup(ELF_TYPES, ty)?
     let machine_s = elf_lookup(ELF_MACHINES, machine) ?? "Unknown"
-    .Some(Hit {
-        name: "elf",
+    .Some(Found {
         offset: off,
         size: 0,
         description: "ELF binary, ${class_s}-bit ${type_s}, ${machine_s} for ${osabi_s}, ${endian_s} endian",

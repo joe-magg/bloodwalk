@@ -6,13 +6,6 @@
 /// "PE\0\0" and a known machine type. Size is 0 (the scan fills it in).
 namespace bloodwalk
 
-pub fn sig_pe_magics() -> Vec<Magic> {
-    [
-        mk_magic("pe", b"\x4d\x5a\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00"),
-        mk_magic("pe", b"\x4d\x5a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"),
-    ]
-}
-
 priv fn pe_machine_name(machine: u64) -> Option<str> {
     match machine {
         0x0000 => .Some("Unknown"),
@@ -53,7 +46,7 @@ priv fn pe_reserved_zero(data: [u8], base: u64) -> bool requires has_bytes(data,
     !data[base + 28..base + 36].any({ b => b != 0 }) && !data[base + 40..base + 60].any({ b => b != 0 })
 }
 
-pub fn sig_pe_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_pe_parse(data: [u8], off: u64) -> Option<Found> {
     if !has_bytes(data, off, 64) { return .None }
     if get_u16le(data, off)? != 0x5A4D { return .None }
     if !pe_reserved_zero(data, off) { return .None }
@@ -69,8 +62,7 @@ pub fn sig_pe_parse(data: [u8], off: u64) -> Option<Hit> {
     let machine = get_u16le(data, pe_off + 4)?
     let machine_name = pe_machine_name(machine)?
 
-    .Some(Hit {
-        name: "pe",
+    .Some(Found {
         offset: off,
         size: 0,
         description: "Windows PE binary, machine type: ${machine_name}",

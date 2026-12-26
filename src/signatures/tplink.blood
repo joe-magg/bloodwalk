@@ -18,9 +18,7 @@ priv const TPLINK_RTOS_HEADER_SIZE: u64 = 0x94
 priv const TPLINK_RTOS_TOTAL_OFFSET: u64 = 20
 priv const TPLINK_RTOS_MAGIC2: u64 = 0x494d4730
 
-pub fn sig_tplink_magics() -> Vec<Magic> { [mk_magic("tplink", TPLINK_MAGIC.to_vec())] }
-
-pub fn sig_tplink_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_tplink_parse(data: [u8], off: u64) -> Option<Found> {
     if !has_bytes(data, off, TPLINK_HEADER_SIZE) || !starts_with(data, off, TPLINK_MAGIC) { return .None }
 
     let base = off + TPLINK_STRUCTURE_OFFSET
@@ -33,8 +31,7 @@ pub fn sig_tplink_parse(data: [u8], off: u64) -> Option<Hit> {
     let kernel_load_address = get_u32le(data, base + 52)?
     let kernel_entry_point = get_u32le(data, base + 56)?
     let desc = "TP-Link firmware header, kernel load address: 0x${hex_upper(kernel_load_address)}, kernel entry point: 0x${hex_upper(kernel_entry_point)}, header size: ${TPLINK_HEADER_SIZE} bytes"
-    .Some(Hit {
-        name: "tplink",
+    .Some(Found {
         offset: off,
         size: TPLINK_HEADER_SIZE,
         description: desc,
@@ -42,9 +39,7 @@ pub fn sig_tplink_parse(data: [u8], off: u64) -> Option<Hit> {
     })
 }
 
-pub fn sig_tplink_rtos_magics() -> Vec<Magic> { [mk_magic("tplink_rtos", TPLINK_RTOS_MAGIC.to_vec())] }
-
-pub fn sig_tplink_rtos_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_tplink_rtos_parse(data: [u8], off: u64) -> Option<Found> {
     if !has_bytes(data, off, 32) || !starts_with(data, off, TPLINK_RTOS_MAGIC) { return .None }
 
     let magic2 = get_u32be(data, off + 20)?
@@ -56,8 +51,7 @@ pub fn sig_tplink_rtos_parse(data: [u8], off: u64) -> Option<Hit> {
 
     let total_size = data_size + TPLINK_RTOS_TOTAL_OFFSET
     let desc = "TP-Link RTOS firmware, model number: ${hex_upper(model_number)}, hardware version: ${hex_upper(hw_rev_major.to_u64())}.${hex_upper(hw_rev_minor.to_u64())}, header size: ${TPLINK_RTOS_HEADER_SIZE} bytes, total size: ${total_size} bytes"
-    .Some(Hit {
-        name: "tplink_rtos",
+    .Some(Found {
         offset: off,
         size: 0,
         description: desc,

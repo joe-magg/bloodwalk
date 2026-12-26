@@ -20,15 +20,6 @@ pub struct ScanMemo {
 
 pub fn scan_memo_new() -> ScanMemo { ScanMemo { ubi_volumes: ubi_volumes_new() } }
 
-/// The signatures whose parsers use it.
-pub fn uses_memo(name: str) -> bool {
-    match name {
-        "zip" | "dahua_zip" | "rar" | "pem_certificate" | "pem_public_key" | "pem_private_key" | "srecord" |
-        "srecord_generic" | "dmg" | "copyright" | "tarball" | "cpio" | "ubi" => true,
-        _ => false,
-    }
-}
-
 /// The first position of something at or after `from`; the largest number if there
 /// is none, and an empty range before the first search.
 @derive(Copy)

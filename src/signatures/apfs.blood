@@ -6,14 +6,12 @@
 /// 512 bytes, those bytes are left out and the description says so.
 namespace bloodwalk
 
-pub fn sig_apfs_magics() -> Vec<Magic> { [mk_magic("apfs", b"NXSB")] }
-
 @overflow(wrap)
 priv fn sig_apfs_mul(a: u64, b: u64) -> u64 {
     a * b
 }
 
-pub fn sig_apfs_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_apfs_parse(data: [u8], off: u64) -> Option<Found> {
     if off < 0x20 || off > data.len() { return .None }
     let start = off - 0x20
     if !has_bytes(data, off, 0x98) { return .None }
@@ -42,8 +40,7 @@ pub fn sig_apfs_parse(data: [u8], off: u64) -> Option<Hit> {
     if truncated { size = size - 512 }
 
     let desc = "APple File System, block size: ${block_size} bytes, block count: ${block_count}, total size: ${size} bytes${if truncated { " (truncated by 512 bytes)" } else { "" }}"
-    .Some(Hit {
-        name: "apfs",
+    .Some(Found {
         offset: start,
         size: size,
         description: desc,

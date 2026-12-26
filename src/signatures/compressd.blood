@@ -2,11 +2,8 @@
 /// the magic. `short`, so elsewhere than at the start of a file only with `-a`.
 namespace bloodwalk
 
-pub fn sig_compressd_magics() -> Vec<Magic> { [mk_short_magic("compressd", b"\x1F\x9D\x90", 0)] }
-
-pub fn sig_compressd_parse(_data: [u8], off: u64) -> Option<Hit> {
-    .Some(Hit {
-        name: "compressd",
+pub fn sig_compressd_parse(_data: [u8], off: u64) -> Option<Found> {
+    .Some(Found {
         offset: off,
         size: 0,
         description: "compress'd data",

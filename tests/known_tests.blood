@@ -52,16 +52,15 @@ priv fn known_listing(dir: str, below: str) -> Vec<str> needs { std.sys.Fs } fai
     lines
 }
 
-priv fn known_results(state: ScanState, data: Vec<u8>, outdir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn known_results(state: ScanState, data: Vec<u8>, path: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let input = std.ReadMap.from_vec(data.clone())
     defer close_input(move input)
     let text = ""
     for hit in scan_input(state, input) {
         let declined = if hit.declined { " declined" } else { "" }
-        text.push("= ${hit.offset} ${hit.size} ${hit.name} ${hit.confidence}${declined}: ${hit.description}\n")
-        if hit.declined || !has_internal_extractor(hit.name) { continue }
-        extract_sig(hit.name, input, hit.offset, outdir)
-        let files = known_listing(outdir, "")?
+        text.push("= ${hit.offset} ${hit.size} ${hit.sig.name()} ${hit.confidence}${declined}: ${hit.description}\n")
+        extract_hit(input, hit, path)
+        let files = known_listing(extraction_output_dir(path, hit.offset), "")?
         files.sort()
         for line in files { text.push("${line}\n") }
     }
@@ -69,13 +68,13 @@ priv fn known_results(state: ScanState, data: Vec<u8>, outdir: str) -> str needs
 }
 
 test "known files give the results of Binwalk" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+    // No other programs, so only what the built-in extractors write is there.
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Process.Test } {
         let temporary = std.r#test.TempDir.with_prefix("bw-known")?
         defer std.r#test.TempDir.close_quiet(move temporary)
         let state = scan_state_new([], [], false)
         for file in known_files()? {
-            let outdir = "${temporary.path()}/${file.name}"
-            let found = known_results(state, file.data, outdir)?
+            let found = known_results(state, file.data, "${temporary.path()}/${file.name}")?
             if found != file.results { std.test.fail_msg("${file.name}\nexpected\n${file.results}found\n${found}") }
         }
     }
@@ -85,7 +84,7 @@ test "every signature is known, except the one that never makes a hit" {
     provide { std.sys.SystemFs } {
         let all = ""
         for file in known_files()? { all.push(file.results) }
-        for s in SIGNATURES { assert all.contains(" ${s.name} ") == (s.name != "dpapi") }
+        for sig in Sig.values() { assert all.contains(" ${sig.name()} ") == (sig != .Dpapi) }
     }
 }
 

@@ -41,7 +41,7 @@ pub fn analysis_json(file_path: str, hits: [Hit], extractions: [HitExtraction], 
     let map = Vec.new<str>()
     let done = Vec.new<str>()
     for i in 0..hits.len() {
-        map.push("      {\n        \"offset\": ${hits[i].offset},\n        \"id\": \"${ids[i]}\",\n        \"size\": ${hits[i].size},\n        \"name\": ${json_quote(hits[i].name)},\n        \"confidence\": ${hits[i].confidence},\n        \"description\": ${json_quote(hits[i].description)},\n        \"always_display\": ${always_display(hits[i].name)},\n        \"extraction_declined\": ${hits[i].declined}\n      }")
+        map.push("      {\n        \"offset\": ${hits[i].offset},\n        \"id\": \"${ids[i]}\",\n        \"size\": ${hits[i].size},\n        \"name\": ${json_quote(hits[i].sig.name())},\n        \"confidence\": ${hits[i].confidence},\n        \"description\": ${json_quote(hits[i].description)},\n        \"always_display\": ${signature(hits[i].sig).always_display},\n        \"extraction_declined\": ${hits[i].declined}\n      }")
         if i < extractions.len() && extractions[i].attempted {
             let size = match extractions[i].size {
                 .Some(n) => "${n}",

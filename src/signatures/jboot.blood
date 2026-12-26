@@ -22,25 +22,7 @@ priv const JBOOT_ARM_HEADER_SIZE: u64 = JBOOT_ARM_STRUCTURE_SIZE + JBOOT_ARM_STR
 priv const JBOOT_STAG_HEADER_SIZE: u64 = 16
 priv const JBOOT_SCH2_HEADER_SIZE: u64 = 40
 
-pub fn sig_jboot_arm_magics() -> Vec<Magic> { [mk_magic("jboot_arm", JBOOT_ARM_MAGIC.to_vec())] }
-
-pub fn sig_jboot_stag_magics() -> Vec<Magic> {
-    [
-        mk_magic("jboot_stag", b"\x04\x04\x24\x2b"),
-        mk_magic("jboot_stag", b"\xff\x04\x24\x2b"),
-    ]
-}
-
-pub fn sig_jboot_sch2_magics() -> Vec<Magic> {
-    [
-        mk_magic("jboot_sch2", b"\x24\x21\x00\x02"),
-        mk_magic("jboot_sch2", b"\x24\x21\x01\x02"),
-        mk_magic("jboot_sch2", b"\x24\x21\x02\x02"),
-        mk_magic("jboot_sch2", b"\x24\x21\x03\x02"),
-    ]
-}
-
-pub fn sig_jboot_arm_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_jboot_arm_parse(data: [u8], off: u64) -> Option<Found> {
     if off < JBOOT_ARM_MAGIC_OFFSET || !starts_with(data, off, JBOOT_ARM_MAGIC) { return .None }
     let hs = off - JBOOT_ARM_MAGIC_OFFSET
     if !has_bytes(data, hs, JBOOT_ARM_HEADER_SIZE) { return .None }
@@ -67,8 +49,7 @@ pub fn sig_jboot_arm_parse(data: [u8], off: u64) -> Option<Hit> {
         || reserved6 != 0 || reserved7 != 0 || reserved8 != 0 { return .None }
     if lpvs != 1 || mbz != 0 || header_id != 0x4842 || header_version > 4 { return .None }
 
-    .Some(Hit {
-        name: "jboot_arm",
+    .Some(Found {
         offset: hs,
         size: JBOOT_ARM_HEADER_SIZE,
         description: "JBOOT firmware header, header size: ${JBOOT_ARM_HEADER_SIZE} bytes, ROM ID: ${rom_id}, erase offset: 0x${hex_upper(erase_start)}, erase size: 0x${hex_upper(erase_size)}, data flash offset: 0x${hex_upper(data_start)}, data size: 0x${hex_upper(data_size)}",
@@ -76,7 +57,7 @@ pub fn sig_jboot_arm_parse(data: [u8], off: u64) -> Option<Hit> {
     })
 }
 
-pub fn sig_jboot_stag_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_jboot_stag_parse(data: [u8], off: u64) -> Option<Found> {
     // The first byte (cmark) is checked below.
     if !starts_with(data, off + 1, b"\x04\x24\x2b") { return .None }
     if !has_bytes(data, off, JBOOT_STAG_HEADER_SIZE) { return .None }
@@ -94,8 +75,7 @@ pub fn sig_jboot_stag_parse(data: [u8], off: u64) -> Option<Hit> {
     let end = off + JBOOT_STAG_HEADER_SIZE + image_size
     if end >= data.len() { return .None }
     let image_type = if is_sysupgrade { "system upgrade image" } else { "factory image" }
-    .Some(Hit {
-        name: "jboot_stag",
+    .Some(Found {
         offset: off,
         size: JBOOT_STAG_HEADER_SIZE,
         description: "JBOOT STAG header, ${image_type}, header size: ${JBOOT_STAG_HEADER_SIZE} bytes, kernel data size: ${image_size} bytes",
@@ -103,7 +83,7 @@ pub fn sig_jboot_stag_parse(data: [u8], off: u64) -> Option<Hit> {
     })
 }
 
-pub fn sig_jboot_sch2_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_jboot_sch2_parse(data: [u8], off: u64) -> Option<Found> {
     // Compression type and version, the rest of the magic, are checked below.
     if !starts_with(data, off, b"\x24\x21") { return .None }
     if !has_bytes(data, off, JBOOT_SCH2_HEADER_SIZE) { return .None }
@@ -136,8 +116,7 @@ pub fn sig_jboot_sch2_parse(data: [u8], off: u64) -> Option<Hit> {
     if crc32(data, kernel_start, kernel_image_size) != kernel_image_crc { return .None }
 
     let total_size = JBOOT_SCH2_HEADER_SIZE + kernel_image_size
-    .Some(Hit {
-        name: "jboot_sch2",
+    .Some(Found {
         offset: off,
         size: total_size,
         description: "JBOOT SCH2 header, header size: ${JBOOT_SCH2_HEADER_SIZE} bytes, kernel size: ${kernel_image_size} bytes, kernel compression: ${compression}, kernel entry point: 0x${hex_upper(ram_entry_address)}",

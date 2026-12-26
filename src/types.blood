@@ -1,4 +1,4 @@
-/// Shared types for bwalk: a port of Binwalk's `SignatureResult` and
+/// Shared types: a port of Binwalk's `SignatureResult` and
 /// `Signature` definitions (src/signatures/common.rs).
 namespace bloodwalk
 
@@ -6,11 +6,10 @@ pub const CONF_LOW: u64 = 0
 pub const CONF_MED: u64 = 128
 pub const CONF_HIGH: u64 = 250
 
-/// One validated signature hit. `size == 0` means "unknown; extends to the
-/// next medium+ hit or EOF" (filled in by the scan post-pass), matching
-/// Binwalk semantics.
-pub struct Hit {
-    name: str
+/// What a parser found. `size == 0` means "unknown; extends to the next medium+ hit or
+/// EOF" (filled in by the scan post-pass), matching Binwalk semantics.
+pub struct Found {
+    /// Where it starts, which can be before the magic bytes.
     offset: u64
     size: u64
     description: str
@@ -19,18 +18,24 @@ pub struct Hit {
     /// (typically because the hit *is* the whole file, so extracting it
     /// would only produce a copy and recurse forever).
     declined: bool = false
-    /// Port of `preferred_extractor`: the tool to use instead of the signature's own,
-    /// by its name in `external_tool`. "" for none.
-    prefer: str = ""
+    /// Port of `preferred_extractor`: the tool to use instead of the signature's own.
+    prefer: Option<Tool> = .None
 }
 
-/// One magic byte pattern belonging to a named signature.
-/// `short` patterns only match at `magic_offset` from the start of file.
-pub struct Magic {
-    name: str
-    pat: Vec<u8>
-    short: bool
-    magic_offset: u64
+/// A `Found` that the scan accepted, and the signature it is of.
+pub struct Hit {
+    sig: Sig
+    offset: u64
+    size: u64
+    description: str
+    confidence: u64
+    declined: bool
+    prefer: Option<Tool>
+}
+
+pub fn Hit.of(sig: Sig, move found: Found) -> Hit {
+    let Found { offset, size, description, confidence, declined, prefer } = move found
+    Hit { sig, offset, size, description, confidence, declined, prefer }
 }
 
 /// Result of an extraction attempt.

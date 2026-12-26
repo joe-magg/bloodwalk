@@ -2,32 +2,36 @@
 namespace bloodwalk
 
 /// `Extraction Utility` column of -L.
-pub fn extractor_utility(name: str) -> str {
-    if external_tool(name) is .Some(tool) { return tool.command.clone() }
-    if has_internal_extractor(name) { "Built-in" } else { "None" }
+pub fn extractor_utility(extractor: Extractor) -> str {
+    match extractor {
+        .Tool(tool) => external_tool(tool).command.clone(),
+        .BuiltIn(_) => "Built-in",
+        .None => "None",
+    }
 }
 
 pub fn ascii_lower(s: str) -> str { std.text.ascii_lower_str(s) }
 
 /// The rows as listed: by description, ignoring case.
-pub fn sorted_signatures() -> Vec<Signature> {
-    let entries = [s.clone() for s in SIGNATURES]
-    entries.sort_by_key() { e => ascii_lower(e.description) }
-    entries
+pub fn sorted_signatures() -> Vec<Sig> {
+    let sigs = Sig.values()
+    sigs.sort_by_key() { s => ascii_lower(signature(s).description) }
+    sigs
 }
 
 pub fn signature_list_text(width: u64, color: bool) -> str {
     let delim = text_line(line_delimiter_for(width), ANSI_HEADER, color)
     let header = "${pad_to_length("Signature Description", COLUMN1_WIDTH)}${pad_to_length("Signature Name", COLUMN2_WIDTH)}Extraction Utility"
     let out = "${delim}${text_line(header, ANSI_HEADER, color)}${delim}"
-    let entries = sorted_signatures()
+    let sigs = sorted_signatures()
     let extractable = 0u64
-    for e in entries {
-        let utility = extractor_utility(e.name)
+    for sig in sigs {
+        let s = signature(sig)
+        let utility = extractor_utility(s.extractor)
         if utility != "None" { extractable = extractable + 1 }
-        let line = "${pad_to_length(e.description, COLUMN1_WIDTH)}${pad_to_length(e.name, COLUMN2_WIDTH)}${utility}"
-        out.push(text_line(line, if e.short { ANSI_YELLOW } else { ANSI_GREEN }, color))
+        let line = "${pad_to_length(s.description, COLUMN1_WIDTH)}${pad_to_length(sig.name(), COLUMN2_WIDTH)}${utility}"
+        out.push(text_line(line, if s.only_at is .Some(_) { ANSI_YELLOW } else { ANSI_GREEN }, color))
     }
-    out.push("${delim}\nTotal signatures: ${entries.len()}\nExtractable signatures: ${extractable}\n")
+    out.push("${delim}\nTotal signatures: ${sigs.len()}\nExtractable signatures: ${extractable}\n")
     out
 }

@@ -10,9 +10,7 @@ priv const ARCADYAN_MAGIC_OFFSET: u64 = 0x68
 priv const ARCADYAN_MIN_SIZE: u64 = 0x100
 priv const ARCADYAN_MAX_SIZE: u64 = 0x1B0000
 
-pub fn sig_arcadyan_magics() -> Vec<Magic> { [mk_magic("arcadyan", b"\x00\xd5\x08\x00")] }
-
-pub fn sig_arcadyan_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_arcadyan_parse(data: [u8], off: u64) -> Option<Found> {
     if off < ARCADYAN_MAGIC_OFFSET { return .None }
     let start = off - ARCADYAN_MAGIC_OFFSET
     if start > data.len() { return .None }
@@ -26,8 +24,7 @@ pub fn sig_arcadyan_parse(data: [u8], off: u64) -> Option<Hit> {
     let (ok, _, out_len) = lzma_auto_decompress_count(plain, 4)
     if !ok || out_len == 0 { return .None }
 
-    .Some(Hit {
-        name: "arcadyan",
+    .Some(Found {
         offset: start,
         size: 0,
         description: "Arcadyan obfuscated LZMA",
