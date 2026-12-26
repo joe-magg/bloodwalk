@@ -4,44 +4,40 @@
 namespace bloodwalk
 
 priv const ANDROID_SPARSE_MAGIC: [u8; 4] = b"\x3a\xff\x26\xed"
+priv const ANDROID_SPARSE_HEADER_SIZE: u64 = 28
+priv const ANDROID_SPARSE_CHUNK_HEADER_SIZE: u64 = 12
+priv const ANDROID_SPARSE_CHUNK_TYPE_RAW: u64 = 0xCAC1
+priv const ANDROID_SPARSE_CHUNK_TYPE_FILL: u64 = 0xCAC2
+priv const ANDROID_SPARSE_CHUNK_TYPE_DONT_CARE: u64 = 0xCAC3
+priv const ANDROID_SPARSE_CHUNK_TYPE_CRC: u64 = 0xCAC4
+priv const ANDROID_SPARSE_MAX_UNSPARSED: u64 = 17179869184
 
 pub fn sig_android_sparse_magics() -> Vec<Magic> { [mk_magic("android_sparse", ANDROID_SPARSE_MAGIC.to_vec())] }
 
-priv const ANDROID_SPARSE_HEADER_SIZE: u64 = 28u64
-priv const ANDROID_SPARSE_CHUNK_HEADER_SIZE: u64 = 12u64
-priv const ANDROID_SPARSE_CHUNK_TYPE_RAW: u64 = 0xCAC1u64
-priv const ANDROID_SPARSE_CHUNK_TYPE_FILL: u64 = 0xCAC2u64
-priv const ANDROID_SPARSE_CHUNK_TYPE_DONT_CARE: u64 = 0xCAC3u64
-priv const ANDROID_SPARSE_CHUNK_TYPE_CRC: u64 = 0xCAC4u64
-priv const ANDROID_SPARSE_MAX_UNSPARSED: u64 = 17179869184u64
-
 pub fn sig_android_sparse_parse(data: [u8], off: u64) -> Option<Hit> {
     // parse_android_sparse_header: 28-byte fixed header.
-    if !has_bytes(data, off, ANDROID_SPARSE_HEADER_SIZE) { return .None }
-    if !starts_with(data, off, ANDROID_SPARSE_MAGIC) {
-        return .None
-    }
-    let major_version = get_u16le(data, off + 4u64)?
-    let minor_version = get_u16le(data, off + 6u64)?
-    let header_size = get_u16le(data, off + 8u64)?
-    let chunk_header_size = get_u16le(data, off + 10u64)?
-    let block_size = get_u32le(data, off + 12u64)?
-    let block_count = get_u32le(data, off + 16u64)?
-    let chunk_count = get_u32le(data, off + 20u64)?
+    if !has_bytes(data, off, ANDROID_SPARSE_HEADER_SIZE) || !starts_with(data, off, ANDROID_SPARSE_MAGIC) { return .None }
+    let major_version = get_u16le(data, off + 4)?
+    let minor_version = get_u16le(data, off + 6)?
+    let header_size = get_u16le(data, off + 8)?
+    let chunk_header_size = get_u16le(data, off + 10)?
+    let block_size = get_u32le(data, off + 12)?
+    let block_count = get_u32le(data, off + 16)?
+    let chunk_count = get_u32le(data, off + 20)?
 
-    if major_version != 1u64 || minor_version != 0u64 { return .None }
+    if major_version != 1 || minor_version != 0 { return .None }
     if header_size != ANDROID_SPARSE_HEADER_SIZE || chunk_header_size != ANDROID_SPARSE_CHUNK_HEADER_SIZE { return .None }
-    if block_size % 4u64 != 0u64 { return .None }
+    if block_size % 4 != 0 { return .None }
     // Refuse unsparsed images above 16 GiB (block_size and block_count are u32).
-    if block_size > 0u64 && block_count > ANDROID_SPARSE_MAX_UNSPARSED / block_size { return .None }
+    if block_size > 0 && block_count > ANDROID_SPARSE_MAX_UNSPARSED / block_size { return .None }
 
     // extract_android_sparse dry-run: parses chunk headers and checks totals.
-    let available_data: u64 = data.len()
-    let processed_chunk_count: u64 = 0u64
-    let blocks_written: u64 = 0u64
-    let have_last: bool = false
-    let last_chunk_offset: u64 = 0u64
-    let next_chunk_offset: u64 = off + ANDROID_SPARSE_HEADER_SIZE
+    let available_data = data.len()
+    let processed_chunk_count = 0u64
+    let blocks_written = 0u64
+    let have_last = false
+    let last_chunk_offset = 0u64
+    let next_chunk_offset = off + ANDROID_SPARSE_HEADER_SIZE
 
     loop {
         // Rust is_offset_safe: previous < next and next < available_data.
@@ -50,35 +46,35 @@ pub fn sig_android_sparse_parse(data: [u8], off: u64) -> Option<Hit> {
 
         // parse_android_sparse_chunk_header: needs 12 bytes at next_chunk_offset.
         if !has_bytes(data, next_chunk_offset, ANDROID_SPARSE_CHUNK_HEADER_SIZE) { break }
-        let .Some(chunk_type) = get_u16le(data, next_chunk_offset) else { break }
-        let .Some(reserved) = get_u16le(data, next_chunk_offset + 2u64) else { break }
-        let .Some(chunk_blocks) = get_u32le(data, next_chunk_offset + 4u64) else { break }
-        let .Some(chunk_total_size) = get_u32le(data, next_chunk_offset + 8u64) else { break }
+        let chunk_type = get_u16le(data, next_chunk_offset)?
+        let reserved = get_u16le(data, next_chunk_offset + 2)?
+        let chunk_blocks = get_u32le(data, next_chunk_offset + 4)?
+        let chunk_total_size = get_u32le(data, next_chunk_offset + 8)?
 
-        if reserved != 0u64 { break }
-        if chunk_total_size < ANDROID_SPARSE_CHUNK_HEADER_SIZE { break }
-        let chunk_data_size: u64 = chunk_total_size - ANDROID_SPARSE_CHUNK_HEADER_SIZE
-        let is_raw: bool = chunk_type == ANDROID_SPARSE_CHUNK_TYPE_RAW
-        let is_fill: bool = chunk_type == ANDROID_SPARSE_CHUNK_TYPE_FILL
-        let is_dont_care: bool = chunk_type == ANDROID_SPARSE_CHUNK_TYPE_DONT_CARE
-        let is_crc: bool = chunk_type == ANDROID_SPARSE_CHUNK_TYPE_CRC
-        if !(is_raw || is_fill || is_dont_care || is_crc) { break }
-        if is_fill && chunk_data_size != 4u64 { break }
-        if is_dont_care && chunk_data_size != 0u64 { break }
-        if is_crc && chunk_data_size != 4u64 { break }
+        if reserved != 0 || chunk_total_size < ANDROID_SPARSE_CHUNK_HEADER_SIZE { break }
+        let chunk_data_size = chunk_total_size - ANDROID_SPARSE_CHUNK_HEADER_SIZE
+        if chunk_type == ANDROID_SPARSE_CHUNK_TYPE_FILL {
+            if chunk_data_size != 4 { break }
+        } else if chunk_type == ANDROID_SPARSE_CHUNK_TYPE_DONT_CARE {
+            if chunk_data_size != 0 { break }
+        } else if chunk_type == ANDROID_SPARSE_CHUNK_TYPE_CRC {
+            if chunk_data_size != 4 { break }
+        } else if chunk_type != ANDROID_SPARSE_CHUNK_TYPE_RAW {
+            break
+        }
 
         if chunk_blocks > block_count || blocks_written > block_count - chunk_blocks { break }
         blocks_written = blocks_written + chunk_blocks
-        if is_raw {
-            if block_size == 0u64 {
-                if chunk_data_size != 0u64 { break }
+        if chunk_type == ANDROID_SPARSE_CHUNK_TYPE_RAW {
+            if block_size == 0 {
+                if chunk_data_size != 0 { break }
             } else {
-                if chunk_blocks > 18446744073709551615u64 / block_size { break }
+                if chunk_blocks > 18446744073709551615 / block_size { break }
                 if chunk_blocks * block_size != chunk_data_size { break }
             }
         }
 
-        processed_chunk_count = processed_chunk_count + 1u64
+        processed_chunk_count = processed_chunk_count + 1
         have_last = true
         last_chunk_offset = next_chunk_offset
         next_chunk_offset = next_chunk_offset + chunk_total_size
@@ -86,14 +82,12 @@ pub fn sig_android_sparse_parse(data: [u8], off: u64) -> Option<Hit> {
 
     if processed_chunk_count != chunk_count { return .None }
 
-    let total_size: u64 = next_chunk_offset - off
-    let desc: str = "Android sparse image, version ${major_version}.${minor_version}, header size: ${header_size}, block size: ${block_size}, chunk count: ${chunk_count}, total size: ${total_size} bytes"
-
+    let total_size = next_chunk_offset - off
     .Some(Hit {
         name: "android_sparse",
         offset: off,
         size: total_size,
-        description: desc,
+        description: "Android sparse image, version ${major_version}.${minor_version}, header size: ${header_size}, block size: ${block_size}, chunk count: ${chunk_count}, total size: ${total_size} bytes",
         confidence: CONF_HIGH,
     })
 }
