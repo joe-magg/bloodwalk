@@ -68,21 +68,28 @@ priv const EXIT_PANIC: u8 = 101
 /// and where it panics once it has started on the files.
 priv const EXIT_WORKING: u8 = 255
 
+/// A file to analyze, known by its index in `Progress.files`.
+priv struct FoundFile {
+    path: str
+    started: bool = false
+    /// From when it is done until it is reported.
+    result: Option<Analysis> = .None
+    /// For its hits, in any order: which one, and the first and last + 1 of the files in it.
+    inside: Vec<(u64, u64, u64)> = []
+}
+
 /// The run so far. A file is started as soon as it is found, while slower
 /// extractions go on, but reported breadth first, so output does not depend on
-/// timing. Files are known by their index in `files`.
+/// timing.
 priv struct Progress {
-    /// Every file found so far, in any order, and whether it has been started.
-    files: Vec<str>
-    started: Vec<bool> = Vec.new<bool>()
-    /// All before this one have been started.
+    files: Vec<FoundFile>
+    /// All files before this one have been started.
     next: u64 = 0
-    /// Files in the order to report them, and how many have been.
-    order: Vec<u64> = Vec.new<u64>()
+    running: u64 = 0
+    finished: u64 = 0
+    /// The order to report files in, as far as known, and how many have been.
+    order: Vec<u64>
     reported: u64 = 0
-    /// For files not reported yet: their results, and what each hit contained.
-    early: Map<u64, Analysis> = Map.new<u64, Analysis>()
-    children: Map<u64, Vec<(u64, Vec<u64>)>> = Map.new<u64, Vec<(u64, Vec<u64>)>>()
     log: JsonLog
     /// Of the terminal.
     width: u64
@@ -92,99 +99,91 @@ priv struct Progress {
 }
 
 /// How many results may be held while a slow file keeps them waiting.
-priv const MAX_EARLY: u64 = 256
-
-priv fn Progress.add_file(mut p: Progress, path: str) -> u64 {
-    p.files.push(path.clone())
-    p.started.push(false)
-    p.files.len() - 1
-}
+priv const MAX_HELD: u64 = 256
 
 /// The next file to start. With too many results waiting, that can only be the
 /// one they wait for.
 priv fn Progress.start_next(mut p: Progress) -> Option<u64> {
     if p.output_lost { return .None }
-    while p.next < p.files.len() && p.started[p.next] { p.next = p.next + 1 }
-    let file = if p.early.len() < MAX_EARLY { p.next } else { p.order[p.reported] }
-    if file >= p.files.len() || p.started[file] { return .None }
-    p.started[file] = true
+    while p.next < p.files.len() && p.files[p.next].started { p.next = p.next + 1 }
+    let file = if p.finished - p.reported < MAX_HELD { p.next } else { p.order[p.reported] }
+    if file >= p.files.len() || p.files[file].started { return .None }
+    p.files[file].started = true
+    p.running = p.running + 1
     .Some(file)
 }
 
 priv fn Progress.handle(mut p: Progress, o: Options, move event: Event) needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.os.Libc } {
     match move event {
         Event.Extracted { file, hit, found } => {
-            let ids = Vec.new<u64>()
+            let first = p.files.len()
             // Names that are not UTF-8 can turn out the same once replaced.
             let seen = Set.new<str>()
-            for path in found.view_of() { if seen.insert(path.clone()) { ids.push(p.add_file(path)) } }
-            let known = p.children.remove(file) ?? Vec.new<(u64, Vec<u64>)>()
-            known.push((hit, ids))
-            p.children.insert(file, known)
+            for path in move found { if seen.insert(path.clone()) { p.files.push(FoundFile { path }) } }
+            p.files[file].inside.push((hit, first, p.files.len()))
         }
-        Event.Done { file, result } => { p.early.insert(file, result) }
+        Event.Done { file, result } => {
+            p.files[file].result = .Some(result)
+            p.running = p.running - 1
+            p.finished = p.finished + 1
+        }
     }
     while p.reported < p.order.len() && !p.output_lost {
         let file = p.order[p.reported]
-        let .Some(result) = p.early.remove(file) else { break }
-        p.output_lost = !p.report(o, p.files[file].clone(), result)
+        let .Some(result) = std.mem.take(mut p.files[file].result) else { break }
+        p.output_lost = !p.report(o, p.files[file].path.clone(), result)
         p.reported = p.reported + 1
-        let found = p.children.remove(file) ?? Vec.new<(u64, Vec<u64>)>()
-        found.sort_by_key() { x => x.0 }
-        for (_, ids) in found.view_of() { for id in ids { p.order.push(id) } }
+        let inside = std.mem.take(mut p.files[file].inside)
+        inside.sort_by_key() { x => x.0 }
+        for (_, first, end) in inside { for i in first..end { p.order.push(i) } }
     }
 }
 
-/// A file to analyze, extracting up to `width` hits at once.
+/// How to analyze a file: where to read it, and how many threads to use.
 priv struct Job {
     file: u64
     source: str
     path: str
-    width: u64
+    threads: u64
 }
 
 /// Take one job. This must never wait for more: where no thread can be started,
 /// it runs on the main thread, which hands out the jobs.
 priv fn work(state: ScanState, o: Options, jobs: std.sync.Channel<Job>, events: std.sync.Channel<Event>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.os.Libc, std.tasks.Tasks } {
     let .Ok(job) = jobs.try_recv() else { return }
-    let result = analyze_file(state, o, job.source, job.path, job.width, job.file, events)
-    let _ = events.send(Event.Done { file: job.file, result: result })
+    let result = analyze_file(state, o, job.source, job.path, job.threads, job.file, events)
+    let _ = events.send(Event.Done { file: job.file, result })
 }
 
 /// Analyze `p.files[0]`, and what is found in it, using up to `--threads` workers:
 /// across files when there are many, within each file when there are few.
-/// `input_path` is where to read that file, which upstream names by its symlink in
+/// `input_path` is where to read that file, which Binwalk names by its symlink in
 /// the output directory.
 priv fn analyze_all(state: ScanState, o: Options, input_path: str, mut p: Progress) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Random, std.os.Libc, std.tasks.Tasks } {
+    // A job can only be moved into a task through a channel.
     let jobs = std.sync.Channel.new<Job>(0)
     defer std.sync.Channel.release(move jobs)
     let events = std.sync.Channel.new<Event>(0)
     defer std.sync.Channel.release(move events)
-    let cores = std.tasks.Tasks.width()
-    let running = 0u64
-    let finished = 0u64
+    // Counting the cores takes longer than scanning a small file.
+    let cores = o.threads ?? std.tasks.Tasks.width()
     scope {
         let tasks = Vec.new()
         loop {
             // Each worker holds a file and decoder windows in memory. A few large
             // files gain little beyond eight workers; many small ones do.
-            let left = p.files.len() - finished
-            let limit = if o.threads is .Some(n) { n } else if left < 64 && cores > 8 { 8 } else { cores }
-            while running < limit {
+            let left = p.files.len() - p.finished
+            let limit = if o.threads is .None && left < 64 { std.num.min(cores, 8) } else { cores }
+            while p.running < limit {
                 let .Some(file) = p.start_next() else { break }
-                let path = p.files[file].clone()
+                let path = p.files[file].path.clone()
                 let source = if file == 0 { input_path.clone() } else { path.clone() }
-                let _ = jobs.send(Job { file, source, path, width: if left < limit { limit / left } else { 1 } })
-                running = running + 1
-                // Without -M there is only this file, and nothing to do meanwhile.
-                if o.matryoshka { tasks.push(fork { work(state, o, jobs, events) }) } else { work(state, o, jobs, events) }
+                let _ = jobs.send(Job { file, source, path, threads: if left < limit { limit / left } else { 1 } })
+                // With one thread, or without -M, there is nothing to do meanwhile.
+                if o.matryoshka && limit > 1 { tasks.push(fork { work(state, o, jobs, events) }) } else { work(state, o, jobs, events) }
             }
-            if running == 0 { break }
+            if p.running == 0 { break }
             let event = try { events.recv()? } catch { std.sync.ChannelClosed { .. } => break }
-            if event is Event.Done { .. } {
-                running = running - 1
-                finished = finished + 1
-            }
             p.handle(o, move event)
         }
         for t in move tasks { std.tasks.Task.join_ok(move t) }
@@ -240,8 +239,7 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
     }
 
     let state = scan_state_new(o.include.view_of(), o.exclude.view_of(), o.search_all)
-    let progress = Progress { files: Vec.new<str>(), log: JsonLog { path: o.log_file.clone() }, width, color }
-    progress.order.push(progress.add_file(top_path))
+    let progress = Progress { files: [FoundFile { path: top_path.clone() }], order: [0], log: JsonLog { path: o.log_file.clone() }, width, color }
     analyze_all(state, o, if o.stdin { STDIN_PATH } else { input_path }, mut progress)
     progress.log.finish()
     if progress.output_lost { return no_output(EXIT_WORKING) }
