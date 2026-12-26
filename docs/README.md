@@ -14,6 +14,7 @@ options and returns the same exit codes, except for what this table lists.
 | Some damaged files | runs forever or crashes | skips or rejects them |
 | A header that claims an impossibly large size | hides everything after it | is skipped |
 | XZ data, and ZIP files without a directory, in the second half of a file | can be missed or cut short | are found |
+| bzip2 data that expands a lot | can be missed (3.1.0 finds it) | is found |
 | A symbolic link where the link to the input file should go | is kept, so another file may be scanned | is replaced |
 | File cut short while being scanned | unaffected, because it works on a copy in memory | crashes, because large files are not loaded into memory |
 

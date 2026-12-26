@@ -238,6 +238,21 @@ def no_room(tool, compress, padding):
     return "DIFF", [f"  {ref}", f"  {mine}"]
 
 
+def dense_bzip2(tool):
+    """Deviation: upstream gives up on bzip2 data that expands so much that a step of its
+    decoder needs no more input. What the data came from tells what is right."""
+    data = b"".join(bytes([i]) * 3000000 for i in range(3)) + random.Random(1).randbytes(50000)
+    with tempfile.TemporaryDirectory(prefix="bwt-") as d:
+        with open(os.path.join(d, "x.bin"), "wb") as f:
+            f.write(bz2.compress(data))
+        subprocess.run([tool, "-q", "-e", "x.bin"], cwd=d, stderr=subprocess.DEVNULL, timeout=30)
+        try:
+            with open(os.path.join(d, "extractions", "x.bin.extracted", "0", "decompressed.bin"), "rb") as f:
+                return ("ok", []) if f.read() == data else ("FAIL", ["  extracted something else"])
+        except FileNotFoundError:
+            return "FAIL", ["  extracted nothing"]
+
+
 def missing_tool(tool):
     """A tool that is not installed is named, as upstream does."""
     code, out, files, err = once(tool, ["-e", ZIP], {"PATH": "/nonexistent"})
@@ -280,5 +295,6 @@ def cases(tool):
     for name, compress in (("gzip", gzip.compress), ("bzip2", bz2.compress), ("lzma", lambda b: lzma.compress(b, lzma.FORMAT_ALONE)), ("xz", lzma.compress), ("zlib", zlib.compress)):
         yield f"no room to extract {name}", lambda c=compress: no_room(tool, c, b"")
         yield f"no room to extract {name}, more behind it", lambda c=compress: no_room(tool, c, b"Copyright 2020 Somebody")
+    yield "bzip2 data that expands a lot", lambda: dense_bzip2(tool)
     yield "missing tool", lambda: missing_tool(tool)
     yield "any number of threads", lambda: threads(tool)
