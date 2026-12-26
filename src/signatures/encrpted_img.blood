@@ -2,14 +2,14 @@
 /// The magic is all the validation; confidence is MEDIUM at offset 0, LOW elsewhere.
 namespace bloodwalk
 
-pub fn sig_encrpted_img_magics() -> Vec<Magic> { [mk_short_magic("encrpted_img", b"encrpted_img", 0u64)] }
+pub fn sig_encrpted_img_magics() -> Vec<Magic> { [mk_short_magic("encrpted_img", b"encrpted_img", 0)] }
 
 pub fn sig_encrpted_img_parse(_data: [u8], off: u64) -> Option<Hit> {
     .Some(Hit {
         name: "encrpted_img",
         offset: off,
-        size: 0u64,
+        size: 0,
         description: "D-Link Encrpted Image",
-        confidence: if off == 0u64 { CONF_MED } else { CONF_LOW },
+        confidence: if off == 0 { CONF_MED } else { CONF_LOW },
     })
 }

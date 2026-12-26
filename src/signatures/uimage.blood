@@ -9,6 +9,8 @@
 /// declined when data_size is 0.
 namespace bloodwalk
 
+priv const UIMAGE_HEADER_SIZE: u64 = 64
+
 pub fn sig_uimage_magics() -> Vec<Magic> {
     [
         mk_magic("uimage", b"\x27\x05\x19\x56"),
@@ -149,7 +151,7 @@ priv fn uimage_image_name(v: u64) -> Option<str> {
 pub fn sig_uimage_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     let data = input.view_of()
     // 64-byte header must be present.
-    if !has_bytes(data, off, 64) { return .None }
+    if !has_bytes(data, off, UIMAGE_HEADER_SIZE) { return .None }
 
     // The dispatcher only calls this for a registered magic.
     if !starts_with(data, off, b"\x27\x05\x19\x56")
@@ -172,17 +174,17 @@ pub fn sig_uimage_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
     let comp_name = uimage_comp_name(comp_type.to_u64())?
 
     // Header CRC: crc32 of the 64-byte header with the crc field zeroed.
-    let hdr = data[off..off + 64].to_vec()
+    let hdr = data[off..off + UIMAGE_HEADER_SIZE].to_vec()
     for i in 4..8 { hdr[i] = 0 }
-    let header_crc_valid = crc32(hdr.view_of(), 0, 64) == header_crc
+    let header_crc_valid = crc32(hdr.view_of(), 0, UIMAGE_HEADER_SIZE) == header_crc
 
     // Extractor dry-run: the data_size bytes after the header must fit.
-    let data_start = off + 64
+    let data_start = off + UIMAGE_HEADER_SIZE
     if data_size > data.len() - data_start { return .None }
 
     // The data CRC decides whether the data counts toward the reported size.
     let data_crc_valid = crc32_input(input, data_start, data_size) == data_crc
-    let size = if data_crc_valid { 64 + data_size } else { 64 }
+    let size = if data_crc_valid { UIMAGE_HEADER_SIZE + data_size } else { UIMAGE_HEADER_SIZE }
 
     let name_off = off + 32
     let name = cstring(data, name_off, data.len() - name_off)

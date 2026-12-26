@@ -3,6 +3,6 @@
 namespace bloodwalk
 
 pub fn ext_gzip(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let .Some(header) = parse_gzip_header(input.view_of(), off) else { return extr_result(false, 0u64) }
-    extract_deflate(input, off + header.size, 0u64, outdir)
+    let .Some(header) = parse_gzip_header(input.view_of(), off) else { return extr_result(false, 0) }
+    extract_deflate(input, off + header.size, 0, outdir)
 }

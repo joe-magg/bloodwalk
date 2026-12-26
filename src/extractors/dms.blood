@@ -3,27 +3,27 @@
 /// The whole rest of the input is swapped into swapped.bin, written in pieces.
 namespace bloodwalk
 
-priv const EXT_DMS_CHUNK: u64 = 1048576u64
+priv const EXT_DMS_CHUNK: u64 = 1048576
 
 pub fn ext_dms(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    if off > data.len() { return extr_result(false, 0u64) }
-    let remaining: u64 = data.len() - off
-    let total: u64 = remaining - remaining % 4u64
-    if total == 0u64 { return extr_result(false, 0u64) }
-    let end: u64 = off + total
-    let at: u64 = off
-    let released: u64 = off
+    let data = input.view_of()
+    if off > data.len() { return extr_result(false, 0) }
+    let remaining = data.len() - off
+    let total = remaining - remaining % 4
+    if total == 0 { return extr_result(false, 0) }
+    let end = off + total
+    let at = off
+    let released = off
     while at < end {
-        let n: u64 = if end - at < EXT_DMS_CHUNK { end - at } else { EXT_DMS_CHUNK }
-        let out: Vec<u8> = Vec.with_capacity<u8>(n)
-        let i: u64 = 0u64
+        let n = std.num.min(end - at, EXT_DMS_CHUNK)
+        let out = Vec.with_capacity<u8>(n)
+        let i = 0u64
         while i < n {
-            out.push(data[at + i + 2u64])
-            out.push(data[at + i + 3u64])
+            out.push(data[at + i + 2])
+            out.push(data[at + i + 3])
             out.push(data[at + i])
-            out.push(data[at + i + 1u64])
-            i = i + 4u64
+            out.push(data[at + i + 1])
+            i = i + 4
         }
         if !append_file_under(outdir, "swapped.bin", out.view_of()) { return extr_result(false, total) }
         at = at + n

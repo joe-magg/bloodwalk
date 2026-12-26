@@ -1,35 +1,39 @@
-/// Known encrypted firmware: port of binwalk signatures/encfw.rs.
+/// Encrypted firmware of a known kind: port of binwalk signatures/encfw.rs.
 /// Five 4-byte magics identify models that delink can decrypt. Size is unknown
 /// (zero), confidence is MEDIUM at offset 0 and LOW elsewhere.
 namespace bloodwalk
 
+priv const ENCFW_MODELS: [([u8; 4], str); 5] = [
+    (b"\xdf\x8c\x39\x0d", "D-Link DIR-822 rev C"),
+    (b"\x35\x66\x6f\x68", "D-Link DAP-1665"),
+    (b"\xf5\x2a\xa0\xb4", "D-Link DIR-842 rev C"),
+    (b"\xe3\x13\x00\x5b", "D-Link DIR-850 rev A"),
+    (b"\x0a\x14\xe4\x24", "D-Link DIR-850 rev B"),
+]
+
 pub fn sig_encfw_magics() -> Vec<Magic> {
-    [
-        mk_short_magic("encfw", b"\xdf\x8c\x39\x0d", 0u64),
-        mk_short_magic("encfw", b"\x35\x66\x6f\x68", 0u64),
-        mk_short_magic("encfw", b"\xf5\x2a\xa0\xb4", 0u64),
-        mk_short_magic("encfw", b"\xe3\x13\x00\x5b", 0u64),
-        mk_short_magic("encfw", b"\x0a\x14\xe4\x24", 0u64),
-    ]
+    let magics = Vec.new<Magic>()
+    for (magic, _name) in ENCFW_MODELS {
+        magics.push(mk_short_magic("encfw", magic.to_vec(), 0))
+    }
+    magics
 }
 
 priv fn sig_encfw_model(data: [u8], off: u64) -> Option<str> {
-    if !has_bytes(data, off, 4u64) { return .None }
-    if starts_with(data, off, b"\xdf\x8c\x39\x0d") { return .Some("D-Link DIR-822 rev C") }
-    if starts_with(data, off, b"\x35\x66\x6f\x68") { return .Some("D-Link DAP-1665") }
-    if starts_with(data, off, b"\xf5\x2a\xa0\xb4") { return .Some("D-Link DIR-842 rev C") }
-    if starts_with(data, off, b"\xe3\x13\x00\x5b") { return .Some("D-Link DIR-850 rev A") }
-    if starts_with(data, off, b"\x0a\x14\xe4\x24") { return .Some("D-Link DIR-850 rev B") }
+    if !has_bytes(data, off, 4) { return .None }
+    for (magic, name) in ENCFW_MODELS {
+        if starts_with(data, off, magic) { return .Some(name.clone()) }
+    }
     .None
 }
 
 pub fn sig_encfw_parse(data: [u8], off: u64) -> Option<Hit> {
-    let model: str = sig_encfw_model(data, off)?
+    let model = sig_encfw_model(data, off)?
     .Some(Hit {
         name: "encfw",
         offset: off,
-        size: 0u64,
+        size: 0,
         description: "Known encrypted firmware, ${model}",
-        confidence: if off == 0u64 { CONF_MED } else { CONF_LOW },
+        confidence: if off == 0 { CONF_MED } else { CONF_LOW },
     })
 }
