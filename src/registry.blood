@@ -44,23 +44,30 @@ pub enum Parser {
     Input(fn(std.ReadMap, u64) -> Option<Found>)
     /// Also remembers something for the rest of the file.
     Memo(fn(std.ReadMap, u64, mut ScanMemo) -> Option<Found>)
+    /// Decodes a compressed stream, and passes on the output.
+    Stream(Stream)
 }
+
+@derive(Copy, Eq)
+pub enum Stream { Bzip2, Gpg, Gzip, Lzma, Xz, Zlib }
 
 @derive(Copy)
 pub enum Extractor {
     None
     /// Saves the parts that the parser found.
     Parts
+    /// Saves the output of a `Parser.Stream`.
+    Output
     BuiltIn(BuiltIn)
     Tool(Tool)
 }
 
 pub fn signature(sig: Sig) -> Signature {
     match sig {
-        .Gzip => Signature { description: "gzip compressed data", magics: { => [b"\x1F\x8B\x08"] }, parse: .Input(sig_gzip_parse), extractor: .BuiltIn(.Stream) },
+        .Gzip => Signature { description: "gzip compressed data", magics: { => [b"\x1F\x8B\x08"] }, parse: .Stream(.Gzip), extractor: .Output },
         .Deb => Signature { description: "Debian package file", magics: { => [b"!<arch>\ndebian-binary   "] }, parse: .Bytes(sig_deb_parse), extractor: .None },
         .SevenZip => Signature { description: "7-zip archive data", magics: { => [b"7z\xBC\xAF\x27\x1C"] }, parse: .Bytes(sig_7z_parse), extractor: .Tool(.SevenZip) },
-        .Xz => Signature { description: "XZ compressed data", magics: { => [b"\xFD7zXZ\x00"] }, parse: .Input(sig_xz_parse), extractor: .BuiltIn(.Stream) },
+        .Xz => Signature { description: "XZ compressed data", magics: { => [b"\xFD7zXZ\x00"] }, parse: .Stream(.Xz), extractor: .Output },
         .Tarball => Signature {
             description: "POSIX tar archive",
             magics: { => [b"ustar\x00", b"ustar  \x00"] },
@@ -74,9 +81,9 @@ pub fn signature(sig: Sig) -> Signature {
             extractor: .Tool(.Sasquatch),
         },
         .Dlob => Signature { description: "DLOB firmware header", magics: { => [DLOB_MAGIC.to_vec()] }, parse: .Bytes(sig_dlob_parse), extractor: .None },
-        .Lzma => Signature { description: "LZMA compressed data", magics: lzma_magics, parse: .Input(sig_lzma_parse), extractor: .BuiltIn(.Stream) },
+        .Lzma => Signature { description: "LZMA compressed data", magics: lzma_magics, parse: .Stream(.Lzma), extractor: .Output },
         .Bmp => Signature { description: "BMP image (Bitmap)", magics: { => [b"BM"] }, parse: .Bytes(sig_bmp_parse), extractor: .Parts, do_not_recurse: true },
-        .Bzip2 => Signature { description: "bzip2 compressed data", magics: bzip2_magics, parse: .Input(sig_bzip2_parse), extractor: .BuiltIn(.Stream) },
+        .Bzip2 => Signature { description: "bzip2 compressed data", magics: bzip2_magics, parse: .Stream(.Bzip2), extractor: .Output },
         .Uimage => Signature { description: "uImage firmware image", magics: { => [b"\x27\x05\x19\x56", b"OKLI"] }, parse: .Input(sig_uimage_parse), extractor: .Parts },
         .Packimg => Signature { description: "PackImg firmware header", magics: { => [b"--PaCkImGs--"] }, parse: .Bytes(sig_packimg_parse), extractor: .None },
         .Crc32 => Signature { description: "CRC32 polynomial table", magics: { => [CRC32_BE.to_vec(), CRC32_LE.to_vec()] }, parse: .Bytes(sig_crc32_parse), extractor: .None },
@@ -177,10 +184,10 @@ pub fn signature(sig: Sig) -> Signature {
             description: "Zlib compressed file",
             magics: { => [b"\x78\x9C", b"\x78\xDA", b"\x78\x5E"] },
             only_at: .Some(0),
-            parse: .Input(sig_zlib_parse),
-            extractor: .BuiltIn(.Stream),
+            parse: .Stream(.Zlib),
+            extractor: .Output,
         },
-        .GpgSigned => Signature { description: "GPG signed file", magics: { => [b"\xA3\x01"] }, only_at: .Some(0), parse: .Input(sig_gpg_parse), extractor: .BuiltIn(.Stream) },
+        .GpgSigned => Signature { description: "GPG signed file", magics: { => [b"\xA3\x01"] }, only_at: .Some(0), parse: .Stream(.Gpg), extractor: .Output },
         .PemCertificate => Signature {
             description: "PEM certificate",
             magics: { => [b"-----BEGIN CERTIFICATE-----"] },
@@ -429,8 +436,9 @@ pub fn signature(sig: Sig) -> Signature {
     }
 }
 
-/// Try the parser of a signature at `off`.
-pub fn parse_sig(sig: Sig, input: std.ReadMap, off: u64) -> Option<Found> {
+/// Try the parser of a signature at `off`. If that decodes a stream, the output goes to
+/// `piece`, until that returns false.
+pub fn parse_sig(sig: Sig, input: std.ReadMap, off: u64, piece: |[u8]| -> bool from { piece }) -> Option<Found> {
     match signature(sig).parse {
         .Bytes(parse) => parse(input.view_of(), off).clone(),
         .Input(parse) => parse(input, off).clone(),
@@ -438,5 +446,19 @@ pub fn parse_sig(sig: Sig, input: std.ReadMap, off: u64) -> Option<Found> {
             let memo = scan_memo_new()
             parse(input, off, mut memo).clone()
         }
+        .Stream(stream) => match stream {
+            .Bzip2 => sig_bzip2_parse(input, off, piece),
+            .Gpg => sig_gpg_parse(input, off, piece),
+            .Gzip => sig_gzip_parse(input, off, piece),
+            .Lzma => sig_lzma_parse(input, off, piece),
+            .Xz => sig_xz_parse(input, off, piece),
+            .Zlib => sig_zlib_parse(input, off, piece),
+        },
     }
+}
+
+/// The same with up to `jobs` threads, of which only bzip2 can use more than one.
+pub fn parse_with(sig: Sig, input: std.ReadMap, off: u64, jobs: u64, piece: |[u8]| -> bool from { piece }) -> Option<Found> needs { std.tasks.Tasks } {
+    if jobs > 1 && sig == .Bzip2 { return .Some(bzip2_found(off, bzip2_decode_split(input, off, jobs, piece)?)) }
+    parse_sig(sig, input, off, piece)
 }

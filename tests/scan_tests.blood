@@ -17,7 +17,8 @@ priv fn sct_found(data: Vec<u8>) -> str {
     let input = std.ReadMap.from_vec(data.clone())
     defer close_input(move input)
     let out = ""
-    for h in scan_input(scan_state_new([], [], false), input) { out.push("${h.sig.name()}@${h.offset}+${h.size} ") }
+    let hits = scan_input(scan_state_new([], [], false), input) { sig, off => parse_sig(sig, input, off, { _ => true }) }
+    for h in hits { out.push("${h.sig.name()}@${h.offset}+${h.size} ") }
     out
 }
 

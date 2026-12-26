@@ -38,25 +38,23 @@ priv fn extg_corrupt_tail(blocks: u64) -> Vec<u8> {
     v
 }
 
-test "parse_extracting keeps the output of valid streams and nothing of others" {
-    provide { std.sys.MemFs } {
+test "parse_saving keeps the output of valid streams and nothing of others" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
         // "hi", stored, after three other bytes.
         let gz: std.ReadMap = std.ReadMap.from_vec(std.text.from_hex("00ffaa1f8b0808000000000003616200010200fdff6869ac2a93d802000000")?)
         defer close_input(move gz)
-        let (hit, done) = parse_extracting(.Gzip, gz, 3u64, "/good")
-        let .Some(h) = hit else { assert false; return }
-        let .Some(plain) = parse_sig(.Gzip, gz, 3u64) else { assert false; return }
+        let .Some(h) = parse_saving(.Gzip, gz, 3u64, "/good", 1) else { assert false; return }
+        let .Some(plain) = parse_sig(.Gzip, gz, 3u64, { _ => true }) else { assert false; return }
         assert h.size == plain.size && h.description == plain.description
-        assert done is .Some(_)
-        assert dir_has_any_entry("/good")
+        assert h.saved && !plain.saved
+        assert dir_has_any_entry("/good.extracted/3")
 
         // Rejected both before and after the first piece of output is written.
         for blocks in [1u64, 20u64] {
             let bad: std.ReadMap = std.ReadMap.from_vec(extg_corrupt_tail(blocks))
             defer close_input(move bad)
-            let (none, nothing) = parse_extracting(.Gzip, bad, 0u64, "/bad")
-            assert none is .None && nothing is .None
-            assert !(std.sys.Fs.exists("/bad")?)
+            assert parse_saving(.Gzip, bad, 0u64, "/bad", 1) is .None
+            assert !(std.sys.Fs.exists("/bad.extracted/0")?)
         }
     }
 }

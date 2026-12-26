@@ -16,5 +16,5 @@ pub fn ext_csman(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs 
         failed = !write_file_under(outdir, name, value)
         !failed
     }
-    ExtrResult { success: size is .Some(_), size: size, write_failed: failed }
+    ExtrResult { success: size is .Some(_), size: size }
 }

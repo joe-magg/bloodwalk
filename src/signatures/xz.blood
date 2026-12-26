@@ -10,25 +10,15 @@ priv fn xz_header_ok(data: [u8], at: u64) -> bool {
     has_bytes(data, at, 12) && std.hash.crc32(data[at + 6..at + 8]) == std.bytes.load_u32_le(data, at + 8)
 }
 
-/// What is already known of the first stream.
-@derive(Copy)
-pub enum XzFirst { Unknown, Damaged, Size(u64) }
-
-pub fn sig_xz_parse(input: std.ReadMap, off: u64) -> Option<Found> { sig_xz_hit(input, off, .Unknown) }
-
-pub fn sig_xz_hit(input: std.ReadMap, off: u64, first: XzFirst) -> Option<Found> {
+/// Only the output of the first stream is passed on, as Binwalk extracts no more.
+pub fn sig_xz_parse(input: std.ReadMap, off: u64, piece: |[u8]| -> bool from { piece }) -> Option<Found> {
     let data = input.view_of()
     if !xz_header_ok(data, off) { return .None }
-    let size = 0u64
-    let damaged = false
+    let first = lzma_decode(input, off, piece)
+    let size = first ?? 0
+    let damaged = first is .None
     while !damaged && xz_header_ok(data, off + size) {
-        let known = if size == 0 { first } else { XzFirst.Unknown }
-        let stream: Option<u64> = match known {
-            .Size(n) => .Some(n),
-            .Damaged => .None,
-            .Unknown => lzma_decode(input, off + size, { _p => true }),
-        }
-        match stream {
+        match lzma_decode(input, off + size, { _p => true }) {
             .Some(n) => { size = size + n }
             .None => { damaged = true }
         }
@@ -37,9 +27,10 @@ pub fn sig_xz_hit(input: std.ReadMap, off: u64, first: XzFirst) -> Option<Found>
     let total = if size > 0 { ", total size: ${size} bytes" } else { "" }
     .Some(Found {
         offset: off,
-        size: size,
+        size,
         description: "XZ compressed data${state}${total}",
         confidence: CONF_HIGH,
+        extractor_size: first,
         prefer: if damaged { .Some(Tool.SevenZip) } else { .None },
     })
 }

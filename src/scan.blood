@@ -75,10 +75,6 @@ pub fn scan_state_new(include: [str], exclude: [str], search_all: bool) -> ScanS
     }
 }
 
-pub fn scan_input(state: ScanState, input: std.ReadMap) -> Vec<Hit> {
-    scan_parsing(state, input) { sig, off => parse_sig(sig, input, off) }
-}
-
 /// The next matches of the signatures that `wanted` picks, from the one at `from` on, as
 /// signature and offset; at most `limit`, and none further than `LOOK_AHEAD` bytes away.
 pub fn upcoming(state: ScanState, input: std.ReadMap, from: u64, limit: u64, wanted: |Sig| -> bool) -> Vec<(Sig, u64)> {
@@ -101,9 +97,9 @@ pub fn upcoming(state: ScanState, input: std.ReadMap, from: u64, limit: u64, wan
 
 priv const LOOK_AHEAD: u64 = 16777216
 
-/// `scan_input` with something else in place of `parse_sig`, except for the parsers
-/// that remember something.
-pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |Sig, u64| -> Option<Found> from {}) -> Vec<Hit> {
+/// The hits in one file. `parse` is asked about each match, except that the parsers that
+/// remember something are called directly.
+pub fn scan_input(state: ScanState, input: std.ReadMap, parse: |Sig, u64| -> Option<Found> from {}) -> Vec<Hit> {
     let data = input.view_of()
     let memo = scan_memo_new()
     let hits = Vec.new<Hit>()

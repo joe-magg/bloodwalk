@@ -552,8 +552,6 @@ priv fn bz_stream(input: std.ReadMap, off: u64, jobs: u64, piece: |[u8]| -> bool
         if magic == BZ_END_MAGIC {
             let stored = bz_get(data, mut bits, 32)
             if bits.bad || stored != combined.to_u64() { return .None }
-            // Binwalk creates the file even if the stream is empty.
-            if next == 32 && !piece([]) { return .None }
             return .Some(bits.pos - bits.live / 8)
         }
         if magic != BZ_BLOCK_MAGIC { return .None }

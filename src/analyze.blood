@@ -35,6 +35,12 @@ priv fn attempt_extraction(input: std.ReadMap, file_path: str, hit: Hit, size: u
             result.extractor = "${hit.sig.name()}_built_in"
             result.size = .Some(hit.extractor_size ?? hit.size)
         },
+        .Output => {
+            let found = parse_sig(hit.sig, input, hit.offset, { p => save_output(outdir, p) })
+            result.success = found is .Some(f) && f.prefer is .None
+            result.extractor = "${hit.sig.name()}_built_in"
+            if result.success { result.size = .Some(hit.extractor_size ?? hit.size) }
+        },
         .None => {}
     }
     result.do_not_recurse = signature(hit.sig).do_not_recurse
@@ -107,59 +113,39 @@ pub fn workers(count: u64, limit: u64) -> Vec<u64> {
     out
 }
 
-/// The extraction of `hit` if the scan already did it. `kept` is by offset; a
-/// file can have a great many hits.
-priv fn earlier_extraction(kept: Map<u64, HitExtraction>, hit: Hit) -> Option<HitExtraction> {
-    if kept.get_cloned(hit.offset) is .Some(st) { if st.extractor == "${hit.sig.name()}_built_in" { return .Some(st) } }
-    .None
+/// What `extract_hit` returns for a stream that was extracted by the scan.
+priv fn saved_extraction(hit: Hit, file_path: str) -> HitExtraction {
+    HitExtraction { attempted: true, success: true, output_dir: extraction_output_dir(file_path, hit.offset), do_not_recurse: false, extractor: "${hit.sig.name()}_built_in", size: .Some(hit.extractor_size ?? hit.size) }
 }
 
 /// Signatures whose parsers decode data slowly, and of which a file can have many.
-priv fn slow_to_parse(sig: Sig) -> bool { sig is .Xz | .Lzma | .Bzip2 }
+priv fn slow_to_parse(sig: Sig) -> bool { signature(sig).parse is .Stream(.Xz | .Lzma | .Bzip2) }
 
-/// What a parser said, and the extraction if it did that as well.
-priv struct Parsed {
-    hit: Option<Found>
-    done: Option<ExtrResult>
-}
-
-priv fn parse_for(sig: Sig, input: std.ReadMap, off: u64, file_path: str, extracting: bool) -> Parsed needs { std.sys.Fs } {
-    if !extracting { return Parsed { hit: parse_sig(sig, input, off), done: .None } }
-    let (hit, done) = parse_extracting(sig, input, off, extraction_output_dir(file_path, off))
-    Parsed { hit: hit, done: done }
-}
-
-/// `parse_for` with up to `jobs` threads, for a stream that can be decoded in parts.
-priv fn parse_split(sig: Sig, input: std.ReadMap, off: u64, file_path: str, extracting: bool, jobs: u64) -> Parsed needs { std.sys.Fs, std.tasks.Tasks } {
-    if jobs == 1 || sig != .Bzip2 { return parse_for(sig, input, off, file_path, extracting) }
-    if !extracting {
-        return Parsed { hit: bzip2_decode_split(input, off, jobs, { _p => true }).map({ move size => sig_bzip2_hit(off, size) }), done: .None }
-    }
-    let outdir = extraction_output_dir(file_path, off)
-    let (hit, done) = settle_extraction(sig, input, off, outdir, ext_bzip2_split(input, off, outdir, jobs))
-    Parsed { hit, done }
+/// Try a parser, saving the output of streams if `saving`.
+priv fn parse_at(sig: Sig, input: std.ReadMap, off: u64, file_path: str, saving: bool, jobs: u64) -> Option<Found> needs { std.sys.Fs, std.tasks.Tasks } {
+    if saving { parse_saving(sig, input, off, file_path, jobs) } else { parse_with(sig, input, off, jobs, { _p => true }) }
 }
 
 /// Parse all of `next` with up to `jobs` threads. The scan will most likely ask for
 /// them one by one, and nothing depends on whether it does.
-priv fn parse_ahead(input: std.ReadMap, file_path: str, extracting: bool, next: [(Sig, u64)], jobs: u64, mut ahead: Map<u64, Parsed>) needs { std.sys.Fs, std.tasks.Tasks } {
+priv fn parse_ahead(input: std.ReadMap, file_path: str, saving: bool, next: [(Sig, u64)], jobs: u64, mut ahead: Map<u64, Option<Found>>) needs { std.sys.Fs, std.tasks.Tasks } {
     let taken = std.sync.Atomic.new(0)
     let parts = std.tasks.par_map(workers(next.len(), jobs)) { _w =>
-        let mine: Vec<(u64, Parsed)> = []
+        let mine: Vec<(u64, Option<Found>)> = []
         loop {
             let i = taken.fetch_add(1, std.sync.Ordering.Relaxed)
             if i >= next.len() { break }
-            let off = next[i].1
-            mine.push((off, parse_for(next[i].0, input, off, file_path, extracting)))
+            let (sig, off) = next[i]
+            mine.push((off, parse_at(sig, input, off, file_path, saving, 1)))
         }
         mine
     }
-    for part in move parts { for (off, parsed) in move part { ahead.insert(off, parsed) } }
+    for part in move parts { for (off, found) in move part { ahead.insert(off, found) } }
 }
 
-/// Forget what was parsed for nothing, and what it extracted.
-priv fn discard_parsed(file_path: str, extracting: bool, mut ahead: Map<u64, Parsed>) needs { std.sys.Fs } {
-    if extracting { for off in ahead.keys_view() { remove_tree_quiet(extraction_output_dir(file_path, off)) } }
+/// Forget what was parsed for nothing, and what it saved.
+priv fn discard(file_path: str, mut ahead: Map<u64, Option<Found>>) needs { std.sys.Fs } {
+    ahead.for_each { off, found => if found is .Some(f) && f.saved { remove_tree_quiet(extraction_output_dir(file_path, off)) } }
     ahead.clear()
 }
 
@@ -175,36 +161,36 @@ pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, j
     // For a file that came out of an archive (all but the first, which is read
     // through another path), nothing should be there yet.
     let taken = o.extract && source == file_path && path_taken(base)
-    // Extractions the scan has already done, by offset.
-    let kept = Map.new<u64, HitExtraction>()
     // Results of an earlier run must survive a rejected hit.
     let keep = o.extract && !path_taken(base)
+    // The streams that were saved, by offset.
+    let saved = Set.new<u64>()
     // Parsed ahead of the scan, by offset. `reach` is how many streams to parse at once. It
     // doubles while they are real and all get asked for. It starts over when the scan has
     // passed over some, as the blocks of a file system can look like thousands of streams.
-    let ahead = Map.new<u64, Parsed>()
+    let ahead = Map.new<u64, Option<Found>>()
     let reach = 0
-    let hits = scan_parsing(state, data) { sig, off =>
-        if kept.contains(off) { return parse_sig(sig, data, off) }
+    let hits = scan_input(state, data) { sig, off =>
         if jobs > 1 && slow_to_parse(sig) && !ahead.contains(off) {
             reach = if reach == 0 || ahead.len() > 0 { 1 } else { std.num.min(reach * 2, jobs * 8) }
-            discard_parsed(file_path, keep, mut ahead)
+            discard(file_path, mut ahead)
             if reach > 1 { parse_ahead(data, file_path, keep, upcoming(state, data, off, reach, { s => slow_to_parse(s) }), jobs, mut ahead) }
         }
-        let parsed = ahead.remove(off) ?? parse_split(sig, data, off, file_path, keep, jobs)
-        if parsed.done is .Some(r) {
-            kept.insert(off, HitExtraction { attempted: true, success: true, output_dir: extraction_output_dir(file_path, off), do_not_recurse: false, extractor: "${sig.name()}_built_in", size: r.size })
-        }
-        if parsed.hit is .None && slow_to_parse(sig) { reach = 0 }
-        std.mem.take(mut parsed.hit)
+        let found = ahead.remove(off) ?? parse_at(sig, data, off, file_path, keep, jobs)
+        if found is .Some(f) { if f.saved { saved.insert(off) } } else if slow_to_parse(sig) { reach = 0 }
+        found
     }
-    discard_parsed(file_path, keep, mut ahead)
+    discard(file_path, mut ahead)
     release_pages(data)
     // The scan can still reject a hit after its parser accepted it.
-    let used = Set.new<u64>()
-    for h in hits { if earlier_extraction(kept, h) is .Some(_) { used.insert(h.offset) } }
-    for off in kept.keys_view() { if !used.contains(off) { remove_tree_quiet(extraction_output_dir(file_path, off)) } }
-    if keep && used.len() == 0 && (std.sys.Fs.exists(base) ?? true) { remove_tree_quiet(base) }
+    let used = false
+    for h in hits {
+        if !h.saved { continue }
+        used = true
+        saved.remove(h.offset)
+    }
+    for off in saved.items_view() { remove_tree_quiet(extraction_output_dir(file_path, off)) }
+    if keep && !used && (std.sys.Fs.exists(base) ?? true) { remove_tree_quiet(base) }
     let count = if o.extract { hits.len() } else { 0 }
     let next = std.sync.Atomic.new(0)
     let parts = std.tasks.par_map(workers(count, jobs).view_of()) { _w =>
@@ -212,7 +198,7 @@ pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, j
         loop {
             let i = next.fetch_add(1, std.sync.Ordering.Relaxed)
             if i >= count { break }
-            let st = earlier_extraction(kept, hits[i]) ?? (if taken { refused_extraction(hits[i], file_path) } else { extract_hit(data, hits[i], file_path) })
+            let st = if hits[i].saved { saved_extraction(hits[i], file_path) } else if taken { refused_extraction(hits[i], file_path) } else { extract_hit(data, hits[i], file_path) }
             if o.matryoshka && st.success && !st.do_not_recurse {
                 let _ = events.send(Event.Extracted { file: file, hit: i, found: get_extracted_files(st.output_dir) })
             }

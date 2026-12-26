@@ -82,25 +82,16 @@ priv fn parse_gzip_header(data: [u8], off: u64) -> Option<GzipInfo> {
     .Some(GzipInfo { size: pos, timestamp, os, original_name })
 }
 
-pub fn sig_gzip_parse(input: std.ReadMap, off: u64) -> Option<Found> {
-    let data = input.view_of()
-    let hdr = parse_gzip_header(data, off)?
-    let deflate_start = off + hdr.size
-    if deflate_start >= data.len() { return .None }
-    sig_gzip_hit(data, off, deflate_decode(input, deflate_start, { _p => true })?)
-}
-
-/// The hit for a stream already known to be valid, of `deflate_data_size` bytes.
-pub fn sig_gzip_hit(data: [u8], off: u64, deflate_data_size: u64) -> Option<Found> {
-    let hdr = parse_gzip_header(data, off)?
-    let total_size = hdr.size + deflate_data_size + 8
-    let original_file_name_text = if hdr.original_name.len() > 0 {
-        " original file name: \"${hdr.original_name}\","
-    } else { "" }
+pub fn sig_gzip_parse(input: std.ReadMap, off: u64, piece: |[u8]| -> bool from { piece }) -> Option<Found> {
+    let hdr = parse_gzip_header(input.view_of(), off)?
+    let deflate_size = deflate_decode(input, off + hdr.size, piece)?
+    let size = hdr.size + deflate_size + 8
+    let original_name = if hdr.original_name.len() > 0 { " original file name: \"${hdr.original_name}\"," } else { "" }
     .Some(Found {
         offset: off,
-        size: total_size,
-        description: "gzip compressed data,${original_file_name_text} operating system: ${hdr.os}, timestamp: ${epoch_str(hdr.timestamp)}, total size: ${total_size} bytes",
+        size,
+        description: "gzip compressed data,${original_name} operating system: ${hdr.os}, timestamp: ${epoch_str(hdr.timestamp)}, total size: ${size} bytes",
         confidence: CONF_HIGH,
+        extractor_size: .Some(deflate_size),
     })
 }

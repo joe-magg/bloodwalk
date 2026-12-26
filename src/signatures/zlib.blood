@@ -3,15 +3,7 @@
 /// the big-endian Adler-32 after it must match that output.
 namespace bloodwalk
 
-pub fn sig_zlib_parse(input: std.ReadMap, off: u64) -> Option<Found> {
-    .Some(sig_zlib_hit(off, zlib_decode(input, off, { _p => true })?))
-}
-
-pub fn sig_zlib_hit(off: u64, total_size: u64) -> Found {
-    Found {
-        offset: off,
-        size: total_size,
-        description: "Zlib compressed file, total size: ${total_size} bytes",
-        confidence: CONF_HIGH,
-    }
+pub fn sig_zlib_parse(input: std.ReadMap, off: u64, piece: |[u8]| -> bool from { piece }) -> Option<Found> {
+    let size = zlib_decode(input, off, piece)?
+    .Some(Found { offset: off, size, description: "Zlib compressed file, total size: ${size} bytes", confidence: CONF_HIGH })
 }
