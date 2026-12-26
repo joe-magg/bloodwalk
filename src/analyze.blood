@@ -120,6 +120,18 @@ priv fn parse_for(name: str, input: std.ReadMap, off: u64, file_path: str, extra
     Parsed { hit: hit, done: done }
 }
 
+/// `parse_for` with up to `jobs` threads, for a stream that can be decoded in parts.
+priv fn parse_split(name: str, input: std.ReadMap, off: u64, file_path: str, extracting: bool, jobs: u64) -> Parsed needs { std.sys.Fs, std.tasks.Tasks } {
+    if jobs == 1 || name != "bzip2" { return parse_for(name, input, off, file_path, extracting) }
+    if !extracting {
+        let bz = bzip2_decode(input, off, jobs, true, { _p => true })
+        return Parsed { hit: if bz.ok { .Some(sig_bzip2_hit(off, bz.consumed)) } else { .None }, done: .None }
+    }
+    let outdir = extraction_output_dir(file_path, off)
+    let (hit, done) = settle_extraction(name, input, off, outdir, ext_bzip2_with(input, off, outdir, jobs))
+    Parsed { hit, done }
+}
+
 /// Parse all of `next` with up to `jobs` threads. The scan will most likely ask for
 /// them one by one, and nothing depends on whether it does.
 priv fn parse_ahead(input: std.ReadMap, file_path: str, extracting: bool, next: [(str, u64)], jobs: u64, mut ahead: Map<u64, Parsed>) needs { std.sys.Fs, std.tasks.Tasks } {
@@ -171,7 +183,7 @@ pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, j
             discard_parsed(file_path, keep, mut ahead)
             if reach > 1 { parse_ahead(data, file_path, keep, upcoming(state, data, off, reach, { n => slow_to_parse(n) }), jobs, mut ahead) }
         }
-        let parsed = ahead.remove(off) ?? parse_for(name, data, off, file_path, keep)
+        let parsed = ahead.remove(off) ?? parse_split(name, data, off, file_path, keep, jobs)
         if parsed.done is .Some(r) {
             kept.insert(off, HitExtraction { attempted: true, success: true, output_dir: extraction_output_dir(file_path, off), do_not_recurse: false, extractor: "${name}_built_in", size: r.size })
         }

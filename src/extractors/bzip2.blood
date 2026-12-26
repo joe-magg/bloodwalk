@@ -2,7 +2,15 @@
 namespace bloodwalk
 
 pub fn ext_bzip2(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let bz = bzip2_decompress_stream(input, off, outdir)
+    bzip2_result(bzip2_decompress_stream(input, off, outdir))
+}
+
+/// The same with up to `jobs` threads.
+pub fn ext_bzip2_with(input: std.ReadMap, off: u64, outdir: str, jobs: u64) -> ExtrResult needs { std.sys.Fs, std.tasks.Tasks } {
+    bzip2_result(bzip2_decode(input, off, jobs, false, { p => append_file_under(outdir, "decompressed.bin", p) }))
+}
+
+priv fn bzip2_result(bz: BzResult) -> ExtrResult {
     let r = extr_result(bz.ok, bz.consumed)
     r.write_failed = bz.write_failed
     r

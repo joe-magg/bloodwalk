@@ -167,9 +167,9 @@ priv fn analyze_all(state: ScanState, o: Options, input_path: str, mut p: Progre
         let tasks = Vec.new()
         loop {
             // Each worker holds a file and decoder windows in memory. A few large
-            // files gain nothing beyond four workers; many small ones do.
+            // files gain little beyond eight workers; many small ones do.
             let left = p.files.len() - finished
-            let limit = if o.threads is .Some(n) { n } else if left < 64 && cores > 4 { 4 } else { cores }
+            let limit = if o.threads is .Some(n) { n } else if left < 64 && cores > 8 { 8 } else { cores }
             while running < limit {
                 let .Some(file) = p.start_next() else { break }
                 let path = p.files[file].clone()

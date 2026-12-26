@@ -88,6 +88,12 @@ pub fn parse_extracting(name: str, input: std.ReadMap, off: u64, outdir: str) ->
         "lzma" if sig_lzma_header_ok(data, off) => ext_lzma(input, off, outdir),
         _ => return (parse_sig(name, input, off), .None),
     }
+    settle_extraction(name, input, off, outdir, r)
+}
+
+/// What `parse_extracting` returns if `r` came of extracting.
+pub fn settle_extraction(name: str, input: std.ReadMap, off: u64, outdir: str, r: ExtrResult) -> (Option<Hit>, Option<ExtrResult>) needs { std.sys.Fs } {
+    let data = input.view_of()
     if !r.success || !dir_has_any_entry(outdir) {
         // Streams rejected before their first output were never written.
         if std.sys.Fs.exists(outdir) ?? true { remove_tree_quiet(outdir) }

@@ -3,9 +3,9 @@
 
 Covers gzip, zlib, gpg_signed, bzip2, compressd: valid streams at offset 0,
 embedded streams (for --search-all on short signatures) and inputs just past
-each reject condition. Stdlib only; every file is far below 256 KiB.
+each reject condition. Stdlib only; every file is below 256 KiB.
 """
-import bz2, gzip, os, struct, sys, zlib
+import bz2, gzip, os, random, struct, sys, zlib
 
 def stored_block(data, final=True):
     n = len(data)
@@ -18,6 +18,88 @@ def stored_block(data, final=True):
 def raw_deflate(data):
     c = zlib.compressobj(level=9, wbits=-15)
     return c.compress(data) + c.flush()
+
+def bzip2_with_fake_start(seed=1):
+    """A valid stream of two blocks, the first of which contains, as data, the bits that a
+    block starts with. Its symbols are chosen, and what they decode to is worked out."""
+    rnd = random.Random(seed)
+    magic = f"{0x314159265359:048b}"
+    n_symbols = 258
+    # Lengths 8 (254 symbols) and 9 (4), which is a complete code.
+    lens = [8] * 254 + [9] * 4
+    code, codes = 0, {}
+    for length in (8, 9):
+        for s in range(n_symbols):
+            if lens[s] == length:
+                codes[f"{code:0{length}b}"] = s
+                code += 1
+        code <<= 1
+    back = {s: c for c, s in codes.items()}
+    def block(want):
+        while True:
+            symbols = [rnd.randrange(2, 257) for _ in range(300)]
+            if want:
+                # Read the magic number, and random bits after it, as symbols.
+                bits = magic + "".join(rnd.choice("01") for _ in range(40))
+                found = []
+                while len(bits) > 20:
+                    n = 8 if bits[:8] in codes else 9
+                    found.append(codes[bits[:n]])
+                    bits = bits[n:]
+                if 257 in found or found[-1] < 2:
+                    continue
+                symbols = symbols[:100] + found + symbols[100:]
+            symbols.append(257)
+            break
+        order, last, run, digit = list(range(256)), [], 0, 1
+        for s in symbols:
+            if s < 2:
+                run += digit << s
+                digit *= 2
+                continue
+            last += [order[0]] * run
+            run, digit = 0, 1
+            if s < 257:
+                order.insert(0, order.pop(s - 1))
+                last.append(order[0])
+        # The inverse transform must be one cycle, or a compressor could not have written it.
+        rows = sorted(range(len(last)), key=lambda i: (last[i], i))
+        out, row = [], rows[0]
+        for _ in last:
+            out.append(last[row])
+            row = rows[row]
+        plain, i, same = bytearray(), 0, 0
+        while i < len(out):
+            same = same + 1 if plain and i and out[i] == out[i - 1] and same else 1
+            plain.append(out[i])
+            i += 1
+            if same == 4:
+                if i == len(out):
+                    return block(want)
+                plain += bytes([out[i - 1]]) * out[i]
+                i, same = i + 1, 0
+        crc = 0xFFFFFFFF
+        for b in plain:
+            crc ^= b << 24
+            for _ in range(8):
+                crc = (crc << 1 ^ (0x04C11DB7 if crc >> 31 else 0)) & 0xFFFFFFFF
+        crc ^= 0xFFFFFFFF
+        selectors = -(-len(symbols) // 50)
+        bits = magic + f"{crc:032b}" + "0" + f"{0:024b}" + "1" * 272 + f"{2:03b}" + f"{selectors:015b}" + "0" * selectors
+        for _ in range(2):
+            now = 8
+            bits += f"{now:05b}"
+            for length in lens:
+                bits += "10" * (length - now) + "0"
+                now = length
+        return bits + "".join(back[s] for s in symbols), crc, bytes(plain)
+    a, crc_a, plain_a = block(True)
+    b, crc_b, plain_b = block(False)
+    total = ((crc_a << 1 | crc_a >> 31) & 0xFFFFFFFF) ^ crc_b
+    bits = "".join(f"{x:08b}" for x in b"BZh1") + a + b + f"{0x177245385090:048b}{total:032b}"
+    bits += "0" * (-len(bits) % 8)
+    data = int(bits, 2).to_bytes(len(bits) // 8, "big")
+    return data, plain_a + plain_b
 
 def dynamic_block(literals, distances):
     """A dynamic block of eight 'a' that declares this many codes. Only 'a', the end
@@ -183,6 +265,11 @@ def main():
     bad_eof = bytearray(bz)
     bad_eof[-2] ^= 1
     write(outdir, "bzip2_bad_eof.bz2", bytes(bad_eof))
+    fake, _ = bzip2_with_fake_start()
+    write(outdir, "bzip2_fake_block_start.bz2", fake)
+    many = bz2.compress(random.Random(2).randbytes(200000) + bytes(2000000), 1)
+    write(outdir, "bzip2_many_blocks.bz2", many)
+    write(outdir, "bzip2_many_blocks_cut.bz2", many[:150000])
     write(outdir, "bzip2_garbage.bin", b"\x42\x5a\x68\x39\x31\x41\x59\x26\x53\x59" + bytes(range(40)))
 
     # ---- compressd ----

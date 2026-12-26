@@ -277,7 +277,7 @@ priv fn bz_read_code(data: [u8], mut b: BzBits, n_symbols: u64, mut c: BzCode) -
 }
 
 /// Decode the block's symbols into `z.rev` as indexes into the bytes it uses,
-/// counting each in `counts`. Returns the length of the block.
+/// checking each in `counts`. Returns the length of the block.
 @overflow(wrap)
 priv fn bz_read_symbols(data: [u8], mut z: BzDecoder, selectors: [u8], n_used: u64, mut counts: [u32; 256]) -> Option<u64> {
     let b = z.bits
@@ -425,20 +425,24 @@ priv fn bz_read_block(data: [u8], mut z: BzDecoder) -> bool {
     true
 }
 
+/// Add the CRC of a block to that of the stream.
+@overflow(wrap)
+priv fn bz_combine(combined: u64, crc: u32) -> u64 { (((combined << 1) | (combined >> 31)) & 0xFFFFFFFF) ^ crc.to_u64() }
+
 /// Append to the output until it holds a piece or the block ends, whose CRC is
 /// then checked. Four equal bytes are followed by a count of further ones.
 @overflow(wrap)
-priv fn bz_expand(mut z: BzDecoder) -> bool {
+priv fn bz_expand(mut z: BzDecoder, piece: u64) -> bool {
     let rev = z.rev.view_of()
     let start = z.out_len
     let n = start
     let left = z.left
-    let room = if left < (BZ_PIECE - n) / BZ_MAX_STEP { n + left * BZ_MAX_STEP } else { BZ_PIECE + BZ_MAX_STEP }
+    let room = if left < (piece - n) / BZ_MAX_STEP { n + left * BZ_MAX_STEP } else { piece + BZ_MAX_STEP }
     if z.out.len() < room { z.out.resize_u8(room, 0) }
     let out: [u8] = z.out.slice_mut(0, room)
     let run = z.run
     let run_byte = z.run_byte
-    while left > 0 && n < BZ_PIECE {
+    while left > 0 && n < piece {
         left = left - 1
         let v = rev[left]
         out[n] = v
@@ -463,9 +467,8 @@ priv fn bz_expand(mut z: BzDecoder) -> bool {
     z.run = run
     z.run_byte = run_byte
     if left > 0 { return true }
-    let crc = (z.crc ^ 0xFFFFFFFF).to_u64()
-    z.combined_crc = (((z.combined_crc << 1) | (z.combined_crc >> 31)) & 0xFFFFFFFF) ^ crc
-    crc == z.stored_crc.to_u64()
+    z.combined_crc = bz_combine(z.combined_crc, z.stored_crc)
+    (z.crc ^ 0xFFFFFFFF) == z.stored_crc
 }
 
 /// A decoder for the stream at the start of `data`, if it has a valid header.
@@ -473,9 +476,12 @@ priv fn bz_decoder(data: [u8]) -> Option<BzDecoder> {
     if data.len() < 4 || data[0] != 0x42 || data[1] != 0x5A || data[2] != 0x68 { return .None }
     let level = data[3]
     if level < 0x31 || level > 0x39 { return .None }
-    let block_max = (level - 0x30).to_u64() * 100000
-    .Some(BzDecoder {
-        bits: BzBits { pos: 4, buf: 0, live: 0, bad: false },
+    .Some(bz_decoder_new(BzBits { pos: 4, buf: 0, live: 0, bad: false }, (level - 0x30).to_u64() * 100000))
+}
+
+priv fn bz_decoder_new(bits: BzBits, block_max: u64) -> BzDecoder {
+    BzDecoder {
+        bits: bits,
         mark: 0,
         block_max: block_max,
         combined_crc: 0,
@@ -489,7 +495,7 @@ priv fn bz_decoder(data: [u8]) -> Option<BzDecoder> {
         crc: 0,
         out: Vec.new<u8>(),
         out_len: 0,
-    })
+    }
 }
 
 /// Replace `z.out[..z.out_len]` with the next piece of output. The last one, given
@@ -499,7 +505,7 @@ priv fn bz_next_piece(input: std.ReadMap, off: u64, mut z: BzDecoder) -> BzStatu
     z.out_len = 0
     while true {
         if z.left > 0 {
-            if !bz_expand(mut z) { return .Bad }
+            if !bz_expand(mut z, BZ_PIECE) { return .Bad }
             if z.out_len >= BZ_PIECE { return .More }
         }
         release_behind(input, mut z.mark, z.bits.pos)
@@ -548,6 +554,129 @@ pub fn bzip2_decompress_count(input: std.ReadMap, off: u64) -> (bool, u64, u64) 
         if status is .Done { return (true, bz_consumed(z), total) }
     }
     (false, 0, 0)
+}
+
+// ---------------------------------------------------------------------------
+// Several blocks at once
+// ---------------------------------------------------------------------------
+
+/// As `BZ_PIECE`, but room for a whole block unless it expands unusually far.
+priv const BZ_BLOCK_PIECE: u64 = 2097152
+/// How far ahead to look for a block: more than one takes.
+priv const BZ_BLOCK_REACH: u64 = 1048576
+
+/// For each value of the second and of the third byte that the magic number of a block
+/// touches: the bit offsets (0 to 7) in its first byte at which that is possible.
+priv fn bz_offsets(nth: u64) -> [u8; 256] {
+    let t = [0u8; 256]
+    for bit in 0..8 {
+        let byte = ((BZ_BLOCK_MAGIC << (8 - bit)) >> (48 - nth * 8)) & 0xFF
+        t[byte] = t[byte] | (1u64 << bit).to_u8()
+    }
+    t
+}
+
+priv const BZ_SECOND: [u8; 256] = bz_offsets(1)
+priv const BZ_THIRD: [u8; 256] = bz_offsets(2)
+
+/// The next place from bit `from` on, and not much further, with a block's magic number.
+@overflow(wrap)
+priv fn bz_find_block(data: [u8], from: u64) -> Option<u64> {
+    let i = from / 8
+    let end = std.num.min(i + BZ_BLOCK_REACH, data.len())
+    while i + 8 <= end {
+        let possible = (BZ_SECOND[data[i + 1].to_u64()] & BZ_THIRD[data[i + 2].to_u64()]).to_u64()
+        while possible != 0 {
+            let bit = possible.trailing_zeros()
+            let found = (std.bytes.load_u64_be(data, i) >> (16 - bit)) & 0xFFFFFFFFFFFF
+            if found == BZ_BLOCK_MAGIC && i * 8 + bit >= from { return .Some(i * 8 + bit) }
+            possible = possible & (possible - 1)
+        }
+        i = i + 1
+    }
+    .None
+}
+
+priv fn bz_bits_at(data: [u8], bit: u64) -> BzBits {
+    let b = BzBits { pos: bit / 8, buf: 0, live: 0, bad: false }
+    if bit % 8 != 0 { let _ = bz_get(data, mut b, bit % 8) }
+    b
+}
+
+/// The block at bit `start`, if `ok` with the first piece of output in `z.out`, or when only
+/// checking, read to the end.
+priv struct BzBlock {
+    start: u64
+    ok: bool
+    z: BzDecoder
+}
+
+priv fn bz_block(data: [u8], start: u64, block_max: u64, checking: bool) -> BzBlock {
+    let z = bz_decoder_new(bz_bits_at(data, start + 48), block_max)
+    let ok = bz_read_block(data, mut z)
+    // The largest buffer, and no longer needed.
+    z.lf = []
+    ok = ok && bz_expand(mut z, if checking { BZ_PIECE } else { BZ_BLOCK_PIECE })
+    while checking && ok && z.left > 0 {
+        z.out_len = 0
+        ok = bz_expand(mut z, BZ_PIECE)
+    }
+    if checking {
+        z.rev = []
+        z.out = []
+    }
+    BzBlock { start, ok, z: move z }
+}
+
+/// Decode the stream at `off` with up to `jobs` threads, passing the output to `piece`, or
+/// with `checking` none of it. Accepts exactly what `bz_next_piece` does.
+///
+/// Only the end of a block tells where the next one starts. Places that look like a start
+/// are decoded at the same time, and used if the blocks before turn out to end there.
+pub fn bzip2_decode(input: std.ReadMap, off: u64, jobs: u64, checking: bool, piece: |[u8]| -> bool from { piece }) -> BzResult needs { std.tasks.Tasks } {
+    let fail = BzResult { ok: false, consumed: 0 }
+    if off > input.len() { return fail }
+    let data = input.view_of()[off..]
+    let .Some(header) = bz_decoder(data) else { return fail }
+    let block_max = header.block_max
+    let mark = off
+    let combined = 0u64
+    let next = 32u64
+    loop {
+        let bits = bz_bits_at(data, next)
+        let high = bz_get(data, mut bits, 24)
+        let magic = (high << 24) | bz_get(data, mut bits, 24)
+        if magic == BZ_END_MAGIC {
+            let stored = bz_get(data, mut bits, 32)
+            if bits.bad || stored != combined { return fail }
+            // Like upstream, create the file even if the stream is empty.
+            if !checking && next == 32 && !piece([]) { return BzResult { ok: false, consumed: 0, write_failed: true } }
+            return BzResult { ok: true, consumed: bits.pos - bits.live / 8 }
+        }
+        if magic != BZ_BLOCK_MAGIC || bits.bad { return fail }
+        let starts: Vec<u64> = [next]
+        while starts.len() < jobs {
+            let .Some(start) = bz_find_block(data, starts[starts.len() - 1] + 48) else { break }
+            starts.push(start)
+        }
+        let blocks: Vec<BzBlock> = if starts.len() == 1 { [bz_block(data, next, block_max, checking)] } else {
+            std.tasks.par_map(starts) { start => bz_block(data, start, block_max, checking) }
+        }
+        for block in move blocks {
+            if block.start != next { continue }
+            if !block.ok { return fail }
+            let z = move block.z
+            while !checking {
+                if !piece(z.out.view_of()[0..z.out_len]) { return BzResult { ok: false, consumed: 0, write_failed: true } }
+                if z.left == 0 { break }
+                z.out_len = 0
+                if !bz_expand(mut z, BZ_BLOCK_PIECE) { return fail }
+            }
+            combined = bz_combine(combined, z.stored_crc)
+            next = z.bits.pos * 8 - z.bits.live
+        }
+        release_behind(input, mut mark, off + next / 8)
+    }
 }
 
 /// libbzip2's BZ2_rNums: distances between the bytes that randomisation changes.
