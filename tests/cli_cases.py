@@ -255,9 +255,17 @@ def dense_bzip2(tool):
 
 def missing_tool(tool):
     """A tool that is not installed is named, as upstream does."""
-    code, out, files, err = once(tool, ["-e", ZIP], {"PATH": "/nonexistent"})
-    good = "7z" in err and any(once(H.REF, ["-e", ZIP], {"PATH": "/nonexistent"})[:3] == (code, out, files) for _ in range(8))  # the oracle can lose results
-    return ("ok", []) if good else ("FAIL", [f"  {err!r}"])
+    with tempfile.TemporaryDirectory(prefix="bwt-") as d:
+        # Also where there is more behind the data, which could be tried next.
+        longer = os.path.join(d, "longer.bin")
+        with open(ZIP, "rb") as f, open(longer, "wb") as g:
+            g.write(f.read() + bytes(5000))
+        for path in (ZIP, longer):
+            code, out, files, err = once(tool, ["-e", path], {"PATH": "/nonexistent"})
+            good = "7z" in err and any(once(H.REF, ["-e", path], {"PATH": "/nonexistent"})[:3] == (code, out, files) for _ in range(8))  # the oracle can lose results
+            if not good:
+                return "FAIL", [f"  {err!r}"]
+    return "ok", []
 
 
 def threads(tool):

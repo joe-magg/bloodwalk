@@ -36,14 +36,15 @@ priv fn attempt_extraction(input: std.ReadMap, file_path: str, hit: Hit, size: u
 }
 
 /// Extract one hit. A failure may just mean the size was underestimated, so
-/// it is retried once with everything up to EOF.
+/// it is retried once with everything up to EOF. That is no help if the tool is not
+/// installed, and copying the rest of a large file for each of many hits takes long.
 pub fn extract_hit(input: std.ReadMap, hit: Hit, file_path: str) -> HitExtraction needs { std.sys.Fs, std.sys.Process } {
     if hit.declined || !has_extractor(hit.name) {
         return HitExtraction { attempted: false, success: false, output_dir: "", do_not_recurse: false }
     }
     let first = attempt_extraction(input, file_path, hit, hit.size)
     let remaining = input.len() - hit.offset
-    if first.success || hit.size >= remaining { return first }
+    if first.success || first.not_run.len() > 0 || hit.size >= remaining { return first }
     attempt_extraction(input, file_path, hit, remaining)
 }
 
