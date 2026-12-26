@@ -5,51 +5,51 @@ namespace bloodwalk
 
 @overflow(wrap)
 priv fn lz4_rotl32(x: u32, r: u32) -> u32 {
-    (x << r) | (x >> (32u32 - r))
+    (x << r) | (x >> (32 - r))
 }
 
 /// XXH32 with seed 0, only for less than 16 bytes: a frame descriptor has 14 at most.
 @overflow(wrap)
-priv fn lz4_xxh32_short(data: [u8]) -> u32 requires data.len() < 16u64 {
-    let h: u32 = 374761393u32 + data.len().to_u32()
-    let i: u64 = 0u64
-    while i + 4u64 <= data.len() {
-        h = lz4_rotl32(h + std.bytes.load_u32_le(data, i) * 3266489917u32, 17u32) * 668265263u32
-        i = i + 4u64
+priv fn lz4_xxh32_short(data: [u8]) -> u32 requires data.len() < 16 {
+    let h: u32 = 374761393 + data.len().to_u32()
+    let i = 0u64
+    while i + 4 <= data.len() {
+        h = lz4_rotl32(h + std.bytes.load_u32_le(data, i) * 3266489917, 17) * 668265263
+        i = i + 4
     }
     while i < data.len() {
-        h = lz4_rotl32(h + data[i].to_u32() * 374761393u32, 11u32) * 2654435761u32
-        i = i + 1u64
+        h = lz4_rotl32(h + data[i].to_u32() * 374761393, 11) * 2654435761
+        i = i + 1
     }
-    h = (h ^ (h >> 15u32)) * 2246822519u32
-    h = (h ^ (h >> 13u32)) * 3266489917u32
-    h ^ (h >> 16u32)
+    h = (h ^ (h >> 15)) * 2246822519
+    h = (h ^ (h >> 13)) * 3266489917
+    h ^ (h >> 16)
 }
 
 pub fn sig_lz4_magics() -> Vec<Magic> { [mk_magic("lz4", b"\x04\x22\x4D\x18")] }
 
 pub fn sig_lz4_parse(data: [u8], off: u64) -> Option<Hit> {
-    if !has_bytes(data, off, 6u64) || !starts_with(data, off, b"\x04\x22\x4D\x18") { return .None }
-    let flags: u8 = data[off + 4u64]
+    if !has_bytes(data, off, 6) || !starts_with(data, off, b"\x04\x22\x4D\x18") { return .None }
+    let flags = data[off + 4]
     // Reserved bits of both descriptor bytes.
-    if (flags & 0x02u8) != 0u8 || (data[off + 5u64] & 0x8Fu8) != 0u8 { return .None }
-    let content_size: u64 = if (flags & 0x08u8) != 0u8 { 8u64 } else { 0u64 }
-    let dictionary_id: u64 = if (flags & 0x01u8) != 0u8 { 4u64 } else { 0u64 }
-    let block_checksum: u64 = if (flags & 0x10u8) != 0u8 { 4u64 } else { 0u64 }
-    let content_checksum: u64 = if (flags & 0x04u8) != 0u8 { 4u64 } else { 0u64 }
+    if (flags & 0x02) != 0 || (data[off + 5] & 0x8F) != 0 { return .None }
+    let content_size: u64 = if (flags & 0x08) != 0 { 8 } else { 0 }
+    let dictionary_id: u64 = if (flags & 0x01) != 0 { 4 } else { 0 }
+    let block_checksum: u64 = if (flags & 0x10) != 0 { 4 } else { 0 }
+    let content_checksum: u64 = if (flags & 0x04) != 0 { 4 } else { 0 }
 
     // The header ends with the second byte of the hash of its other fields.
-    let hash_at: u64 = off + 6u64 + content_size + dictionary_id
+    let hash_at = off + 6 + content_size + dictionary_id
     let stored_hash = get_u8(data, hash_at)?
-    if ((lz4_xxh32_short(data[off + 4u64..hash_at]) >> 8u32) & 0xFFu32) != stored_hash.to_u32() { return .None }
+    if ((lz4_xxh32_short(data[off + 4..hash_at]) >> 8) & 0xFF) != stored_hash.to_u32() { return .None }
 
-    let block: u64 = hash_at + 1u64
+    let block = hash_at + 1
     while get_u32le(data, block) is .Some(block_size) {
         // The top bit marks blocks stored uncompressed.
-        block = block + 4u64 + (block_size & 0x7FFFFFFFu64) + block_checksum
-        if block_size == 0u64 {
+        block = block + 4 + (block_size & 0x7FFFFFFF) + block_checksum
+        if block_size == 0 {
             // Upstream counts a block checksum for the end mark too.
-            let size: u64 = block + content_checksum - off
+            let size = block + content_checksum - off
             return .Some(Hit {
                 name: "lz4",
                 offset: off,
