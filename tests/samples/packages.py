@@ -72,6 +72,9 @@ emit("dahua_zip_bad_method.bin", dahua_make(comp=7), embed=False)
 emit("dahua_zip_truncated.bin", dahua_make()[:29], embed=False)
 emit("dahua_zip_no_eocd_eof.bin", zip_local(b"a", b"hello", b"DH\x03\x04"),
      embed=False)
+_dahua_over = bytearray(dahua_make())
+struct.pack_into("<H", _dahua_over, len(_dahua_over) - 2, 100)
+emit("dahua_zip_comment_overrun.bin", bytes(_dahua_over), embed=False)
 
 
 # ---------------------------------------------------------------- arj
@@ -116,6 +119,9 @@ emit("arj_max_sizes.bin",
                 name=b"max.bin"), embed=False)
 emit("arj_invalid_utf8_name.bin",
      arj_header(name=b"\xff\xfe\x80", extra=34), embed=False)
+emit("arj_invalid_utf8_after_nul.bin",
+     arj_header(name=b"ok\x00\xff\xfe", extra=34), embed=False)
+emit("arj_extra_equals_file.bin", arj_header(extra=60, total=60), embed=False)
 
 emit("arj_bad_version0.bin", arj_header(archiver=0), embed=False)
 emit("arj_bad_version17.bin", arj_header(archiver=17), embed=False)
@@ -164,6 +170,9 @@ emit("qcow_v3_luks.bin", qcow_v3(bits=12, enc=2, level1=0x1000,
 emit("qcow_v3_none.bin", qcow_v3(bits=21, enc=0, level1=0x200000,
                                  refcount=0x400000, snapshot=0,
                                  storage=0x123456789ABCDEF0), embed=False)
+emit("qcow_v3_zero_storage.bin", qcow_v3(bits=9, enc=0, storage=0,
+                                         level1=0, refcount=0, snapshot=0),
+     embed=False)
 
 # The parser reads the header from the start of the file, even with -a; this
 # valid header followed by junk and another magic exercises that.

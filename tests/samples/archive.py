@@ -115,6 +115,9 @@ emit("zip_name_not_utf8.zip", _b.getvalue().replace(b"aXb", b"a\xaab").replace(b
 emit("zip_version_73.zip", zip_make(version=73))
 for _method in (93, 94, 95, 96, 97, 99):
     emit("zip_comp%d.zip" % _method, zip_make(comp=_method))
+for _method in (1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 14, 18, 19):
+    emit("zip_comp%d.zip" % _method, zip_make(comp=_method))
+emit("zip_flags_ftest.zip", zip_make(flags=0x0001))
 emit("zip_no_eocd_fallback.bin",
      zip_local(name=b"a.txt", payload=b"hello") + b"\xff" * 8)
 emit("zip_no_eocd_multi.bin",

@@ -75,14 +75,17 @@ put("aes_tables_forward_short15.bin", AES_FORWARD[:15])
 put("aes_tables_forward_bad.bin", AES_FORWARD[:15] + bytes([AES_FORWARD[15] ^ 1]))
 put("aes_tables_reverse_zero.bin", AES_REVERSE)
 put("aes_tables_reverse_emb.bin", b"\x22" * 5 + AES_REVERSE + b"\xaa")
+put("aes_tables_reverse_short15.bin", AES_REVERSE[:15])
 put("aes_tables_reverse_bad.bin", bytes([AES_REVERSE[0] ^ 1]) + AES_REVERSE[1:])
 put("aes_tables_rcon10_zero.bin", AES_RCON)
 put("aes_tables_rcon32_zero.bin", AES_RCON32)
 put("aes_tables_rcon10_emb.bin", b"\x33" * 3 + AES_RCON + b"x")
 put("aes_tables_rcon32_emb.bin", b"\x44" * 9 + AES_RCON32)
 put("aes_tables_rcon_short.bin", AES_RCON[:9])
+put("aes_tables_rcon32_short.bin", AES_RCON32[:39])
 for _i, _pat in enumerate(AES_ACC):
     put("aes_tables_acc%d_zero.bin" % _i, _pat)
+    put("aes_tables_acc%d_short.bin" % _i, _pat[:-1])
     if _i in (0, 1, 2, 7):
         put("aes_tables_acc%d_emb.bin" % _i, b"\x55" * (_i + 2) + _pat + b"z")
 put("aes_tables_acc_bad.bin", AES_ACC[3][:-1] + bytes([AES_ACC[3][-1] ^ 1]))
@@ -97,6 +100,8 @@ put("md5_little_zero.bin", MD5_LITTLE)
 put("md5_little_emb.bin", b"\x02" * 4 + MD5_LITTLE + b"\xff")
 put("md5_short15.bin", MD5_BIG[:15])
 put("md5_bad.bin", bytes([MD5_BIG[0] ^ 0x80]) + MD5_BIG[1:])
+put("md5_little_short15.bin", MD5_LITTLE[:15])
+put("md5_little_bad.bin", MD5_LITTLE[:15] + bytes([MD5_LITTLE[15] ^ 1]))
 
 # ---------------------------------------------------------------- pkcs_der_hash
 DER_HASHES = [

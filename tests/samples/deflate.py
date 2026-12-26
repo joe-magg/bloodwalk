@@ -89,16 +89,29 @@ def main():
     hdr_all = gzip_header(0x1E, mtime=1234567890, xfl=2, osid=0,
                           extra=b"\x01\x02\x03", name=b"name.txt", comment=b"a comment")
     write(outdir, "gzip_all_fields.gz", gzip_member(b"all fields\n", hdr_all))
-    for osid, label in [(0, "fat"), (255, "unknown")]:
+    for osid, label in [(0, "fat"), (13, "acorn"), (255, "unknown")]:
         write(outdir, f"gzip_os_{label}.gz", gzip_member(b"os\n", gzip_header(osid=osid)))
+    write(outdir, "gzip_os_14_invalid.bin", gzip_member(b"x", gzip_header(osid=14)))
     h = gzip_header(mtime=0)
     write(outdir, "gzip_wrong_method.bin", b"\x1f\x8b\x07\x00\x00\x00\x00\x00\x00\x03" + raw_deflate(b"x"))
     write(outdir, "gzip_reserved_flag.bin", gzip_member(b"x", gzip_header(flags=0x20)))
     write(outdir, "gzip_unknown_os.bin", gzip_member(b"x", gzip_header(osid=0x80)))
     write(outdir, "gzip_truncated_header.bin", b"\x1f\x8b\x08\x00\x00\x00")
     write(outdir, "gzip_truncated_extra.bin", gzip_header(flags=0x04)[:12] + b"\x01\x02")
+    bad_extra = bytearray(gzip_header(flags=0x04))
+    struct.pack_into("<H", bad_extra, 12, 100)
+    write(outdir, "gzip_extra_overrun.gz",
+          bytes(bad_extra) + raw_deflate(b"x") + struct.pack("<II", zlib.crc32(b"x") & 0xFFFFFFFF, 1))
     write(outdir, "gzip_bad_name.bin", gzip_header(flags=0x08)[:10] + b"no-nul-here")
     write(outdir, "gzip_comment_no_nul.bin", gzip_header(flags=0x10)[:10] + b"no-nul")
+    # An invalid UTF-8 name is read as "" and advances the header by one byte.
+    for flag, label in ((0x08, "name"), (0x10, "comment")):
+        body = b"quirk"
+        write(outdir, f"gzip_bad_utf8_{label}.gz",
+              gzip_header(flags=flag)[:10] + b"\xff" + raw_deflate(body)
+              + struct.pack("<II", zlib.crc32(body) & 0xFFFFFFFF, len(body)))
+    write(outdir, "gzip_crc_flag.gz",
+          gzip_member(b"crc flag\n", gzip_header(flags=0x02)))
     write(outdir, "gzip_empty_deflate.bin", h[:10] + stored_block(b"") + struct.pack("<II", 0, 0))
     write(outdir, "gzip_bad_block_type.bin", h[:10] + b"\x07" + b"\x00" * 8)
     write(outdir, "gzip_truncated_deflate.bin", (h[:10] + raw_deflate(b"abcdef")[:-1]) + b"\x00" * 12)
