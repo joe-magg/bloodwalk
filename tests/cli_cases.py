@@ -1,5 +1,5 @@
 """Command-line behaviour: output text, exit codes, files, JSON and entropy logs."""
-import bz2, gzip, io, json, lzma, os, random, re, shutil, struct, subprocess, tarfile, tempfile, zlib
+import bz2, fcntl, gzip, io, json, lzma, os, pty, random, re, shutil, struct, subprocess, tarfile, tempfile, termios, zlib
 import harness as H
 
 C = H.generated("corpus")
@@ -57,6 +57,30 @@ def same(tool, args, env):
             return "ok", []
     return "DIFF", [f"  exit {ref[0]} vs {mine[0]}", f"  files ref={ref[2]} mine={mine[2]}"] + [
         f"  {x!r} vs {y!r}" for x, y in zip(ref[1].splitlines(), mine[1].splitlines()) if x != y]
+
+
+def terminal(tool, args, columns, env):
+    """What a terminal of this width shows."""
+    def shown(t):
+        ours, theirs = pty.openpty()
+        fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("4H", 50, columns, 0, 0))
+        with tempfile.TemporaryDirectory(prefix="bwt-") as d:
+            p = subprocess.Popen([t, *args], cwd=d, stdin=subprocess.DEVNULL, stdout=theirs, stderr=subprocess.DEVNULL, env={**os.environ, **env})
+            os.close(theirs)
+            text = b""
+            try:
+                while piece := os.read(ours, 65536):
+                    text += piece
+            except OSError:  # how Linux reports the end
+                pass
+            os.close(ours)
+            return p.wait(timeout=30), re.sub(rb"in [\d.]+ (milli)?seconds", b"in TIME", text).replace(d.encode(), b"<dir>")
+    mine = shown(tool)
+    for _ in range(8):
+        ref = shown(H.REF)
+        if mine == ref:
+            return "ok", []
+    return "DIFF", [f"  {x!r} vs {y!r}" for x, y in zip(ref[1].split(b"\n"), mine[1].split(b"\n")) if x != y][:3] or [f"  {ref[0]} vs {mine[0]}"]
 
 
 def piped(tool, args, path):
@@ -275,11 +299,45 @@ def threads(tool):
     return ("ok", []) if all(r == runs[0] for r in runs) else ("FAIL", ["  results depend on --threads"])
 
 
+def known():
+    """The expected results in known.txt are what Binwalk gives."""
+    with open(os.path.join(H.HERE, "known.txt")) as f:
+        entries = re.findall(r"^([^#= ].*?): (.*)\n((?:[= ].*\n)*)", f.read(), re.M)
+    wrong = []
+    with tempfile.TemporaryDirectory(prefix="bwt-") as d:
+        for name, content, results in entries:
+            path = os.path.join(d, "x")
+            with open(path, "wb") as f:
+                for run in content.split():
+                    data, _, times = run.partition("*")
+                    f.write(bytes.fromhex(data) * int(times or 1))
+            # Without tools, only what the built-in extractors write is there.
+            H.run(["env", "PATH=/nonexistent", H.REF, "-q", "-e", path], d, 5)
+            found = ""
+            for offset, size, sig, confidence, text, _, declined in H.scan(H.REF, path, [], 5):
+                found += f"= {offset} {size} {sig} {confidence}{' declined' * declined}: {text}\n"
+                root = os.path.join(d, "extractions", "x.extracted", f"{offset:X}")
+                files = [os.path.join(at, n) for at, _, names in os.walk(root) for n in names]
+                for p in sorted(p for p in files if not os.path.islink(p)):
+                    with open(p, "rb") as f:
+                        data = f.read()
+                    found += f"    {os.path.relpath(p, root)} {len(data)} {zlib.crc32(data):08x}\n"
+            shutil.rmtree(os.path.join(d, "extractions"), ignore_errors=True)
+            if found != results:
+                wrong.append(f"  {name}: Binwalk gives\n{found}")
+    return ("FAIL", wrong) if wrong else ("ok", [])
+
+
 def cases(tool):
+    yield "known.txt", known
     for args, in SAME:
         yield " ".join(ascii(os.fsdecode(os.path.basename(x)))[1:-1] for x in args) or "(no arguments)", lambda a=args: same(tool, a, {})
     for args in ([ELF], ["-e", ELF], ["-L"]):
         yield "in color: " + os.path.basename(args[-1]), lambda a=args: same(tool, a, {"CLICOLOR_FORCE": "1"})
+    for columns in (0, 1, 40, 69, 70, 71, 80, 100, 300):
+        yield f"terminal of {columns} columns", lambda c=columns: terminal(tool, ["-e", ZIP], c, {})
+    for env in ({"NO_COLOR": ""}, {"NO_COLOR": "0"}, {"CLICOLOR": "0"}, {"CLICOLOR": "1"}, {"CLICOLOR_FORCE": "0"}, {"CLICOLOR_FORCE": "1", "NO_COLOR": "1"}, {"CLICOLOR_FORCE": "", "CLICOLOR": "0"}):
+        yield f"terminal with {env}", lambda e=env: terminal(tool, [ELF], 90, e)
     for args, path in ((["-s"], GZ), (["-s", "ignored"], GZ), (["-se"], GZ), (["-sc"], MIXED), (["-seM"], TAR), (["-s"], "/dev/null"), (["-s", "-l", "-", "-q"], "/dev/null")):
         yield f"standard input {' '.join(args)} {os.path.basename(path)}", lambda a=args, p=path: piped(tool, a, p)
     for path in (GZ, ELF, TAR):

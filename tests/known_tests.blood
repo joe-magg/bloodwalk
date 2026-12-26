@@ -1,0 +1,133 @@
+/// The files in known.txt, whose results are Binwalk's, and damaged copies of them.
+namespace bloodwalk
+
+struct Known {
+    name: str
+    data: Vec<u8>
+    /// As known.txt writes them, one line for each hit and extracted file.
+    results: str
+}
+
+priv fn known_bytes(text: str) -> Vec<u8> fails { std.Malformed, std.Overflow } {
+    let data: Vec<u8> = []
+    for run in text.split(" ") {
+        let parts = run.split("*")
+        let bytes = std.text.from_hex(parts[0])?
+        let times = if parts.len() > 1 { std.num.parse_u64(parts[1])? } else { 1 }
+        for _ in 0..times { data.push_bytes(bytes) }
+    }
+    data
+}
+
+priv fn known_files() -> Vec<Known> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound, std.Overflow } {
+    let files: Vec<Known> = []
+    for line in std.sys.Fs.read_text("tests/known.txt")?.split("\n") {
+        if line == "" || line.starts_with("#") { continue }
+        if line.starts_with("=") || line.starts_with(" ") {
+            files[files.len() - 1].results.push("${line}\n")
+        } else {
+            let named = std.text.split_once(line, ": ")?
+            files.push(Known { name: named.before, data: known_bytes(named.after)?, results: "" })
+        }
+    }
+    files
+}
+
+/// The files below `dir`, except links, in the form of known.txt.
+priv fn known_listing(dir: str, below: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lines: Vec<str> = []
+    if !std.sys.Fs.exists(dir)? { return lines }
+    for entry in std.sys.Fs.list(dir)? {
+        let path = "${dir}/${entry.name}"
+        match std.sys.Fs.stat(path)?.kind {
+            .Dir => lines.append_move(known_listing(path, "${below}${entry.name}/")?),
+            .File => {
+                let data = std.sys.Fs.read(path)?
+                let crc: Vec<u8> = [(crc32(data, 0, data.len()) >> shift).to_u8() for shift in [24u64, 16, 8, 0]]
+                lines.push("    ${below}${entry.name} ${data.len()} ${std.text.to_hex(crc)}")
+            }
+            _ => {}
+        }
+    }
+    lines
+}
+
+priv fn known_results(state: ScanState, data: Vec<u8>, outdir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let input = std.ReadMap.from_vec(data.clone())
+    defer close_input(move input)
+    let text = ""
+    for hit in scan_input(state, input) {
+        let declined = if hit.declined { " declined" } else { "" }
+        text.push("= ${hit.offset} ${hit.size} ${hit.name} ${hit.confidence}${declined}: ${hit.description}\n")
+        if hit.declined || !has_internal_extractor(hit.name) { continue }
+        extract_sig(hit.name, input, hit.offset, outdir)
+        let files = known_listing(outdir, "")?
+        files.sort()
+        for line in files { text.push("${line}\n") }
+    }
+    text
+}
+
+test "known files give the results of Binwalk" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let temporary = std.r#test.TempDir.with_prefix("bw-known")?
+        defer std.r#test.TempDir.close_quiet(move temporary)
+        let state = scan_state_new([], [], false)
+        for file in known_files()? {
+            let outdir = "${temporary.path()}/${file.name}"
+            let found = known_results(state, file.data, outdir)?
+            if found != file.results { std.test.fail_msg("${file.name}\nexpected\n${file.results}found\n${found}") }
+        }
+    }
+}
+
+test "every signature is known, except the one that never makes a hit" {
+    provide { std.sys.SystemFs } {
+        let all = ""
+        for file in known_files()? { all.push(file.results) }
+        for s in SIGNATURES { assert all.contains(" ${s.name} ") == (s.name != "dpapi") }
+    }
+}
+
+/// What the scan promises about any input: hits are sorted, lie inside the file, and
+/// none of medium confidence or more starts inside another.
+priv fn known_check(state: ScanState, data: Vec<u8>) {
+    let input = std.ReadMap.from_vec(data.clone())
+    defer close_input(move input)
+    let last = 0u64
+    let taken = 0u64
+    for hit in scan_input(state, input) {
+        assert hit.offset >= last && hit.offset <= data.len() && hit.size <= data.len() - hit.offset
+        last = hit.offset
+        if hit.confidence < CONF_MED { continue }
+        assert hit.offset >= taken
+        taken = hit.offset + hit.size
+    }
+}
+
+/// Each seed takes an eighth of the files.
+test "damaged files never trap" (seed: u64) {
+    provide { std.sys.SystemFs } {
+        let states = [scan_state_new([], [], false), scan_state_new([], [], true)]
+        let files = known_files()?
+        let random = seed + 1
+        for f in 0..files.len() {
+            if f % 8 != seed % 8 || files[f].data.len() > 40000 { continue }
+            let whole = files[f].data.clone()
+            for round in 0u64..400 {
+                let data = whole.clone()
+                if round < 200 {
+                    // The start is where the fields are.
+                    data.truncate(if whole.len() < 200 || round < 100 { std.num.min(round, whole.len()) } else { whole.len() * (round - 99) / 101 })
+                } else {
+                    for _ in 0..1 + round % 4 {
+                        random = random * 48271 % 2147483647
+                        let at = (random >> 8) % (if round % 2 == 0 { std.num.min(whole.len(), 256) } else { whole.len() })
+                        data[at] = if round % 5 == 0 { 0xFF } else { data[at] ^ (1u8 << (random % 8).to_u8()) }
+                    }
+                }
+                known_check(states[round % 2], data)
+            }
+        }
+    }
+}

@@ -78,7 +78,7 @@ def affected():
         if c.startswith("tests/samples/"):
             g = os.path.basename(c)[:-3]
             owners = {f for f, spec in FORMATS.items() if any(s.startswith(f"generated/{g}/") for s in spec["samples"])}
-        elif c in ("src/cli.blood", "src/json.blood", "src/entropy.blood", "src/signature_list.blood", "tests/cli_cases.py") or "display" in c:
+        elif c in ("src/cli.blood", "src/json.blood", "src/entropy.blood", "src/signature_list.blood", "tests/cli_cases.py", "tests/known.txt", "tests/known_tests.blood") or "display" in c:
             owners = {"cli"}
         elif c.endswith(".md") or c.startswith(("tests/bench", "dependencies/")) or c in ("LICENSE-binwalk", "tests/fetch", "tests/downloads.txt", "tests/t", "tests/harness.py", "tests/cost.py", "tests/formats.toml", "tests/costs.json", ".gitignore", "env.sh", "LICENSE", "Dockerfile", ".dockerignore", "build_docker.sh"):
             continue
