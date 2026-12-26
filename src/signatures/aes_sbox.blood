@@ -2,20 +2,19 @@
 /// S-box, or of its inverse; upstream validates nothing beyond the magic.
 namespace bloodwalk
 
+priv const AES_SBOX_FIRST: [u8; 8] = b"\x63\x7C\x77\x7B\xF2\x6B\x6F\xC5"
+priv const AES_INV_SBOX_FIRST: [u8; 8] = b"\x52\x09\x6A\xD5\x30\x36\xA5\x38"
+
 pub fn sig_aes_sbox_magics() -> Vec<Magic> {
-    [
-        mk_magic("aes_sbox", b"\x63\x7C\x77\x7B\xF2\x6B\x6F\xC5"),
-        mk_magic("aes_sbox", b"\x52\x09\x6A\xD5\x30\x36\xA5\x38"),
-    ]
+    [mk_magic("aes_sbox", AES_SBOX_FIRST.to_vec()), mk_magic("aes_sbox", AES_INV_SBOX_FIRST.to_vec())]
 }
 
 pub fn sig_aes_sbox_parse(data: [u8], off: u64) -> Option<Hit> {
-    let magics: Vec<Magic> = sig_aes_sbox_magics()
-    if !starts_with(data, off, magics[0].pat) && !starts_with(data, off, magics[1].pat) { return .None }
+    if !starts_with(data, off, AES_SBOX_FIRST) && !starts_with(data, off, AES_INV_SBOX_FIRST) { return .None }
     .Some(Hit {
         name: "aes_sbox",
         offset: off,
-        size: 0u64,
+        size: 0,
         description: "AES S-Box",
         confidence: CONF_LOW,
     })

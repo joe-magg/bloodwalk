@@ -8,26 +8,26 @@ namespace bloodwalk
 pub fn sig_cab_magics() -> Vec<Magic> { [mk_magic("cab", b"MSCF\x00\x00\x00\x00")] }
 
 pub fn sig_cab_parse(data: [u8], off: u64) -> Option<Hit> {
-    let header_size: u64 = 40u64
+    let header_size = 40
     if !has_bytes(data, off, header_size) { return .None }
 
     // Three reserved fields must be 0, and the version 1.3 (minor byte first).
-    for field in [4u64, 12u64, 20u64] {
-        if (get_u32le(data, off + field) ?? 1u64) != 0u64 { return .None }
+    for field in [4u64, 12, 20] {
+        if get_u32le(data, off + field)? != 0 { return .None }
     }
-    if data[off + 24u64] != 3u8 || data[off + 25u64] != 1u8 { return .None }
+    if data[off + 24] != 3 || data[off + 25] != 1 { return .None }
 
-    let total_size = get_u32le(data, off + 8u64)?
-    let folder_count = get_u16le(data, off + 26u64)?
-    let file_count = get_u16le(data, off + 28u64)?
-    let flags = get_u16le(data, off + 30u64)?
-    let extra_header_size = get_u16le(data, off + 36u64)?
+    let total_size = get_u32le(data, off + 8)?
+    let folder_count = get_u16le(data, off + 26)?
+    let file_count = get_u16le(data, off + 28)?
+    let flags = get_u16le(data, off + 30)?
+    let extra_header_size = get_u16le(data, off + 36)?
 
-    if (flags & 4u64) != 0u64 && extra_header_size == 20u64 {
-        let extra: u64 = off + header_size
+    if (flags & 4) != 0 && extra_header_size == 20 {
+        let extra = off + header_size
         if !has_bytes(data, extra, extra_header_size) { return .None }
-        let data_offset = get_u32le(data, extra + 4u64)?
-        let data_size = get_u32le(data, extra + 8u64)?
+        let data_offset = get_u32le(data, extra + 4)?
+        let data_size = get_u32le(data, extra + 8)?
         // The extra data must follow the cabinet immediately.
         if data_offset != total_size { return .None }
         total_size = total_size + data_size
