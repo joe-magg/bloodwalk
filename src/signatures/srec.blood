@@ -8,30 +8,31 @@ namespace bloodwalk
 
 pub fn sig_srecord_magics() -> Vec<Magic> { [mk_magic("srecord", b"S00600004844521B")] }
 
-pub fn sig_srecord_generic_magics() -> Vec<Magic> { [mk_short_magic("srecord_generic", b"S0", 0u64)] }
+pub fn sig_srecord_generic_magics() -> Vec<Magic> { [mk_short_magic("srecord_generic", b"S0", 0)] }
 
 priv fn srec_find_footer(input: std.ReadMap, off: u64) -> Option<u64> {
-    let from: u64 = off
+    let data = input.view_of()
+    let from = off
     while find_input(input, from, b"\nS") is .Some(at) {
-        let kind: u8 = get_u8(input.view_of(), at + 2u64) ?? 0u8
-        if kind >= 0x37u8 && kind <= 0x39u8 { return .Some(at) }
-        from = at + 1u64
+        let kind = get_u8(data, at + 2) ?? 0
+        if kind >= 0x37 && kind <= 0x39 { return .Some(at) }
+        from = at + 1
     }
     .None
 }
 
 pub fn sig_srec_parse(input: std.ReadMap, off: u64, mut footer: NextFound) -> Option<Hit> {
-    let data: [u8] = input.view_of()
-    let .Some(line) = find_next(mut footer, off) { from => srec_find_footer(input, from) } else { return .None }
-    let end: u64 = line + 3u64
-    while end < data.len() && data[end] != 0x0Au8 && data[end] != 0x0Du8 { end = end + 1u64 }
-    let windows: bool = end < data.len() && data[end] == 0x0Du8
-    if windows { end = end + 1u64 }
+    let data = input.view_of()
+    let line = find_next(mut footer, off) { from => srec_find_footer(input, from) }?
+    let end = line + 3
+    while end < data.len() && data[end] != 0x0A && data[end] != 0x0D { end = end + 1 }
+    let windows = end < data.len() && data[end] == 0x0D
+    if windows { end = end + 1 }
     // Upstream gives up here too: it does not try later records.
-    if end >= data.len() || data[end] != 0x0Au8 { return .None }
+    if end >= data.len() || data[end] != 0x0A { return .None }
 
-    let size: u64 = end + 1u64 - off
-    let os: str = if windows { "Windows" } else { "Unix" }
+    let size = end + 1 - off
+    let os = if windows { "Windows" } else { "Unix" }
     .Some(Hit {
         name: "srec",
         offset: off,

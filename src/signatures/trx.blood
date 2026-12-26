@@ -1,58 +1,51 @@
 /// TRX: port of binwalk signatures/trx.rs (+ structures/trx.rs and
 /// extractors/trx.rs partition dry-run / CRC validation).
 ///
-/// Fidelity notes:
-/// - Requires the 32-byte fixed header (TRXv1 still parses 32 bytes; only the
-///   reported header_size is 28 bytes because Rust subtracts one u32).
-/// - Partition offsets 1-3 must be <= total_size; partition4 is not sanity
-///   checked in Rust and is only collected for version 2.
-/// - Checksum is Binwalk's trx_crc32: reader.crc32(data[12..total_size]) ^ 0xFFFFFFFF.
-/// - Parser additionally checks the HDR0 magic (Rust relies on the scanner).
+/// Requires the 32-byte fixed header and the HDR0 magic; partition offsets 1-3
+/// must be <= total_size (partition 4 is only collected for version 2).
+/// Checksum is Binwalk's trx_crc32: complemented CRC-32 of bytes 12..total_size.
 namespace bloodwalk
 
 pub fn sig_trx_magics() -> Vec<Magic> { [mk_magic("trx", b"HDR0")] }
 
 pub fn sig_trx_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
-    let data: [u8] = input.view_of()
+    let data = input.view_of()
     // Fixed header: magic(4) total_size(4) crc32(4) flags(2) version(2)
     // partition offsets 1..4 (4 each) = 32 bytes.
-    if !has_bytes(data, off, 32u64) { return .None }
+    if !has_bytes(data, off, 32) || !starts_with(data, off, b"HDR0") { return .None }
 
-    let magic = get_u32le(data, off)?
-    if magic != 0x30524448u64 { return .None }
-    let total_size = get_u32le(data, off + 4u64)?
-    let checksum = get_u32le(data, off + 8u64)?
-    let version = get_u16le(data, off + 14u64)?
-    let p1 = get_u32le(data, off + 16u64)?
-    let p2 = get_u32le(data, off + 20u64)?
-    let p3 = get_u32le(data, off + 24u64)?
-    let p4 = get_u32le(data, off + 28u64)?
+    let total_size = get_u32le(data, off + 4)?
+    let checksum = get_u32le(data, off + 8)?
+    let version = get_u16le(data, off + 14)?
+    let p1 = get_u32le(data, off + 16)?
+    let p2 = get_u32le(data, off + 20)?
+    let p3 = get_u32le(data, off + 24)?
+    let p4 = get_u32le(data, off + 28)?
 
     // Sanity checks in the same order as parse_trx_header.
     if p1 > total_size || p2 > total_size || p3 > total_size { return .None }
-    if total_size <= 32u64 { return .None }
-    if version != 1u64 && version != 2u64 { return .None }
+    if total_size <= 32 { return .None }
+    if version != 1 && version != 2 { return .None }
 
-    let partitions: u64 = 0
-    if p1 != 0u64 { partitions = partitions + 1u64 }
-    if p2 != 0u64 { partitions = partitions + 1u64 }
-    if p3 != 0u64 { partitions = partitions + 1u64 }
-    if version == 2u64 && p4 != 0u64 { partitions = partitions + 1u64 }
+    let partitions = 0u64
+    if p1 != 0 { partitions = partitions + 1 }
+    if p2 != 0 { partitions = partitions + 1 }
+    if p3 != 0 { partitions = partitions + 1 }
+    if version == 2 && p4 != 0 { partitions = partitions + 1 }
 
-    let header_size: u64 = if version == 2u64 { 32u64 } else { 28u64 }
+    let header_size: u64 = if version == 2 { 32 } else { 28 }
 
     // Extractor dry-run: data from offset 12 through total_size must fit and
     // match trx_crc32 (CRC32 complemented, as in Binwalk).
     if total_size > data.len() - off { return .None }
-    let crc_value: u64 = crc32_input(input, off + 12u64, total_size - 12u64) ^ 0xFFFFFFFFu64
+    let crc_value = crc32_input(input, off + 12, total_size - 12) ^ 0xFFFFFFFF
     if crc_value != checksum { return .None }
 
-    let desc: str = "TRX firmware image, version ${version}, partition count: ${partitions}, header size: ${header_size} bytes, total size: ${total_size} bytes"
     .Some(Hit {
         name: "trx",
         offset: off,
         size: total_size,
-        description: desc,
+        description: "TRX firmware image, version ${version}, partition count: ${partitions}, header size: ${header_size} bytes, total size: ${total_size} bytes",
         confidence: CONF_HIGH,
     })
 }

@@ -21,7 +21,7 @@ pub fn sig_xz_parse(input: std.ReadMap, off: u64) -> Option<Hit> { sig_xz_hit(in
 pub fn sig_xz_hit(input: std.ReadMap, off: u64, first: XzFirst) -> Option<Hit> {
     let data = input.view_of()
     if !xz_header_ok(data, off) { return .None }
-    let size: u64 = 0
+    let size = 0u64
     let damaged = false
     while !damaged && xz_header_ok(data, off + size) {
         let known = if size == 0 { first } else { XzFirst.Unknown }
@@ -33,7 +33,10 @@ pub fn sig_xz_hit(input: std.ReadMap, off: u64, first: XzFirst) -> Option<Hit> {
                 if ok { .Some(consumed) } else { .None }
             }
         }
-        match stream { .Some(n) => { size = size + n }, .None => { damaged = true } }
+        match stream {
+            .Some(n) => { size = size + n }
+            .None => { damaged = true }
+        }
     }
     let state = if damaged { ", valid header with malformed data stream" } else { "" }
     let total = if size > 0 { ", total size: ${size} bytes" } else { "" }
