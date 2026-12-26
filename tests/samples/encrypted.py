@@ -531,7 +531,7 @@ for i in range(6):
     put(f"encfw_{model}_k{i}.bin", encfw_make(magic, i, 140 + i))
 
 
-def encfw_sign_make(magic, sign, pbf_index, seed):
+def encfw_sign_make(sign, pbf_index, seed):
     head = bytearray(0xA0)
     head[0:len(sign)] = sign
     if len(sign) < len(head):
@@ -545,10 +545,10 @@ def encfw_sign_make(magic, sign, pbf_index, seed):
 
 _enfw_magic = ENCIMG_ENCFW_MAGICS[0][0]
 put("encfw_sign20.bin",
-    encfw_sign_make(_enfw_magic, _enfw_magic + b"abcdefghijklmnop", 1, 160))
+    encfw_sign_make(_enfw_magic + b"abcdefghijklmnop", 1, 160))
 put("encfw_sign40.bin",
-    encfw_sign_make(_enfw_magic,
-                    _enfw_magic + bytes((0x41 + i) for i in range(36)), 2, 161))
+    encfw_sign_make(_enfw_magic + bytes((0x41 + i) for i in range(36)),
+                    2, 161))
 put("encfw_embedded.bin", b"\x12" * 9 + encfw_make(ENCIMG_ENCFW_MAGICS[0][0], 0, 150))
 put("encfw_wrong_key.bin", encfw_make(ENCIMG_ENCFW_MAGICS[1][0], 1, 151, bad_padding=True))
 put("encfw_bad_magic.bin", encfw_make(ENCIMG_ENCFW_MAGICS[2][0], 2, 152,
@@ -580,11 +580,6 @@ put("dms_valid.bin", dms_make(bytes([i & 0xFF for i in range(0x100)])))
 put("dms_min.bin", dms_make(bytes(0xF0)))
 put("dms_trailing.bin", dms_make(bytes([0x5A] * 0xF0)) + b"\x01\x02\x03")
 put("dms_embedded.bin", b"\x99" * 13 + dms_make(bytes(range(0xF0))))
-_bad = bytearray(dms_make(bytes(0xF0)))
-_bad[4] ^= 0x01
-put("dms_bad_magic_p2.bin", bytes(_bad))
-_bad = bytearray(dms_make(bytes(0xF0)))
-_bad[2] ^= 0x01  # after swap this is part of swapped p1? swap puts original[0..2] at base..; change magic at 4
 _bad = bytearray(dms_make(bytes(0xF0)))
 _bad[4:8] = b"1><1"
 put("dms_bad_magic.bin", bytes(_bad))

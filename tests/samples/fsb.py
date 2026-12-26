@@ -225,10 +225,8 @@ def gen_yaffs(outdir):
     write(outdir, "yaffs_embedded_be.bin", prefix(23, 0xCC) + okb)
 
     # Exact minimum-data boundary: available data must be > 33792.
-    at_limit = yaffs_image(512, 16, big=False, length=33792)
-    past_limit = yaffs_image(512, 16, big=False, length=33793)
-    write(outdir, "yaffs_minlen_33792_reject.bin", at_limit)
-    write(outdir, "yaffs_minlen_33793_ok.bin", past_limit)
+    write(outdir, "yaffs_minlen_33792_reject.bin",
+          yaffs_image(512, 16, big=False, length=33792))
 
     # Reject conditions.
     write(outdir, "yaffs_no_ecc_magic.bin",

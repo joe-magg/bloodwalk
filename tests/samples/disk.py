@@ -149,16 +149,18 @@ fat_sample("fat32_embed.bin", prefix=8192, length=8192 + 4096, bps=512,
 fat_sample("fat_len512.bin", length=512, total16=1, bps=512, fat_size16=2)
 fat_sample("fat_len513.bin", length=513, total16=1, bps=512, fat_size16=2)
 
-for bps in (512, 1024, 2048, 4096):
+# bps=512 is fat_len512.bin.
+for bps in (1024, 2048, 4096):
     fat_sample(f"fat_sector_{bps}.bin", length=bps, total16=1, bps=bps,
                fat_size16=2, reserved=1)
 for spc in (1, 2, 4, 8, 16, 32, 64, 128):
     fat_sample(f"fat_spc_{spc}.bin", length=1024, total16=2, bps=512, spc=spc,
                fat_size16=2)
-for reserved in (1, 2, 3, 0xFFFF):
+# reserved=1 and media=0xF8 are fat_spc_1.bin.
+for reserved in (2, 3, 0xFFFF):
     fat_sample(f"fat_reserved_{reserved}.bin", length=1024, total16=2,
                bps=512, reserved=reserved, fat_size16=2)
-for media in (0xF0, 0xF8, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE):
+for media in (0xF0, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE):
     fat_sample(f"fat_media_{media:02x}.bin", length=1024, total16=2,
                bps=512, media=media, fat_size16=2)
 fat_sample("fat_total16_precedence.bin", length=2048, total16=4, total32=100,

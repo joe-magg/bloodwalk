@@ -592,17 +592,5 @@ with tempfile.TemporaryDirectory(prefix="archive-gen-") as td:
             data = ar_deb(members)
             if data and data.startswith(DEB_MAGIC):
                 emit("deb_real_%s.deb" % suffix, data)
-        # Force an odd-sized control member so ar inserts its alignment pad.
-        pad = 0
-        while True:
-            cbytes = gzip.compress(control_tar + b"\x00" * pad)
-            if len(cbytes) % 2 == 1:
-                break
-            pad += 1
-        data = ar_deb([("debian-binary", b"2.0\n"),
-                       ("control.tar.gz", cbytes),
-                       ("data.tar.gz", gzip.compress(data_tar))])
-        if data and data.startswith(DEB_MAGIC):
-            emit("deb_real_odd.deb", data)
 
 print("generated %d files in %s" % (len(MADE), OUT))

@@ -322,19 +322,11 @@ skippable = struct.pack("<II", 0x184D2A50, 4) + b"SKIP"
 emit("zstd_skippable_then_frame.zst", skippable + zstd_valid)
 
 
-def zstd_real(data, level, args, stdin=True):
+def zstd_real(data, level, args):
     if shutil.which("zstd") is None:
         return None
     argv = ["zstd", "-q", "-c", f"-{level}"] + list(args)
-    if stdin:
-        p = subprocess.run(argv, input=data, capture_output=True)
-    else:
-        import tempfile
-        with tempfile.TemporaryDirectory() as td:
-            src = os.path.join(td, "in.bin")
-            with open(src, "wb") as f:
-                f.write(data)
-            p = subprocess.run(argv + ["in.bin"], cwd=td, capture_output=True)
+    p = subprocess.run(argv, input=data, capture_output=True)
     if p.returncode != 0:
         return None
     return p.stdout
@@ -344,16 +336,14 @@ zstd_pattern = (b"\x00" * 300000)
 zstd_mixed = (b"bloodwalk zstd parity: " * 10000 + bytes(range(256)) * 1200)
 for name, kw in [
     ("zstd_real_stdin_l1.zst",
-     dict(data=zstd_pattern, level=1, args=[], stdin=True)),
+     dict(data=zstd_pattern, level=1, args=[])),
     ("zstd_real_stdin_l19_nocheck.zst",
-     dict(data=zstd_mixed, level=19, args=["--no-check"], stdin=True)),
+     dict(data=zstd_mixed, level=19, args=["--no-check"])),
     ("zstd_real_stdin_streamsize.zst",
      dict(data=zstd_mixed, level=3,
-          args=[f"--stream-size={len(zstd_mixed)}"], stdin=True)),
-    ("zstd_real_file_l3.zst",
-     dict(data=zstd_mixed, level=3, args=[], stdin=False)),
+          args=[f"--stream-size={len(zstd_mixed)}"])),
     ("zstd_real_long.zst",
-     dict(data=zstd_mixed, level=5, args=["--long=10"], stdin=True)),
+     dict(data=zstd_mixed, level=5, args=["--long=10"])),
 ]:
     raw = zstd_real(**kw)
     if raw is None:

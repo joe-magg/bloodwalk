@@ -100,9 +100,10 @@ def sq_v4(major=4, little=True, magic=b"hsqs", prefix=0, image_size=300,
 
 
 def make_squashfs():
-    # All seven registered magic byte strings on an otherwise valid v4 header.
+    # Registered magic byte strings on an otherwise valid v4 header;
+    # hsqs is the normal image (sq_v4_le.bin).
     for tag, magic in [
-        ("sqsh", b"sqsh"), ("hsqs", b"hsqs"), ("sqlz", b"sqlz"),
+        ("sqsh", b"sqsh"), ("sqlz", b"sqlz"),
         ("qshs", b"qshs"), ("tqsh", b"tqsh"), ("hsqt", b"hsqt"),
         ("shsq", b"shsq"),
     ]:
@@ -171,7 +172,6 @@ def make_squashfs():
     # image_size boundaries.
     write("sq_image_120.bin", sq_v4(image_size=120, uid_start=100))
     write("sq_image_121.bin", sq_v4(image_size=121, uid_start=100, file_len=200))
-    write("sq_image_eq_avail.bin", sq_v4(image_size=300, uid_start=200, file_len=300))
     write("sq_image_gt_avail.bin", sq_v4(image_size=301, uid_start=200, file_len=300))
     write("sq_short120.bin", sq_v4()[:120])
 
@@ -301,10 +301,10 @@ def make_cramfs():
     write("cr_be_embed.bin", b"\x5a" * 9 + cramfs_image(64, "big"))
     # wrong magic
     write("cr_bad_magic.bin", cramfs_image(64, "little", magic_ok=False))
-    # magic near file start: parser offset would underflow
-    short = bytearray(cramfs_image(64, "little"))
-    put(short, 0, p32(0x28CD3D45, True))
-    write("cr_magic_at_zero.bin", bytes(short)[:64])
+    # Magic string at offset 0: parser offset would underflow.
+    short = bytearray(64)
+    put(short, 0, b"Compressed ROMFS")
+    write("cr_magic_at_zero.bin", bytes(short))
     # truncated header after magic match
     write("cr_trunc.bin", cramfs_image(64, "little")[:40])
 

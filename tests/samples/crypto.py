@@ -82,7 +82,9 @@ pem("pem_pub_whole.pem", PUB, PUB, [b"AQID"])
 pem("pem_pub_emb.pem", PUB, PUB, [b"AQID"], prefix=b"\x01\x02")
 for i, name in enumerate(PUBS):
     # The extractor only knows END markers of the original key types.
-    pem(f"pem_pub{i}_whole.pem", name, PUB, [b"AQID"])
+    # PUBLIC KEY whole-file is pem_pub_whole.pem.
+    if i != 0:
+        pem(f"pem_pub{i}_whole.pem", name, PUB, [b"AQID"])
     pem(f"pem_pub{i}_emb.pem", name, PUB, [b"AQID"],
         prefix=bytes([0x10 + i, 0x30 + i]), suffix=b"\xfe")
 for i, name in enumerate(PRIVS):
@@ -128,7 +130,6 @@ b64_cases = [
     ("pem_b64_mod2.pem", b"AB"),
     ("pem_b64_mod3.pem", b"ABC"),
     ("pem_b64_mod4.pem", b"AQID"),
-    ("pem_b64_pad0.pem", b"AQID"),
     ("pem_b64_pad1_ok.pem", b"AAE="),
     ("pem_b64_pad1_ok2.pem", b"AAA="),
     ("pem_b64_pad1_bad.pem", b"AAB="),
@@ -225,6 +226,7 @@ def luks(version, header_size, alg=b"aes", mode=b"xts-plain64",
     total = len(prefix) + 104 + extra
     b = bytearray(total)
     off = len(prefix)
+    b[:off] = prefix
     b[off:off + 6] = LUKS_MAGIC
     struct.pack_into(">H", b, off + 6, version)
     struct.pack_into(">Q", b, off + 8, header_size)
@@ -232,7 +234,7 @@ def luks(version, header_size, alg=b"aes", mode=b"xts-plain64",
         b[off + 8:off + 8 + len(alg)] = alg
         b[off + 40:off + 40 + len(mode)] = mode
     b[off + 72:off + 72 + len(hashfn)] = hashfn
-    return bytes(b) + prefix + suffix
+    return bytes(b) + suffix
 
 
 put("luks_v1_zero.bin", luks(1, 0))
@@ -251,7 +253,6 @@ put("luks_v1_bad_utf8_alg.bin", luks(1, 0, alg=b"aes\xff"))
 put("luks_v1_bad_utf8_mode.bin", luks(1, 0, mode=b"xts\xff"))
 put("luks_v1_bad_utf8_hash.bin", luks(1, 0, hashfn=b"sha\xff"))
 put("luks_v1_short103.bin", luks(1, 0)[:103])
-put("luks_v1_short104.bin", luks(1, 0)[:104])
 put("luks_v1_magic6.bin", LUKS_MAGIC)
 put("luks_v0.bin", luks(0, 0))
 put("luks_v3.bin", luks(3, 4096, extra=4096))

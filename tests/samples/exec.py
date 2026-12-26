@@ -17,8 +17,9 @@ def put(name, data):
 
 
 # ------------------------------------------------------------------- ELF
-ELF_OSABI = list(range(0, 19)) + [97, 102, 202, 255]
-ELF_TYPES = [0, 1, 2, 3, 4]
+# OS ABI 3 and type 2 are elf64_le.bin.
+ELF_OSABI = list(range(0, 3)) + list(range(4, 19)) + [97, 102, 202, 255]
+ELF_TYPES = [0, 1, 3, 4]
 ELF_MACHINES = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 17, 18, 19, 20, 21, 22, 23,
     24, 25, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51,
@@ -33,7 +34,7 @@ ELF_MACHINES = [
     214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 224, 243, 244, 245,
     246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259,
 ]
-assert len(ELF_OSABI) == 23 and len(ELF_MACHINES) == 190
+assert len(ELF_OSABI) == 22 and len(ELF_MACHINES) == 190
 
 
 def elf_header(cls=2, endian=1, osabi=3, ty=2, machine=62,

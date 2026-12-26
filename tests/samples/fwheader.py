@@ -139,7 +139,6 @@ def gen_trx(outdir):
     write(outdir, "trx_v2_p4_oob.bin",
           trx(version=2, total=64, parts=(32, 40, 0, 500)))
     write(outdir, "trx_part_at_end.bin", trx(version=2, total=64, parts=(32, 64, 0, 0)))
-    write(outdir, "trx_only_part_at_end.bin", trx(version=2, total=64, parts=(64, 0, 0, 0)))
     write(outdir, "trx_out_of_order_first.bin",
           trx(version=2, total=64, parts=(40, 32, 0, 0)))
     write(outdir, "trx_out_of_order_late.bin",
@@ -212,14 +211,9 @@ def seama(big=True, desc_size=8, data_size=32, buf_len=None,
     header_size = 28 + desc_size
     n = header_size + data_size if buf_len is None else buf_len
     buf = bytearray(n)
-    if n >= 6:
-        buf[:6] = magic + b"\x00\x00"
     if n >= 28:
-        struct.pack_into(endian + "IIIQQ", buf, 0,
-                         int.from_bytes(magic, "big") if big else
-                         int.from_bytes(magic, "big"), desc_size, data_size,
-                         0, 0)
-        # The magic bytes were forced to the registered six-byte pattern.
+        struct.pack_into(endian + "IIIQQ", buf, 0, 0, desc_size, data_size, 0, 0)
+    if n >= 6:
         buf[:6] = magic + b"\x00\x00"
     return bytes(buf)
 

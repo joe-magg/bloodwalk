@@ -194,18 +194,11 @@ def binhdr_header(
 
 # -------------------------------------------------------------------- rtk
 
-def rtk(image_size, header_field=28, payload=8, fields=None):
+def rtk(image_size, header_field=28, payload=8):
     b = bytearray(32 + payload)
     b[0:4] = b"RTK0"
     struct.pack_into("<I", b, 4, image_size)
-    if fields is None:
-        fields = (0, 0)
-    struct.pack_into("<I", b, 8, fields[0])
-    struct.pack_into("<I", b, 12, 0)
     struct.pack_into("<I", b, 16, header_field)
-    struct.pack_into("<I", b, 20, 0)
-    struct.pack_into("<I", b, 24, 0)
-    struct.pack_into("<I", b, 28, 0)
     return bytes(b)
 
 

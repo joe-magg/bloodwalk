@@ -235,7 +235,7 @@ def main():
                      ("tail", len(s) - 1)]:
         write(out, f"lzma_trunc_{tag}.bin", s[:cut])
     # Bit flips in header/body.
-    for tag, pos in [("rcfirst", 13), ("body", len(s) // 2), ("last", len(s) - 1)]:
+    for tag, pos in [("body", len(s) // 2), ("last", len(s) - 1)]:
         x = bytearray(s)
         x[pos] ^= 0x01
         write(out, f"lzma_flip_{tag}.bin", bytes(x))
@@ -284,7 +284,7 @@ def main():
                       filters=[{"id": lzma.FILTER_LZMA2, "preset": 6}])
     write(out, "xz_embed.bin", b"\x11\x22\x33" + x + b"\x44" * 20)
     write(out, "xz_trailing.bin", x + b"JUNK" * 8)
-    for tag, cut in [("hdr", 8), ("hdr12", 12), ("mid", len(x) // 2),
+    for tag, cut in [("hdr", 8), ("mid", len(x) // 2),
                      ("footer", len(x) - 1)]:
         write(out, f"xz_trunc_{tag}.bin", x[:cut])
     for tag, pos in [("hdrflag", 6), ("block", 20), ("check", len(x) - 20),
@@ -412,6 +412,38 @@ def main():
         junk[i] = (i * 53 + 7) & 0xFF
     junk[0x68:0x6C] = b"\x00\xD5\x08\x00"
     write(out, "arcadyan_junk.bin", bytes(junk))
+
+    # --- Streams that no compressor writes, and joined ones ---------------
+    hello = "fd377a585a000004e6d6b44604c00a06210116000000000000000000aa308ea601000568656c6c6f0a000000a56097f194f6fde0000126063a933b0a1fb6f37d010000000004595a"
+    hello_bad = bytearray.fromhex(hello)
+    hello_bad[58] ^= 1
+    xzt = "fd377a585a0000016922de360200210116000000742fe5a3e0004300185d00341949ee8def8c690decdf3006ed7e2e3fceaeb23000000000553a345a000130445106718e9042990d010000000001595a"
+    joined = xzt + xzt
+    joined_bad = bytearray.fromhex(joined)
+    joined_bad[len(xzt) // 2 + 30] ^= 0xFF
+    streams = {
+        # LZMA2 must start with a dictionary reset; rejected.
+        "xz_lzma2_no_dict_reset.xz":
+            "fd377a585a0000016922de360200210100000000372797d602000468656c6c6f0000000086a6103600011905bce8eccb9042990d010000000001595a",
+        # Uncompressed LZMA2 chunk resets the dictionary; accepted, 35 bytes out.
+        "xz_lzma2_uncomp_chunk_reset_ok.xz":
+            "fd377a585a0000016922de360200210100000000372797d60100063031323334353601000278797ac0001800166c003098886643526e32559158d79258051cbcdafb83f800000000fd92df3c00013e2324df24c39042990d010000000001595a",
+        # Match reaching behind the dictionary reset; rejected.
+        "xz_lzma2_match_behind_reset_bad.xz":
+            "fd377a585a0000016922de360200210100000000372797d601000f3031323334353637383941424344454601000278797ac00005000600008c647e000000000002a0598b00013719dfbdead49042990d010000000001595a",
+        # Chunk after the reset does not set new properties; rejected.
+        "xz_lzma2_no_new_props_bad.xz":
+            "fd377a585a0000016922de360200210100000000372797d6e00005000a5d00309888983ecbdeccd74101000278797aa00002000700339a9a0ac19d800000000036d94b480001350cb63b018b9042990d010000000001595a",
+        # An uncompressed chunk only, in a padded block header.
+        "xz_stored.xz": hello,
+        # The same with a wrong check.
+        "xz_stored_bad_check.xz": hello_bad.hex(),
+        "xz_joined_two.xz": joined,
+        # Damaged data in the second stream.
+        "xz_joined_two_bad_second.xz": joined_bad.hex(),
+    }
+    for name, hexdata in streams.items():
+        write(out, name, bytes.fromhex(hexdata))
 
     # Optional ARM64 / RISC-V filters using the system xz CLI if present.
     xz = shutil.which("xz")

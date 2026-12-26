@@ -279,5 +279,53 @@ def main():
     write(outdir, "compressd_bad_magic.bin", b"\x1f\x9d\x91payload")
     write(outdir, "compressd_two_bytes.bin", b"\x1f\x9d")
 
+    # ---- streams that no compressor writes ----
+    gz = "1f8b0800000000000003"
+    tr = "0000000000000000"
+    lone = "ede3b1000000608000b0e52f55811c230010"
+    stored_data = bytes(i % 251 for i in range(65535))
+    stored = (stored_block(stored_data, final=False)
+              + stored_block(b"", final=False)
+              + stored_block(stored_data, final=False)
+              + stored_block(stored_data, final=True))
+    damaged = bytearray(stored)
+    damaged[len(damaged) - 65535 - 2] = 1
+    streams = {
+        # Non-complete Huffman table that libbzip2 still decodes to the payload.
+        "bzip2_permissive_huffman.bz2":
+            "425a6838314159265359cb26ec090000035980001040000040020401002000221868100760c16177245385090cb26ec090",
+        # Randomised block; libbzip2 applies BZ2_rNums XOR masks before RLE1.
+        "bzip2_randomised_block.bz2":
+            "425a6833314159265359783ee1f8800000500040000001200021008283177245385090783ee1f8",
+        # Inverse BWT with several cycles; the walk starts where libbzip2's ends.
+        "bzip2_bwt_not_one_cycle.bz2":
+            "425a6838314159265359bef394268000018128000000a00008200031eaaaa7ffffeaaaaaaa7fffffff8dfffff016c4177245385090bef3942626",
+        # Randomised by hand: first byte to flip is the block's last.
+        "bzip2_randomised_last_byte.bz2":
+            "425a68373141592653593ddb5879800049c002fc0000000000c000393ffa9ea54ff6a33fff55555553ffffffff5553fdaaaaaaaa9ffe87fffbdfea94fdfa939fffea8a9ffffffe53efbfbefefbefefec2ee48a70a1207bb6b0f2",
+        # Lone distance code of 12 bits, on its own symbol path.
+        "gzip_lone_distance_onpath.gz": gz + lone + tr,
+        # Leaves the lone-distance path after bit 10; reads as symbol 0 (first way).
+        "gzip_lone_distance_offpath_a.gz":
+            gz + "ede3b1000000608000b0e52f55811c63000a" + tr,
+        # Leaves the lone-distance path after bit 10; reads as symbol 0 (second way).
+        "gzip_lone_distance_offpath_b.gz":
+            gz + "ede3b1000000608000b0e52f55811c630014" + tr,
+        # Lone distance code stream rejected by the decoder.
+        "gzip_lone_distance_reject.gz":
+            gz + "ede3b1000000608000b0e52f55811c630005" + tr,
+        # Four stored blocks across the end of a piece, valid.
+        "gzip_stored_blocks_valid.gz":
+            (bytes.fromhex(gz) + stored + bytes(8)).hex(),
+        # Four stored blocks with the last block's length complement damaged.
+        "gzip_stored_blocks_damaged.gz":
+            (bytes.fromhex(gz) + bytes(damaged) + bytes(8)).hex(),
+    }
+    # The end of the file in the middle of a stream, before and after its first output.
+    for cut in (10, 15, 16, 17):
+        streams[f"gzip_lone_distance_cut_{cut}.gz"] = gz + lone[:2 * cut]
+    for name, hexdata in streams.items():
+        write(outdir, name, bytes.fromhex(hexdata))
+
 if __name__ == "__main__":
     main()
