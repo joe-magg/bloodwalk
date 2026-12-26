@@ -65,9 +65,9 @@ def main():
         b"BM" + u32le(14) + b"\x00\x00\x00\x00" + u32le(14))
     put("bmp_reject_dib_short.bmp",
         b"BM" + u32le(17) + b"\x00\x00\x00\x00" + u32le(14) + b"\x28\x00\x00")
-    put("bmp_reject_dib_size_16.bmp", bmp_file(dib_size=16))
-    put("bmp_reject_dib_size_zero.bmp", bmp_file(dib_size=0))
-    put("bmp_reject_dib_size_max.bmp", bmp_file(dib_size=0xFFFFFFFF))
+    for size, tag in ((0, "zero"), (4, "4"), (16, "16"), (41, "41"),
+                      (0xFFFFFFFF, "max")):
+        put(f"bmp_reject_dib_size_{tag}.bmp", bmp_file(dib_size=size))
     put("bmp_reject_size_zero.bmp", bmp_file(dib_size=40, declared=0))
     put("bmp_reject_size_past_eof.bmp",
         bmp_file(dib_size=40, declared=14 + 40 + 4 + 1))

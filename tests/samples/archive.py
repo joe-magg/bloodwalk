@@ -100,6 +100,7 @@ emit("zip_flags_data_desc.zip", zip_make(flags=0x0008), embed=False)
 emit("zip_comp7.bin", zip_make(comp=7), embed=False)
 emit("zip_comp20.bin", zip_make(comp=20), embed=False)
 emit("zip_comp98.zip", zip_make(comp=98), embed=False)
+emit("zip_comp21.bin", zip_make(comp=21), embed=False)
 emit("zip_short_local.bin", zip_local()[:29], embed=False)
 # Files with names that are not UTF-8, or in such directories, count as extracted
 # but are then reported as unreadable.
@@ -207,6 +208,10 @@ emit("tar_size_edges.tar",
 emit("tar_base256_size.tar",
      tar_entry(name=b"large", size_field=b"\x80" + b"\x00" * 10)
      + b"\x00" * 512 + END)
+_big_tar = os.path.join(OUT, "tar_f32_large.tar")
+with open(_big_tar, "wb") as _f:
+    _f.write(tar_header(name=b"big.bin", size=0o100000001))
+    _f.truncate(16777728)
 emit("tar_checksum_garbage_tail.tar",
      tar_entry(payload=b"AB", checksum="garbage_tail") + END)
 emit("tar_checksum_eight_digits.tar",
@@ -273,6 +278,8 @@ emit("cpio_trailer_only.bin", cpio_entry(b"070701", b"TRAILER!!!", b""),
      embed=False)
 emit("cpio_no_trailer.bin", cpio_entry(b"070701", b"file.txt", b"data"),
      embed=False)
+emit("cpio_trailer_unpadded.cpio",
+     cpio_archive(b"070701", [(b"file.txt", b"")])[:-1], embed=False)
 emit("cpio_bad_magic_second.bin",
      cpio_entry(b"070701", b"file.txt", b"")
      + cpio_entry(b"070703", b"TRAILER!!!", b""), embed=False)
@@ -282,6 +289,15 @@ emit("cpio_bad_hex_size.bin",
 emit("cpio_bad_hex_name.bin",
      cpio_entry(b"070701", b"file.txt", b"",
                 name_field=b"0000000g"), embed=False)
+_hex16 = b"0123456789abcdef"
+emit("cpio_hex_size_G.bin",
+     cpio_entry(b"070701", b"file.txt", _hex16,
+                size_field=b"0000000G")
+     + cpio_entry(b"070701", b"TRAILER!!!", b""), embed=False)
+emit("cpio_hex_size_g.bin",
+     cpio_entry(b"070701", b"file.txt", _hex16,
+                size_field=b"0000000g")
+     + cpio_entry(b"070701", b"TRAILER!!!", b""), embed=False)
 emit("cpio_zero_name.bin",
      cpio_entry(b"070701", b"file.txt", b"",
                 name_field=b"00000000"), embed=False)

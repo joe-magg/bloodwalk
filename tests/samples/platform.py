@@ -238,6 +238,12 @@ def main():
           uefi_volume(base=0, volume_size=160, header_size=200))
     write(out, "uefi_pi/reject_volume_beyond_eof.bin",
           uefi_volume(base=8, volume_size=160, actual_len=100))
+    write(out, "uefi_pi/reject_volume_huge_ce.bin",
+          uefi_volume(base=100, volume_size=0xFFFFFFFFFFFFFFCE,
+                      header_size=72, actual_len=100))
+    write(out, "uefi_pi/reject_volume_huge_8000.bin",
+          uefi_volume(base=100, volume_size=0x8000000000000000,
+                      header_size=72, actual_len=100))
     write(out, "uefi_pi/reject_magic_too_early.bin",
           uefi_volume(base=0, volume_size=160, magic_at=20))
     write(out, "uefi_pi/reject_magic_at_39.bin",
@@ -276,6 +282,12 @@ def main():
     with open(pch_path, "wb") as f:
         f.write(pch)
         f.truncate(pch_size)
+    for name, hdr in [("valid_embedded.bin", pchrom_header(base=0x100)),
+                      ("valid_nc1.bin", pchrom_header(nc=1))]:
+        pch_path = os.path.join(out, "pchrom", name)
+        with open(pch_path, "wb") as f:
+            f.write(bytes(hdr))
+            f.truncate(len(hdr) - 8 + 0x1000000)
     write(out, "pchrom/reject_fcba.bin", bytes(pchrom_header(fcba=4)))
     write(out, "pchrom/reject_nc.bin", bytes(pchrom_header(nc=2)))
     write(out, "pchrom/reject_frba.bin", bytes(pchrom_header(frba=5)))
@@ -284,6 +296,11 @@ def main():
     early[12] = 3
     early[14:16] = struct.pack("<H", 4)
     write(out, "pchrom/reject_magic_too_early.bin", bytes(early))
+    at15 = bytearray(prefix(64))
+    at15[15:19] = bytes([0x5A, 0xA5, 0xF0, 0x0F])
+    at15[19] = 3
+    at15[21:23] = struct.pack("<H", 4)
+    write(out, "pchrom/reject_magic_at_15.bin", bytes(at15))
     write(out, "pchrom/reject_truncated_header.bin",
           bytes(pchrom_header())[:16 + 7])
 
@@ -437,6 +454,10 @@ def main():
     write(out, "dtb/tree_unknown_token.bin", bytes(ub))
     short_total = fdt_tree(basic, total_size=52)
     write(out, "dtb/tree_total_short.bin", short_total)
+    write(out, "dtb/tree_prop_past_total.bin",
+          fdt_tree([("begin", ""), ("prop", "p", b"ABCDE"), ("end",),
+                    ("eof",)], total_size=72))
+    write(out, "dtb/tree_strings_at_eof.bin", fdt_tree([("eof",)]))
     deep_bad = [("begin", "")]
     for i in range(1200):
         deep_bad.append(("begin", "n"))
@@ -613,6 +634,8 @@ def main():
           SREC_MAGIC + b"\nS9030000FC")
     write(out, "srec/reject_cr_only.bin",
           SREC_MAGIC + b"\nS9030000FC\rX")
+    write(out, "srec/reject_cr_at_eof.bin",
+          SREC_MAGIC + b"\nS9030000FC\r")
     write(out, "srec/reject_cr_before_later_footer.bin",
           SREC_MAGIC + b"\nS9\rX\nS9030000FC\n")
     write(out, "srec/reject_no_footer.bin",

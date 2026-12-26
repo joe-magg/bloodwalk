@@ -265,6 +265,15 @@ put("mh01_bad_padding.bin", mh01_make(MH01_KEYS[0][0], 32, bad_padding=True))
 put("mh01_wrong_key.bin", mh01_make(MH01_KEYS[0][0], 33, unknown_key=True))
 put("mh01_truncated.bin", mh01_make(MH01_KEYS[0][0], 34)[:50])
 put("mh01_short.bin", b"MH01" + bytes(20))
+_bad = bytearray(mh01_make(MH01_KEYS[0][0], 35))
+_bad[32] = 0xFF
+put("mh01_bad_iv_utf8.bin", bytes(_bad))
+_bad = bytearray(mh01_make(MH01_KEYS[0][0], 36))
+struct.pack_into("<I", _bad, 20, 0xFFFFFFFF)
+put("mh01_huge_iv.bin", bytes(_bad))
+_bad = bytearray(mh01_make(MH01_KEYS[0][0], 37))
+struct.pack_into("<II", _bad, 4, 0xFFFFFFFF, 0xFFFFFFFF)
+put("mh01_max_fields.bin", bytes(_bad))
 
 
 # ------------------------------------------------------------------ dlink_tlv
@@ -323,6 +332,14 @@ put("dlink_tlv_bad_padding.bin", dlink_tlv_make(b"DIR-822", b"DIR822B1", 47, bad
 put("dlink_tlv_wrong_key.bin", dlink_tlv_make(b"DIR-822", b"DIR822B1", 48, wrong_key=True))
 put("dlink_tlv_truncated.bin", drop_salted(dlink_tlv_make(b"DIR-822", b"DIR822B1", 49, truncate=1)))
 put("dlink_tlv_short_hdr.bin", b"\x64\x80\x19\x40" + bytes(60))
+_h = bytearray(0x74)
+_h[0:4] = b"\x64\x80\x19\x40"
+_h[4] = 0x4D
+_h[0x24] = 0x42
+struct.pack_into("<II", _h, 0x6C, 1, 0)
+put("dlink_tlv_zero_data.bin", bytes(_h))
+struct.pack_into("<II", _h, 0x6C, 1, 0xFFFFFFFF)
+put("dlink_tlv_data_size_max.bin", bytes(_h))
 
 
 # ------------------------------------------------------------------ dlke
@@ -390,6 +407,10 @@ _sig = b"SIGNATURE"
 _h1 = jboot_arm(b"DLK6E8202001", len(_sig))
 _h2 = jboot_arm(b"DLKPAYLOAD01", 0)
 put("dlke_zero_data.bin", _h1 + _sig + _h2)
+put("dlke_both_zero.bin",
+    jboot_arm(b"DLK6E8202001", 0) + jboot_arm(b"DLKPAYLOAD01", 0))
+put("dlke_size_max.bin",
+    jboot_arm(b"DLK6E8202001", 0xFFFFFFFF) + bytes(80))
 _key = MH01_KEYS[0][0].encode()
 _chunks = b""
 for _ci, _pt in enumerate((b"ABC", b"")):
@@ -428,6 +449,9 @@ put("shrs_bad_len.bin", shrs_make(b"\x27\x05\x19\x56" + b"odd length", 105, data
 put("shrs_zero_size.bin", shrs_make(b"\x27\x05\x19\x56" + b"zero size", 106, data_size=0))
 put("shrs_truncated.bin", shrs_make(b"\x27\x05\x19\x56" + b"truncated payload", 107, truncate=5))
 put("shrs_short.bin", b"SHRS" + bytes(20))
+put("shrs_size_max.bin",
+    shrs_make(b"\x27\x05\x19\x56" + b"size max", 108,
+              data_size=0xFFFFFFFF))
 
 
 # ------------------------------------------------------------------ encrpted_img
@@ -490,6 +514,9 @@ put("dkbs_bad_utf8.bin", dkbs_make(127, 16, "big", bad_utf8=True))
 put("dkbs_truncated_data.bin", dkbs_make(128, 32, "big", data_size=31))
 put("dkbs_truncated_header.bin", dkbs_make(129, 16, "big", header_len=0x60))
 put("dkbs_magic_at_zero.bin", b"_dkbs_" + bytes(200))
+put("dkbs_magic_at_6.bin", b"\xAA" * 6 + b"_dkbs_" + bytes(200))
+put("dkbs_size_max_little.bin",
+    dkbs_make(131, 0xFFFFFFFF, "little", data_size=1))
 
 
 # ------------------------------------------------------------------ encfw
@@ -583,8 +610,11 @@ put("dms_embedded.bin", b"\x99" * 13 + dms_make(bytes(range(0xF0))))
 _bad = bytearray(dms_make(bytes(0xF0)))
 _bad[4:8] = b"1><1"
 put("dms_bad_magic.bin", bytes(_bad))
+put("dms_bad_p1.bin", dms_make(bytes(0xF0), magic_p1=0x4D46))
+put("dms_size_max.bin", dms_make(bytes(0xF0), image_size=0xFFFFFFFF))
 put("dms_short.bin", dms_make(bytes(0xF0))[:255])
 put("dms_magic_only.bin", b"0><1")
+put("dms_magic_at_3.bin", b"\xAA" * 3 + b"0><1" + bytes(252))
 
 
 # ------------------------------------------------------------------ openssl

@@ -164,6 +164,10 @@ emit("qcow_v2_aes.bin", qcow_v2(bits=16, enc=1, level1=0x20000,
                                 refcount=0x30000, snapshot=0x40000), embed=False)
 emit("qcow_v2_none.bin", qcow_v2(bits=12, enc=0, level1=0x1000,
                                  refcount=0, snapshot=0), embed=False)
+emit("qcow_v2_high_offsets.bin",
+     qcow_v2(bits=9, enc=0, level1=0xFFFFFFFFFFFFFE00,
+             refcount=0xFFFFFFFFFFFFFE00, snapshot=0xFFFFFFFFFFFFFE00),
+     embed=False)
 emit("qcow_v3_luks.bin", qcow_v3(bits=12, enc=2, level1=0x1000,
                                  refcount=0x2000, snapshot=0x3000,
                                  storage=0xFFFFFFFFFFFFFF00), embed=False)

@@ -265,6 +265,9 @@ def main():
     bad_eof = bytearray(bz)
     bad_eof[-2] ^= 1
     write(outdir, "bzip2_bad_eof.bz2", bytes(bad_eof))
+    bad_eos = bytearray(bz)
+    bad_eos[-10] ^= 1
+    write(outdir, "bzip2_bad_eos.bz2", bytes(bad_eos))
     fake, _ = bzip2_with_fake_start()
     write(outdir, "bzip2_fake_block_start.bz2", fake)
     many = bz2.compress(random.Random(2).randbytes(200000) + b"some text, " * 9000, 1)

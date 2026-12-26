@@ -75,6 +75,8 @@ def gen_uimage(outdir):
     write(outdir, "uimage_unknown_cpu.bin", uimage(cpu=9))
     write(outdir, "uimage_unknown_image.bin", uimage(image=45))
     write(outdir, "uimage_unknown_comp.bin", uimage(comp=7))
+    write(outdir, "uimage_arm_gzip.bin",
+          uimage(cpu=2, comp=1, load=0xDEADBEEF, entry=0x1A2B3C4D))
     write(outdir, "uimage_short_header.bin", ok[:63])
     write(outdir, "uimage_truncated_data.bin", ok[:-1])
     write(outdir, "uimage_bad_magic.bin", b"OKLJ" + ok[4:])

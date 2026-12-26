@@ -156,6 +156,8 @@ def make_squashfs():
 
     # Compression names: unknown (0) plus rejected ids.
     write("sq_comp_unknown.bin", sq_v4(compression=0))
+    for cid in range(2, 7):
+        write(f"sq_comp_{cid}.bin", sq_v4(compression=cid))
     write("sq_comp_bad7.bin", sq_v4(compression=7))
     write("sq_comp_bad65535.bin", sq_v4(compression=65535))
 
@@ -179,6 +181,8 @@ def make_squashfs():
     write("sq_uid_start_56.bin", sq_v4(uid_start=56))
     write("sq_uid_start_57.bin", sq_v4(uid_start=57, uid_entry=0))
     write("sq_uid_start_past_eof.bin", sq_v4(uid_start=290, uid_entry=0, file_len=300))
+    write("sq_uid_start_300.bin",
+          sq_v4(uid_start=300, uid_entry=0, image_size=300, file_len=300))
     write("sq_uid_entry_56.bin", sq_v4(uid_entry=56))
     write("sq_uid_entry_57.bin", sq_v4(uid_entry=57))
     write("sq_uid_entry_eq_size.bin", sq_v4(uid_entry=300))
@@ -199,6 +203,11 @@ def make_squashfs():
                                            uid_entry_width=4))
     write("sq_v3_uid_start_120.bin", sq_v4(major=3, uid_start=120, uid_entry=0,
                                            uid_entry_width=4))
+    v3 = bytearray(sq_v4(major=3, block_size=65536, block_log=16,
+                         uid_entry=0, uid_entry_width=4))
+    put(v3, 63, p64(1, True))
+    put(v3, 71, p64(2, True))
+    write("sq_v3_le_fields2_ignored.bin", bytes(v3))
 
     # Version rejections.
     v0 = bytearray(sq_v4())
@@ -305,6 +314,7 @@ def make_cramfs():
     short = bytearray(64)
     put(short, 0, b"Compressed ROMFS")
     write("cr_magic_at_zero.bin", bytes(short))
+    write("cr_magic_at_10.bin", b"\x5a" * 10 + b"Compressed ROMFS" + bytes(40))
     # truncated header after magic match
     write("cr_trunc.bin", cramfs_image(64, "little")[:40])
 
@@ -605,6 +615,10 @@ def make_ext():
     # remove/garble the normal magic so only the bogus early one exists
     put(off0, 1080, b"\x00" * 8)
     write("ext_magic_before_base.bin", bytes(off0))
+    x = bytearray(ext_build(length=2048))
+    put(x, 1080, b"\x00" * 8)
+    put(x, 1079, ext_magic_bytes(1, 1, 0))
+    write("ext_magic_at_1079.bin", bytes(x))
     # magic at 1080 but not enough 2048 bytes after image start
     full = ext_build(base=13, length=2048)
     write("ext_embed_short.bin", full[:-1])

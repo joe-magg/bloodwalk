@@ -53,6 +53,8 @@ put("linux_arm_zimage_bad_magic.bin",
     zimage(magic_bytes=b"\x18\x28\x6f\x02"))
 put("linux_arm_zimage_magic_too_early.bin",
     ZIMAGE_MAGICS[0] + zimage()[:32])
+put("linux_arm_zimage_magic_at_35.bin",
+    b"\xAA" * 35 + ZIMAGE_MAGICS[0] + bytes(32))
 put("linux_arm_zimage_truncated_magic.bin", zimage(truncate=39))
 
 

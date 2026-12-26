@@ -264,6 +264,7 @@ put("arm64_pe_bad.bin", arm64(0, 0, 4660, 0x40, pe=b"PF"))
 put("arm64_bad_magic.bin", arm64(0, 0, 4660, 0x40, magic=b"ARMx"))
 put("arm64_trunc60.bin", arm64(0, 0, 4660, 0x40, trunc_to=60))
 put("arm64_magic_at_zero.bin", ARM64_MAGIC)
+put("arm64_magic_at_47.bin", b"\xaa" * 47 + ARM64_MAGIC + bytes(40))
 
 
 # ------------------------------------------------------------------ eCos
@@ -337,6 +338,15 @@ put("vx_le_250_zero_value.bin",
 put("vx_be_250_bad_type.bin",
     vx_table(0, True, 250, 0x700, bad_type_idx=100))
 put("vx_bad_first_type.bin", vx_table(0, False, 250, 0x600))
+put("vx_le_260.bin", vx_table(0, False, 260, 0x900, mix_types=False))
+put("vx_le_251_bad_type_at_250.bin",
+    vx_table(0, False, 251, 0x500, bad_type_idx=250))
+put("vx_le_251_zero_name_at_250.bin",
+    vx_table(0, False, 251, 0x500, zero_name_idx=250))
+put("vx_magic_at_7.bin",
+    b"\xaa" * 7 + b"\x00\x05\x00\x00\x00\x00\x00\x00")
+put("vx_magic_at_0.bin",
+    b"\x00\x05\x00\x00\x00\x00\x00\x00" + b"\xaa" * 8)
 put("vx_magic_only_short.bin", b"\xaa" * 8 + b"\x00\x05\x00\x00\x00\x00\x00\x00")
 
 print(f"generated exec samples in {OUT}")

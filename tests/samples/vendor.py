@@ -264,6 +264,7 @@ def main():
     tl = tplink_header()
     files["tplink_off0.bin"] = tl
     files["tplink_off17.bin"] = pad(17, 0xAA) + tl
+    files["tplink_zero_hex.bin"] = tplink_header(load=0, entry=9)
     files["tplink_reserved1.bin"] = tplink_header(reserved=(1, 0, 0, 0))
     files["tplink_reserved2.bin"] = tplink_header(reserved=(0, 1, 0, 0))
     files["tplink_reserved3.bin"] = tplink_header(reserved=(0, 0, 1, 0))
@@ -280,6 +281,9 @@ def main():
     files["tplink_rtos_zero.bin"] = tplink_rtos_header(
         data_size=0, model=0, major=0, minor=0
     )
+    files["tplink_rtos_size_max.bin"] = tplink_rtos_header(
+        data_size=0xFFFFFFFF
+    )
 
     # JBOOT ARM header
     ja = jboot_arm_header()
@@ -295,6 +299,7 @@ def main():
     files["jboot_arm_header_id.bin"] = jboot_arm_header(header_id=0x4843)
     files["jboot_arm_version1.bin"] = jboot_arm_header(version=1)
     files["jboot_arm_version3.bin"] = jboot_arm_header(version=3)
+    files["jboot_arm_version4.bin"] = jboot_arm_header(version=4)
     files["jboot_arm_version5.bin"] = jboot_arm_header(version=5)
     files["jboot_arm_trunc79.bin"] = ja[:79]
     # Magic pattern below MAGIC_OFFSET (48): oracle and port must both reject.
@@ -382,6 +387,8 @@ def main():
     files["autel_bad_hsize31.bin"] = autel_header(1, header_size=31) + b"A"
     files["autel_bad_hsize33.bin"] = autel_header(1, header_size=33) + b"A"
     files["autel_bad_copyright.bin"] = autel_header(1, copyright=b"Copyright Autem") + b"A"
+    files["autel_bad_copyright_long.bin"] = autel_header(
+        1, copyright=b"Copyright AutelX") + b"A"
     files["autel_trunc_header31.bin"] = autel_header(1)[:31]
     files["autel_trunc_payload.bin"] = autel_header(300) + enc300[:100]
     files["autel_zero_payload.bin"] = autel_header(0)

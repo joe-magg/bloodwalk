@@ -158,6 +158,10 @@ def main():
     emit(out, "jpeg_no_length_markers.bin", jpeg_jfif(rest=no_length))
     emit(out, "jpeg_no_length_embedded.bin",
          b"\x66" * 4 + jpeg_jfif(rest=no_length) + b"z")
+    emit(out, "jpeg_marker_ff00.bin",
+         jpeg_jfif(rest=b"\xff\x00" + jpeg_marker(0xFE, b"x")))
+    emit(out, "jpeg_marker_ff01.bin",
+         jpeg_jfif(rest=b"\xff\x01" + jpeg_marker(0xFE, b"x")))
     # SOS scan data: 0xFF 0x00 and restart markers are skipped, not markers.
     scan = (b"\x11\x22\xff\x00\x33"
             + b"".join(b"\xff" + bytes([m]) for m in range(0xD0, 0xD8))
@@ -353,6 +357,9 @@ def main():
     bad_footer = pcapng_idb(1, False)
     bad_footer = bad_footer[:16] + u32le(24)
     emit(out, "pcapng_bad_footer.bin", sec_le + bad_footer)
+    bad_section = bytearray(pcapng_section(False))
+    struct.pack_into("<I", bad_section, 24, 24)
+    emit(out, "pcapng_bad_section_footer.bin", bytes(bad_section) + idb_le)
     emit(out, "pcapng_only_section.bin", sec_le)
     emit(out, "pcapng_bad_endian.bin",
          struct.pack("<II", 0x0A0D0D0A, 28) + struct.pack("<I", 0x11223344)

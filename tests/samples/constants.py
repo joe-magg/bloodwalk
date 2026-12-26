@@ -161,6 +161,7 @@ put("dxbc_shdr_emb.bin", b"\x01" * 7 + dxbc([b"SHDR", b"RDEF"]))
 put("dxbc_maxchunks_zero.bin",
     dxbc([b"SHDR"] * 32, total_size=32 + 4 * 32 + 4 * 32))
 put("dxbc_size0_zero.bin", dxbc([b"SHDR"], total_size=0))
+put("dxbc_size_max_zero.bin", dxbc([b"SHDR"], total_size=0xFFFFFFFF))
 put("dxbc_size_past_eof.bin", dxbc([b"SHDR"], total_size=0x10000))
 put("dxbc_bad_one.bin", dxbc([b"SHDR"], one=0))
 put("dxbc_toomany_chunks.bin", dxbc([b"SHDR"], chunk_count=33))
@@ -169,6 +170,9 @@ put("dxbc_missing_table.bin", dxbc([b"SHDR"])[:34])
 _bad_off = bytearray(dxbc([b"SHDR"]))
 struct.pack_into("<I", _bad_off, 32, 0xFFFF)
 put("dxbc_bad_chunk_offset.bin", bytes(_bad_off))
+_zero_off = bytearray(dxbc([b"SHDR"]))
+struct.pack_into("<I", _zero_off, 32, 0)
+put("dxbc_offset_zero_zero.bin", bytes(_zero_off))
 put("dxbc_bad_magic.bin", b"DXBD" + dxbc([b"SHDR"])[4:])
 
 # ---------------------------------------------------------------- matter_ota
@@ -322,6 +326,9 @@ put("csman_comp_trailer.bin",
 # Header size field is ignored beyond compressed != decompressed.
 put("csman_comp_sizes_neq.bin", csman_comp(_cs_entries[:1], True))
 put("csman_comp_dup_zero.bin", csman_comp([(7, b"a"), (7, b"b")], True))
+# Entries span more than one 128 KiB decode piece; one crosses the boundary.
+put("csman_comp_pieces_zero.bin", csman_comp(
+    [(1, b"A" * 65535), (2, b"z" * 65535), (3, b"Q" * 65535)]))
 # Five-byte EOF: four zero bytes plus one ignored byte.
 put("csman_eof5_zero.bin", csman_raw(
     [(1, b"x")], True, end=b"\x00\x00\x00\x00\x7f"))

@@ -216,6 +216,15 @@ def main():
         x = bytearray(s)
         x[5:13] = struct.pack("<Q", size)
         write(out, f"lzma_alone_size_{tag}.bin", bytes(x))
+    for tag, data_len, declared in [("255", 255, 255),
+                                     ("256", 256, 256),
+                                     ("ffffffff", 256, 0xFFFFFFFF)]:
+        x = bytearray(lzma.compress(
+            payload(data_len, 200 + data_len), format=lzma.FORMAT_ALONE,
+            filters=[{"id": lzma.FILTER_LZMA1, "preset": 6,
+                      "dict_size": 1 << 23}]))
+        x[5:13] = struct.pack("<Q", declared)
+        write(out, f"lzma_known_size_{tag}.bin", bytes(x))
     # Header reject conditions.
     bad_null = bytearray(s)
     bad_null[13] = 1
@@ -402,6 +411,14 @@ def main():
     small = bytearray(cont[:0x100])
     small[0x68:0x6C] = b"\x00\xD5\x08\x00"
     write(out, "arcadyan_small.bin", bytes(small))
+    write(out, "arcadyan_min101.bin",
+          arcadyan_wrap(arc_stream, min_len=0x101))
+    write(out, "arcadyan_header_only.bin",
+          arcadyan_wrap(arc_stream[:14], min_len=0x200))
+    write(out, "arcadyan_magic_at_0.bin",
+          b"\x00\xD5\x08\x00" + bytes(0x100))
+    write(out, "arcadyan_magic_at_67.bin",
+          b"\xAA" * 0x67 + b"\x00\xD5\x08\x00" + bytes(0x100))
     # Valid magic but corrupt stream.
     bad = bytearray(cont)
     bad[0x90] ^= 0xFF
@@ -444,6 +461,8 @@ def main():
     }
     for name, hexdata in streams.items():
         write(out, name, bytes.fromhex(hexdata))
+    write(out, "xz_second_half.bin",
+          b"A" * 5000 + bytes.fromhex(xzt) + b"\x01\x02\x03")
 
     # Optional ARM64 / RISC-V filters using the system xz CLI if present.
     xz = shutil.which("xz")

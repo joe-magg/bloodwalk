@@ -284,7 +284,7 @@ def zstd_frame(blocks, desc=0x20, window=None, dict=b"", fcs=b"",
 zstd_valid = zstd_frame([
     (False, 0, 5, b"ABCDE"),
     (True, 0, 3, b"PQR"),
-])
+], fcs=b"\x03")
 emit("zstd_valid_min.zst", zstd_valid)
 emit("zstd_embed.zst", embed(zstd_valid, prefix=6))
 emit("zstd_valid_checksum.zst",
@@ -424,6 +424,12 @@ emit("lzfse_reject_stall_v2.bin",
      lzfse_v2(0, 0, header_size=32, payload=b"") + LZFSE_EOF)
 emit("lzfse_reject_huge.bin",
      b"bvx-" + struct.pack("<I", 0xFFFFFFFF) + LZFSE_EOF)
+emit("lzfse_reject_bvxn_payload_oob.bin",
+     lzfse_lzvn(2, 9999, payload=b""))
+_h = b"bvx2" + struct.pack("<IQQII", 16, 0, 0, 0xFFFFFFFF, 0)
+emit("lzfse_reject_bvx2_huge_header.bin", _h + LZFSE_EOF)
+emit("lzfse_reject_stall_v2_zero.bin",
+     lzfse_v2(0, 0, header_size=0, payload=b"") + LZFSE_EOF)
 emit("lzfse_eof_only.bin", LZFSE_EOF)
 
 # --------------------------------------------------------------------- dmg

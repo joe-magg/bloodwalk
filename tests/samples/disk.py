@@ -261,9 +261,15 @@ u64(b, 0x20, 0)
 u32(b, 0x90, 0)
 u32(b, 0x94, 512)
 write("apfs_magic_at_0.bin", b)
+# NXSB at offset 0x1f: the largest offset below the 0x20 rewind.
+b = bytearray(512)
+b[0x1f:0x23] = b"NXSB"
+write("apfs_magic_at_1f.bin", b)
 
-apfs_file("apfs_features_3.bin", 0, 512, 2, features=3)
-apfs_file("apfs_incompat_103.bin", 0, 512, 2, incompat=0x103)
+for v in (1, 2, 3):
+    apfs_file(f"apfs_features_{v}.bin", 0, 512, 2, features=v)
+for v in (1, 2, 3, 0x100, 0x101, 0x102, 0x103):
+    apfs_file(f"apfs_incompat_{v:x}.bin", 0, 512, 2, incompat=v)
 apfs_file("apfs_maxfs_51200.bin", 0, 512, 2, max_fs=51200)
 apfs_file("apfs_reject_features4.bin", 0, 512, 2, features=4)
 apfs_file("apfs_reject_ro1.bin", 0, 512, 2, ro=1)
@@ -310,6 +316,8 @@ write("iso_block4096.bin", iso_image(volume_size=5, block_size=4096,
                                      set_size=1, sequence=2,
                                      path_table_size=12))
 write("iso_magic_below.bin", b"\x01CD001\x01\x00" + b"\x00" * 100)
+write("iso_magic_at_32767.bin",
+      b"\x00" * 32767 + b"\x01CD001\x01\x00" + bytes(68))
 
 iso = iso_image()
 sb = 32840

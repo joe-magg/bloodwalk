@@ -326,6 +326,12 @@ put("copy_overlong.bin", b"Copyright \xc0\xaf\x00")
 put("copy_surrogate.bin", b"Copyright \xed\xa0\x80\x00")
 put("copy_truncmb.bin", b"Copyright \xf0\x9f\x94\x00")
 put("copy_lonecont.bin", b"Copyright \x80\x00")
+_copy_long = b"Copyright " + (
+    "\u20ac" * ((4 * 1024 * 1024) // 3 + 4)).encode()
+with open(os.path.join(OUT, "copy_long_pages.bin"), "wb") as f:
+    f.write(_copy_long)
+with open(os.path.join(OUT, "copy_long_pages_bad.bin"), "wb") as f:
+    f.write(_copy_long + b"\xff")
 
 
 # ---------------------------------------------------------------- pjl
