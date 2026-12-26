@@ -6,6 +6,13 @@ pub const CONF_LOW: u64 = 0
 pub const CONF_MED: u64 = 128
 pub const CONF_HIGH: u64 = 250
 
+/// A piece of the input to save as a file.
+pub struct Part {
+    name: str
+    offset: u64
+    size: u64
+}
+
 /// What a parser found. `size == 0` means "unknown; extends to the next medium+ hit or
 /// EOF" (filled in by the scan post-pass), matching Binwalk semantics.
 pub struct Found {
@@ -20,6 +27,10 @@ pub struct Found {
     declined: bool = false
     /// Port of `preferred_extractor`: the tool to use instead of the signature's own.
     prefer: Option<Tool> = .None
+    /// What `Extractor.Parts` saves. All of it has to be there.
+    parts: Vec<Part> = []
+    /// The size that Binwalk's extractor logs, if that is not `size`.
+    extractor_size: Option<u64> = .None
 }
 
 /// A `Found` that the scan accepted, and the signature it is of.
@@ -29,13 +40,15 @@ pub struct Hit {
     size: u64
     description: str
     confidence: u64
-    declined: bool
-    prefer: Option<Tool>
+    declined: bool = false
+    prefer: Option<Tool> = .None
+    parts: Vec<Part> = []
+    extractor_size: Option<u64> = .None
 }
 
 pub fn Hit.of(sig: Sig, move found: Found) -> Hit {
-    let Found { offset, size, description, confidence, declined, prefer } = move found
-    Hit { sig, offset, size, description, confidence, declined, prefer }
+    let Found { offset, size, description, confidence, declined, prefer, parts, extractor_size } = move found
+    Hit { sig, offset, size, description, confidence, declined, prefer, parts, extractor_size }
 }
 
 /// Result of an extraction attempt.
@@ -45,7 +58,6 @@ pub struct ExtrResult {
     /// How much of the input it covers, for the log. Known even if the data was fine
     /// but could not be written; never known for encrypted data.
     size: Option<u64> = .None
-    do_not_recurse: bool = false
     /// Writing the output failed, which says nothing about the stream.
     write_failed: bool = false
 }

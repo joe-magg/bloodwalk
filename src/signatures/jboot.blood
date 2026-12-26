@@ -121,5 +121,6 @@ pub fn sig_jboot_sch2_parse(data: [u8], off: u64) -> Option<Found> {
         size: total_size,
         description: "JBOOT SCH2 header, header size: ${JBOOT_SCH2_HEADER_SIZE} bytes, kernel size: ${kernel_image_size} bytes, kernel compression: ${compression}, kernel entry point: 0x${hex_upper(ram_entry_address)}",
         confidence: CONF_HIGH,
+        parts: [Part { name: "kernel.bin", offset: kernel_start, size: kernel_image_size }],
     })
 }

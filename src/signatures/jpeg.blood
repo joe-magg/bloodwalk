@@ -48,6 +48,7 @@ pub fn sig_jpeg_parse(input: std.ReadMap, off: u64) -> Option<Found> {
         size: size,
         description: "JPEG image, total size: ${size} bytes",
         confidence: CONF_MED,
+        parts: [Part { name: "image.jpg", offset: off, size }],
         declined: off == 0 && size == input.len(),
     })
 }

@@ -23,17 +23,21 @@ priv fn attempt_extraction(input: std.ReadMap, file_path: str, hit: Hit, size: u
             result.success = outcome.ok
             result.not_run = outcome.not_run.clone()
             result.extractor = outcome.ran.clone()
-            result.do_not_recurse = tool.do_not_recurse
         },
         .BuiltIn(extractor) => {
-            let r = extract_built_in(extractor, input, hit.offset, outdir)
+            let r = extract_built_in(extractor, input, hit, outdir)
             result.success = r.success
             result.extractor = "${hit.sig.name()}_built_in"
-            result.do_not_recurse = r.do_not_recurse
             result.size = r.size
+        },
+        .Parts => {
+            result.success = save_parts(hit.parts, input, outdir)
+            result.extractor = "${hit.sig.name()}_built_in"
+            result.size = .Some(hit.extractor_size ?? hit.size)
         },
         .None => {}
     }
+    result.do_not_recurse = signature(hit.sig).do_not_recurse
     if result.success && !dir_has_any_entry(outdir) { result.success = false }
     if !result.success { remove_tree_quiet(outdir) }
     result
@@ -193,7 +197,7 @@ pub fn analyze_file(state: ScanState, o: Options, source: str, file_path: str, j
             kept.insert(off, HitExtraction { attempted: true, success: true, output_dir: extraction_output_dir(file_path, off), do_not_recurse: false, extractor: "${sig.name()}_built_in", size: r.size })
         }
         if parsed.hit is .None && slow_to_parse(sig) { reach = 0 }
-        parsed.hit.clone()
+        std.mem.take(mut parsed.hit)
     }
     discard_parsed(file_path, keep, mut ahead)
     release_pages(data)

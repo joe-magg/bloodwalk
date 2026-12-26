@@ -181,6 +181,7 @@ pub fn sig_uimage_parse(input: std.ReadMap, off: u64) -> Option<Found> {
 
     let name_off = off + 32
     let name = cstring(data, name_off, data.len() - name_off)
+    let file = if name.len() == 0 { "uimage_data" } else { name.replace(" ", "_") }
     // Upstream truncates the timestamp to u32 before formatting.
     let created = epoch_str(timestamp % 4294967296)
 
@@ -197,6 +198,7 @@ pub fn sig_uimage_parse(input: std.ReadMap, off: u64) -> Option<Found> {
         size: size,
         description: desc,
         confidence: confidence,
+        parts: if data_crc_valid { [Part { name: "${file}.bin", offset: data_start, size: data_size }] } else { [] },
         declined: !header_crc_valid || data_size == 0,
     })
 }

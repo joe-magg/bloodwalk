@@ -1,6 +1,0 @@
-/// Port of binwalk extractors/jpeg.rs: carves what `sig_jpeg_parse` measured.
-namespace bloodwalk
-
-pub fn ext_jpeg(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    carve_hit(sig_jpeg_parse(input, off), "image.jpg", input, outdir, true)
-}

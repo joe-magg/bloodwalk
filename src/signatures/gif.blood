@@ -109,6 +109,7 @@ pub fn sig_gif_parse(data: [u8], off: u64) -> Option<Found> {
         size: total_size,
         description: "GIF image, ${image_width}x${image_height} pixels, total size: ${total_size} bytes",
         confidence: CONF_HIGH,
+        parts: [Part { name: "image.gif", offset: off, size: total_size }],
         declined: off == 0,
     })
 }

@@ -106,7 +106,6 @@ samples = ["generated/crypto/ossl*", "crafted/ossl*", "crafted/enc.bin", "genera
 samples = ["generated/fwheader/packimg*"]
 [pcapng]
 samples = ["generated/media/pcapng*"]
-sources = ["src/extractors/pcap.blood"]
 [pchrom]
 samples = ["generated/platform/pchrom*"]
 [pdf]
