@@ -1,4 +1,7 @@
+#!/usr/bin/env python3
 """Keep a test run from taking the machine down with it.
+
+    tests/limits.py COMMAND [ARGUMENT...]     run anything under the same limits
 
 A damaged input can make a program under test ask for all the memory there is.
 confine() makes such a process fail instead, and bounds the whole run as well.
@@ -71,3 +74,13 @@ def confine():
     if "TMPDIR" not in os.environ:
         tempfile.tempdir = os.path.expanduser("~/.cache/bloodwalk-tests/tmp")
         os.makedirs(tempfile.tempdir, exist_ok=True)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    confine()
+    try:
+        os.execvp(sys.argv[1], sys.argv[1:])
+    except OSError as e:
+        sys.exit(f"{sys.argv[1]}: {e.strerror}")

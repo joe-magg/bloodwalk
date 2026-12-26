@@ -19,7 +19,8 @@ compares bloodwalk with the real Binwalk, one format at a time
 `tests/bench-results/`, so builds can be compared later.
 
 `tests/t` limits its own memory, and every program it runs, because a damaged file
-can make a program ask for all there is. `tests/t -h` explains the checks.
+can make a program ask for all there is. `tests/t -h` explains the checks. Run
+anything else on such files as `tests/limits.py COMMAND`, for the same limits.
 
 | | |
 |---|---|
