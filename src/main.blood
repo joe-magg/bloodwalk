@@ -51,27 +51,22 @@ priv fn open_graph(blocks: [BlockEntropy]) -> bool needs { std.sys.Fs, std.sys.S
 }
 
 priv fn new_ids(n: u64) -> Vec<str> needs { std.sys.Random } {
-    let ids: Vec<str> = Vec.new<str>()
-    let raw: Vec<u8> = try { std.sys.Random.bytes(n * 16u64)? } catch { std.os.Errno { .. } => return ids }
-    for i in 0u64..n { ids.push(uuid_text(raw[i * 16u64..i * 16u64 + 16u64])) }
-    ids
+    let raw = try { std.sys.Random.bytes(n * 16)? } catch { std.os.Errno { .. } => return [] }
+    [uuid_text(raw[i * 16..i * 16 + 16]) for i in 0..n]
 }
 
 /// Port of main.rs `should_display`: beyond the first file, only show results
 /// that extracted something or that are always of interest.
 priv fn should_display(hits: [Hit], statuses: [HitExtraction], first: bool, verbose: bool) -> bool {
-    if first || verbose { return true }
-    for s in statuses { if s.attempted { return true } }
-    for h in hits { if always_display(h.name) { return true } }
-    false
+    first || verbose || statuses.any({ s => s.attempted }) || hits.any({ h => always_display(h.name) })
 }
 
 /// What upstream exits with where it gives up,
-priv const EXIT_FAILURE: u8 = 1u8
+priv const EXIT_FAILURE: u8 = 1
 /// where it does so by panicking,
-priv const EXIT_PANIC: u8 = 101u8
+priv const EXIT_PANIC: u8 = 101
 /// and where it panics once it has started on the files.
-priv const EXIT_WORKING: u8 = 255u8
+priv const EXIT_WORKING: u8 = 255
 
 /// The run so far. A file is started as soon as it is found, while slower
 /// extractions go on, but reported breadth first, so output does not depend on
@@ -97,20 +92,20 @@ priv struct Progress {
 }
 
 /// How many results may be held while a slow file keeps them waiting.
-priv const MAX_EARLY: u64 = 256u64
+priv const MAX_EARLY: u64 = 256
 
 priv fn Progress.add_file(mut p: Progress, path: str) -> u64 {
     p.files.push(path.clone())
     p.started.push(false)
-    p.files.len() - 1u64
+    p.files.len() - 1
 }
 
 /// The next file to start. With too many results waiting, that can only be the
 /// one they wait for.
 priv fn Progress.start_next(mut p: Progress) -> Option<u64> {
     if p.output_lost { return .None }
-    while p.next < p.files.len() && p.started[p.next] { p.next = p.next + 1u64 }
-    let file: u64 = if p.early.len() < MAX_EARLY { p.next } else { p.order[p.reported] }
+    while p.next < p.files.len() && p.started[p.next] { p.next = p.next + 1 }
+    let file = if p.early.len() < MAX_EARLY { p.next } else { p.order[p.reported] }
     if file >= p.files.len() || p.started[file] { return .None }
     p.started[file] = true
     .Some(file)
@@ -119,22 +114,22 @@ priv fn Progress.start_next(mut p: Progress) -> Option<u64> {
 priv fn Progress.handle(mut p: Progress, o: Options, move event: Event) needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.os.Libc } {
     match move event {
         Event.Extracted { file, hit, found } => {
-            let ids: Vec<u64> = Vec.new<u64>()
+            let ids = Vec.new<u64>()
             // Names that are not UTF-8 can turn out the same once replaced.
-            let seen: Set<str> = Set.new<str>()
+            let seen = Set.new<str>()
             for path in found.view_of() { if seen.insert(path.clone()) { ids.push(p.add_file(path)) } }
-            let known: Vec<(u64, Vec<u64>)> = p.children.remove(file) ?? Vec.new<(u64, Vec<u64>)>()
+            let known = p.children.remove(file) ?? Vec.new<(u64, Vec<u64>)>()
             known.push((hit, ids))
             p.children.insert(file, known)
         }
         Event.Done { file, result } => { p.early.insert(file, result) }
     }
     while p.reported < p.order.len() && !p.output_lost {
-        let file: u64 = p.order[p.reported]
+        let file = p.order[p.reported]
         let .Some(result) = p.early.remove(file) else { break }
         p.output_lost = !p.report(o, p.files[file].clone(), result)
-        p.reported = p.reported + 1u64
-        let found: Vec<(u64, Vec<u64>)> = p.children.remove(file) ?? Vec.new<(u64, Vec<u64>)>()
+        p.reported = p.reported + 1
+        let found = p.children.remove(file) ?? Vec.new<(u64, Vec<u64>)>()
         found.sort_by_key() { x => x.0 }
         for (_, ids) in found.view_of() { for id in ids { p.order.push(id) } }
     }
@@ -152,7 +147,7 @@ priv struct Job {
 /// it runs on the main thread, which hands out the jobs.
 priv fn work(state: ScanState, o: Options, jobs: std.sync.Channel<Job>, events: std.sync.Channel<Event>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.os.Libc, std.tasks.Tasks } {
     let .Ok(job) = jobs.try_recv() else { return }
-    let result: Analysis = analyze_file(state, o, job.source, job.path, job.width, job.file, events)
+    let result = analyze_file(state, o, job.source, job.path, job.width, job.file, events)
     let _ = events.send(Event.Done { file: job.file, result: result })
 }
 
@@ -161,34 +156,34 @@ priv fn work(state: ScanState, o: Options, jobs: std.sync.Channel<Job>, events: 
 /// `input_path` is where to read that file, which upstream names by its symlink in
 /// the output directory.
 priv fn analyze_all(state: ScanState, o: Options, input_path: str, mut p: Progress) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Random, std.os.Libc, std.tasks.Tasks } {
-    let jobs: std.sync.Channel<Job> = std.sync.Channel.new<Job>(0u64)
+    let jobs = std.sync.Channel.new<Job>(0)
     defer std.sync.Channel.release(move jobs)
-    let events: std.sync.Channel<Event> = std.sync.Channel.new<Event>(0u64)
+    let events = std.sync.Channel.new<Event>(0)
     defer std.sync.Channel.release(move events)
-    let cores: u64 = std.tasks.Tasks.width()
-    let running: u64 = 0u64
-    let finished: u64 = 0u64
+    let cores = std.tasks.Tasks.width()
+    let running = 0u64
+    let finished = 0u64
     scope {
-        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new()
+        let tasks = Vec.new()
         loop {
             // Each worker holds a file and decoder windows in memory. A few large
             // files gain nothing beyond four workers; many small ones do.
-            let left: u64 = p.files.len() - finished
-            let limit: u64 = if o.threads is .Some(n) { n } else if left < 64u64 && cores > 4u64 { 4u64 } else { cores }
+            let left = p.files.len() - finished
+            let limit = if o.threads is .Some(n) { n } else if left < 64 && cores > 4 { 4 } else { cores }
             while running < limit {
                 let .Some(file) = p.start_next() else { break }
-                let path: str = p.files[file].clone()
-                let source: str = if file == 0u64 { input_path.clone() } else { path.clone() }
-                let _ = jobs.send(Job { file: file, source: source, path: path, width: if left < limit { limit / left } else { 1u64 } })
-                running = running + 1u64
+                let path = p.files[file].clone()
+                let source = if file == 0 { input_path.clone() } else { path.clone() }
+                let _ = jobs.send(Job { file, source, path, width: if left < limit { limit / left } else { 1 } })
+                running = running + 1
                 // Without -M there is only this file, and nothing to do meanwhile.
                 if o.matryoshka { tasks.push(fork { work(state, o, jobs, events) }) } else { work(state, o, jobs, events) }
             }
-            if running == 0u64 { break }
-            let event: Event = try { events.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+            if running == 0 { break }
+            let event = try { events.recv()? } catch { std.sync.ChannelClosed { .. } => break }
             if event is Event.Done { .. } {
-                running = running - 1u64
-                finished = finished + 1u64
+                running = running - 1
+                finished = finished + 1
             }
             p.handle(o, move event)
         }
@@ -198,27 +193,27 @@ priv fn analyze_all(state: ScanState, o: Options, input_path: str, mut p: Progre
 
 /// Log and display the results for one file. False if they cannot be displayed.
 priv fn Progress.report(mut p: Progress, o: Options, file_path: str, result: Analysis) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.os.Libc } {
-    let hits: [Hit] = result.hits.view_of()
-    let statuses: [HitExtraction] = result.statuses.view_of()
+    let hits = result.hits.view_of()
+    let statuses = result.statuses.view_of()
     if !result.readable { eemit("error: failed to read ${result.source}\n") }
-    if o.log_file.len() > 0u64 { p.log.add(analysis_json(file_path, hits, statuses, new_ids(hits.len()).view_of())) }
+    if o.log_file.len() > 0 { p.log.add(analysis_json(file_path, hits, statuses, new_ids(hits.len()).view_of())) }
     for st in statuses {
-        if st.not_run.len() > 0u64 { eemit("error: failed to run ${st.not_run}, needed to extract to ${st.output_dir}; check that it is installed and can be run\n") }
+        if st.not_run.len() > 0 { eemit("error: failed to run ${st.not_run}, needed to extract to ${st.output_dir}; check that it is installed and can be run\n") }
     }
-    if hits.len() == 0u64 { return true }
-    if !o.quiet && should_display(hits, statuses, p.reported == 0u64, o.verbose) {
+    if hits.len() == 0 { return true }
+    if !o.quiet && should_display(hits, statuses, p.reported == 0, o.verbose) {
         if !emit(format_results(file_path, hits, statuses, p.width, p.color, o.extract)) { return false }
     }
     true
 }
 
 pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
-    let timer: std.time.Timer = std.time.Timer.start()
-    let width: u64 = detect_terminal_width()
-    let color: bool = detect_use_color()
+    let timer = std.time.Timer.start()
+    let width = detect_terminal_width()
+    let color = detect_use_color()
     if o.list {
         if !o.quiet && !emit(signature_list_text(width, color)) { return no_output(EXIT_PANIC) }
-        return 0u8
+        return 0
     }
     let file_name = if o.stdin { "stdin" } else { o.file_name.clone() }
     if file_name.len() == 0 {
@@ -228,10 +223,10 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
     }
     if o.entropy { return run_entropy(o, file_name) }
 
-    let input_path: str = if file_name.len() > 0 { display_file_path(file_name) } else { "" }
-    let top_path: str = input_path.clone()
+    let input_path = if file_name.len() > 0 { display_file_path(file_name) } else { "" }
+    let top_path = input_path.clone()
     if (o.extract || o.carve) && file_name.len() > 0 {
-        let dir: str = display_file_path(o.directory)
+        let dir = display_file_path(o.directory)
         let .Some(base) = init_extraction_directory(dir, input_path) else {
             eemit("error: failed to initialize extraction directory ${o.directory}: it is not writable, or has something else named like this file\n")
             return EXIT_FAILURE
@@ -239,13 +234,13 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
         top_path = base
     }
 
-    if o.threads == .Some(0u64) {
+    if o.threads == .Some(0) {
         eemit("error: No available worker threads!\n")
         return EXIT_PANIC
     }
 
-    let state: ScanState = scan_state_new(o.include.view_of(), o.exclude.view_of(), o.search_all)
-    let progress: Progress = Progress { files: Vec.new<str>(), log: JsonLog { path: o.log_file.clone() }, width: width, color: color }
+    let state = scan_state_new(o.include.view_of(), o.exclude.view_of(), o.search_all)
+    let progress = Progress { files: Vec.new<str>(), log: JsonLog { path: o.log_file.clone() }, width, color }
     progress.order.push(progress.add_file(top_path))
     analyze_all(state, o, if o.stdin { STDIN_PATH } else { input_path }, mut progress)
     progress.log.finish()
@@ -257,7 +252,7 @@ pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std
     if !o.quiet {
         if !emit("${format_stats_line(timer.elapsed_ms(), progress.reported, state.signature_count, state.pattern_count)}\n") { return no_output(EXIT_WORKING) }
     }
-    0u8
+    0
 }
 
 pub fn main() -> u8 {
@@ -267,13 +262,13 @@ pub fn main() -> u8 {
         for a in std.os.args_bytes().view_of() {
             if !std.path.OsPath.from_bytes(a.view_of()).is_valid_utf8() {
                 eemit("error: invalid UTF-8 was detected in one or more arguments\n")
-                return 2u8
+                return 2
             }
         }
         match parse_args(std.os.args()) {
-            .Err("help") => { let _ = emit(HELP); 0u8 }
-            .Err("version") => { let _ = emit("${VERSION}\n"); 0u8 }
-            .Err(msg) => { eemit("${msg}\n"); 2u8 }
+            .Err("help") => { let _ = emit(HELP); 0 }
+            .Err("version") => { let _ = emit("${VERSION}\n"); 0 }
+            .Err(msg) => { eemit("${msg}\n"); 2 }
             .Ok(o) => run(o),
         }
     }
