@@ -1,65 +1,34 @@
 /// CHK firmware header: port of binwalk signatures/chk.rs (+ structures/chk.rs).
 ///
-/// Header layout (big endian, 40-byte fixed structure followed by board ID):
-///   0..4    magic 0x2a23245e ("*#$^", matched by the signature table)
-///   4..8    header_size (u32)     must be > 40 and <= 100
-///   8..16   unknown (u64)
-///   16..20  kernel_checksum (u32)
-///   20..24  rootfs_checksum (u32)
-///   24..28  rootfs_size (u32)
-///   28..32  kernel_size (u32)
-///   32..36  image_checksum (u32)
-///   36..40  header_checksum (u32)
-///   40..header_size  board ID (NUL-terminated UTF-8 string, must be non-empty)
-///
-/// Validation mirrors parse_chk_header + chk_parser:
-///   - the whole declared header must be present, board ID non-empty;
-///   - kernel_size + rootfs_size must be > 0 and available data from the
-///     signature start must be >= header_size + kernel_size + rootfs_size.
-///
-/// No checksum/CRC fields are verified by Rust (they are parsed and ignored).
-/// Size reported is header_size; confidence is MEDIUM.
+/// Big-endian 40-byte header with a board ID of `header_size - 40` bytes at +40.
+/// `header_size` is above 40 and at most 100, the board ID non-empty, and the
+/// input covers the header plus kernel and rootfs. Checksum fields are not verified.
 namespace bloodwalk
 
 priv const CHK_MAGIC: [u8; 4] = b"*#$^"
+priv const CHK_STRUCT_SIZE: u64 = 40
+priv const CHK_MAX_HEADER_SIZE: u64 = 100
 
 pub fn sig_chk_magics() -> Vec<Magic> { [mk_magic("chk", CHK_MAGIC.to_vec())] }
 
 pub fn sig_chk_parse(data: [u8], off: u64) -> Option<Hit> {
-    let STRUCT_SIZE: u64 = 40u64
-    let MAX_EXPECTED_HEADER_SIZE: u64 = 100u64
+    if !has_bytes(data, off, CHK_STRUCT_SIZE) || !starts_with(data, off, CHK_MAGIC) { return .None }
 
-    if !has_bytes(data, off, STRUCT_SIZE) { return .None }
-    if !starts_with(data, off, CHK_MAGIC) {
-        return .None
-    }
-
-    let header_size = get_u32be(data, off + 4u64)?
-    let rootfs_size = get_u32be(data, off + 24u64)?
-    let kernel_size = get_u32be(data, off + 28u64)?
-
-    // parse_chk_header: header_size must be > struct_size and <= 100.
-    if header_size <= STRUCT_SIZE || header_size > MAX_EXPECTED_HEADER_SIZE {
-        return .None
-    }
-
-    // The declared header (fixed structure + board ID field) must be present.
+    let header_size = get_u32be(data, off + 4)?
+    let rootfs_size = get_u32be(data, off + 24)?
+    let kernel_size = get_u32be(data, off + 28)?
+    if header_size <= CHK_STRUCT_SIZE || header_size > CHK_MAX_HEADER_SIZE { return .None }
     if !has_bytes(data, off, header_size) { return .None }
 
-    let board_id: str = cstring(data, off + STRUCT_SIZE, header_size - STRUCT_SIZE)
-    if board_id.len() == 0u64 { return .None }
+    let board_id = cstring(data, off + CHK_STRUCT_SIZE, header_size - CHK_STRUCT_SIZE)
+    if board_id.len() == 0 { return .None }
 
-    let available_data: u64 = data.len() - off
-    let data_size: u64 = kernel_size + rootfs_size
-    let image_total_size: u64 = header_size + data_size
+    let available_data = data.len() - off
+    let data_size = kernel_size + rootfs_size
+    let image_total_size = header_size + data_size
+    if available_data < image_total_size || image_total_size <= header_size { return .None }
 
-    // chk_parser: image_total_size must be strictly greater than header_size
-    // and fully covered by the available data.
-    if available_data < image_total_size || image_total_size <= header_size {
-        return .None
-    }
-
-    let desc: str = "CHK firmware header, board ID: ${board_id}, header size: ${header_size} bytes, data size: ${data_size} bytes"
+    let desc = "CHK firmware header, board ID: ${board_id}, header size: ${header_size} bytes, data size: ${data_size} bytes"
     .Some(Hit {
         name: "chk",
         offset: off,

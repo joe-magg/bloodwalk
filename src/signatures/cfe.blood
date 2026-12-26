@@ -1,34 +1,22 @@
 /// cfe: port of binwalk signatures/cfe.rs
 ///
-/// CFE bootloader. The only validation in the Rust parser is that the magic
-/// "CFE1CFE1" was found at least 28 bytes into the file: the reported offset
-/// is magic_offset - 28. The description is fixed, size is unknown (0), and
-/// confidence is LOW, upgraded to MEDIUM when the adjusted offset is 0.
-///
-/// The parser re-checks the magic on direct calls (the scanner only invokes
-/// it after a magic match).
+/// CFE bootloader. The magic must be at least 28 bytes into the file; the hit is
+/// reported at `off - 28`, with MEDIUM confidence at offset 0 and LOW elsewhere.
 namespace bloodwalk
 
+priv const CFE_MAGIC_OFFSET: u64 = 28
 priv const CFE_MAGIC: [u8; 8] = b"CFE1CFE1"
 
 pub fn sig_cfe_magics() -> Vec<Magic> { [mk_magic("cfe", CFE_MAGIC.to_vec())] }
 
 pub fn sig_cfe_parse(data: [u8], off: u64) -> Option<Hit> {
-    let MAGIC_OFFSET: u64 = 28u64
-
-    if !starts_with(data, off, CFE_MAGIC) {
-        return .None
-    }
-    if off < MAGIC_OFFSET { return .None }
-
-    let start: u64 = off - MAGIC_OFFSET
-    let confidence: u64 = if start == 0u64 { CONF_MED } else { CONF_LOW }
-
+    if !starts_with(data, off, CFE_MAGIC) || off < CFE_MAGIC_OFFSET { return .None }
+    let start = off - CFE_MAGIC_OFFSET
     .Some(Hit {
         name: "cfe",
         offset: start,
-        size: 0u64,
+        size: 0,
         description: "CFE bootloader",
-        confidence: confidence,
+        confidence: if start == 0 { CONF_MED } else { CONF_LOW },
     })
 }

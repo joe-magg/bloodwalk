@@ -2,7 +2,7 @@
 ///
 /// An ar archive of three members. The size field of the second (control) gives
 /// the position of the third (data), whose own size field gives the total. The
-/// padding of odd-sized members is not accounted for, matching Rust.
+/// padding of odd-sized members is not accounted for, matching Binwalk.
 namespace bloodwalk
 
 pub fn sig_deb_magics() -> Vec<Magic> { [mk_magic("deb", b"!<arch>\ndebian-binary   ")] }
@@ -10,29 +10,29 @@ pub fn sig_deb_magics() -> Vec<Magic> { [mk_magic("deb", b"!<arch>\ndebian-binar
 /// The 10-byte decimal field at `at`, as Rust's `trim().parse::<usize>()`: with
 /// Unicode white space around it and a leading '+' allowed.
 priv fn deb_size_field(data: [u8], at: u64) -> Option<u64> {
-    if !has_bytes(data, at, 10u64) { return .None }
-    let text: str = try { trim_unicode(std.text.from_utf8_slice(data[at..at + 10u64])?) } catch {
+    if !has_bytes(data, at, 10) { return .None }
+    let text = try { trim_unicode(std.text.from_utf8_slice(data[at..at + 10])?) } catch {
         std.Malformed { .. } => return .None,
     }
-    let digits: u64 = if text.starts_with("+") { 1u64 } else { 0u64 }
+    let digits: u64 = if text.starts_with("+") { 1 } else { 0 }
     if digits == text.len() { return .None }
-    let value: u64 = 0u64
+    let value = 0u64
     for i in digits..text.len() {
-        let c: u8 = text.byte(i)
-        if c < 0x30u8 || c > 0x39u8 { return .None }
-        value = value * 10u64 + (c - 0x30u8).to_u64()
+        let c = text.byte(i)
+        if c < 0x30 || c > 0x39 { return .None }
+        value = value * 10 + (c - 0x30).to_u64()
     }
     .Some(value)
 }
 
 pub fn sig_deb_parse(data: [u8], off: u64) -> Option<Hit> {
     if off > data.len() { return .None }
-    let control_size = deb_size_field(data, off + 120u64)?
+    let control_size = deb_size_field(data, off + 120)?
     // Past the 2-byte end of the control header, the control file, and 48 bytes
     // of the data header.
-    let data_size_field: u64 = 130u64 + 2u64 + control_size + 48u64
+    let data_size_field = 130 + 2 + control_size + 48
     let data_size = deb_size_field(data, off + data_size_field)?
-    let total_size: u64 = data_size_field + 10u64 + 2u64 + data_size
+    let total_size = data_size_field + 10 + 2 + data_size
     if total_size > data.len() - off { return .None }
 
     .Some(Hit {
