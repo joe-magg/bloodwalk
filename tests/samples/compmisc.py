@@ -202,6 +202,9 @@ emit("lzop_reject_one_block.lzo",
 emit("lzop_reject_bad_eof.lzo", lzop_file(lzop_blocks(), eof=1))
 emit("lzop_reject_zero_csum.lzo",
      lzop_file([(16, 4, 0, b"aaaa"), (8, 3, 2, b"bbb")]))
+for size in (0, 1):
+    emit(f"lzop_uncomp_{size}.lzo",
+         lzop_file([(size, 2, 1, b"aa"), (8, 2, 2, b"bb"), (8, 2, 2, b"cc")]))
 emit("lzop_reject_uncomp_too_big.lzo",
      lzop_file([(67108865, 2, 1, b"aa"), (8, 2, 2, b"bb")]))
 emit("lzop_reject_trunc_header.lzo", lzop_valid[:20])

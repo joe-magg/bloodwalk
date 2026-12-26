@@ -396,6 +396,8 @@ write("mbr_start0_mixed.bin", mbr_image([
     (0x00, 0x83, 0, 8),
     (0x80, 0x83, 1, 3),
 ], 4096))
+# A type without a size, and a size without a type, both count.
+write("mbr_half_empty.bin", mbr_image([(0x00, 0x83, 2, 0), (0x00, 0x00, 1, 3)], 2048))
 write("mbr_only_start0.bin", mbr_image([(0x00, 0x83, 0, 9)], 5120))
 write("mbr_oob.bin", mbr_image([(0x00, 0x83, 1, 4)], 2048))
 write("mbr_oob_by_one.bin", mbr_image([(0x00, 0x83, 1, 3)], 2047))
