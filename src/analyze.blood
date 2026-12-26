@@ -133,11 +133,10 @@ priv fn parse_for(sig: Sig, input: std.ReadMap, off: u64, file_path: str, extrac
 priv fn parse_split(sig: Sig, input: std.ReadMap, off: u64, file_path: str, extracting: bool, jobs: u64) -> Parsed needs { std.sys.Fs, std.tasks.Tasks } {
     if jobs == 1 || sig != .Bzip2 { return parse_for(sig, input, off, file_path, extracting) }
     if !extracting {
-        let bz = bzip2_decode(input, off, jobs, true, { _p => true })
-        return Parsed { hit: if bz.ok { .Some(sig_bzip2_hit(off, bz.consumed)) } else { .None }, done: .None }
+        return Parsed { hit: bzip2_decode_split(input, off, jobs, { _p => true }).map({ move size => sig_bzip2_hit(off, size) }), done: .None }
     }
     let outdir = extraction_output_dir(file_path, off)
-    let (hit, done) = settle_extraction(sig, input, off, outdir, ext_bzip2_with(input, off, outdir, jobs))
+    let (hit, done) = settle_extraction(sig, input, off, outdir, ext_bzip2_split(input, off, outdir, jobs))
     Parsed { hit, done }
 }
 

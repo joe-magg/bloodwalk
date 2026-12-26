@@ -4,9 +4,7 @@ namespace bloodwalk
 
 pub fn sig_gpg_parse(input: std.ReadMap, off: u64) -> Option<Found> {
     if !has_bytes(input.view_of(), off, 3) { return .None }
-    let inf = deflate_inflate(input, off + 2)
-    if !inf.ok || inf.out_len == 0 { return .None }
-    .Some(sig_gpg_hit(off, 2 + inf.consumed))
+    .Some(sig_gpg_hit(off, 2 + deflate_decode(input, off + 2, { _p => true })?))
 }
 
 pub fn sig_gpg_hit(off: u64, total_size: u64) -> Found {

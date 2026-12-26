@@ -1,0 +1,37 @@
+/// Compressed streams, which bloodwalk decodes itself: port of Binwalk's extractors/bzip2.rs,
+/// gpg.rs, gzip.rs, inflate.rs, lzma.rs and zlib.rs.
+namespace bloodwalk
+
+/// Decode the stream at `off`, passing its output to `piece` until that returns false.
+/// Returns the size that Binwalk's extractor reports. All but bzip2 reject empty streams.
+priv fn decode_stream(sig: Sig, input: std.ReadMap, off: u64, piece: |[u8]| -> bool from { piece }) -> Option<u64> {
+    match sig {
+        .Bzip2 => bzip2_decode(input, off, piece),
+        // That of the DEFLATE stream alone.
+        .Gzip => deflate_decode(input, off + parse_gzip_header(input.view_of(), off)?.size, piece),
+        // Signed data has a header of two bytes and no checksum.
+        .GpgSigned if has_bytes(input.view_of(), off, 2) => .Some(2 + deflate_decode(input, off + 2, piece)?),
+        .Zlib => zlib_decode(input, off, piece),
+        // The decoder tells LZMA and XZ apart, as Binwalk's does.
+        .Lzma | .Xz => lzma_decode(input, off, piece),
+        _ => .None,
+    }
+}
+
+pub fn ext_stream(sig: Sig, input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    let failed = false
+    let size = decode_stream(sig, input, off) { p => append_piece(outdir, p, mut failed) }
+    ExtrResult { success: size is .Some(_), size, write_failed: failed }
+}
+
+/// For bzip2, with up to `jobs` threads.
+pub fn ext_bzip2_split(input: std.ReadMap, off: u64, outdir: str, jobs: u64) -> ExtrResult needs { std.sys.Fs, std.tasks.Tasks } {
+    let failed = false
+    let size = bzip2_decode_split(input, off, jobs) { p => append_piece(outdir, p, mut failed) }
+    ExtrResult { success: size is .Some(_), size, write_failed: failed }
+}
+
+priv fn append_piece(outdir: str, piece: [u8], mut failed: bool) -> bool needs { std.sys.Fs } {
+    failed = !append_file_under(outdir, "decompressed.bin", piece)
+    !failed
+}

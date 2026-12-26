@@ -26,10 +26,7 @@ pub fn sig_xz_hit(input: std.ReadMap, off: u64, first: XzFirst) -> Option<Found>
         let stream: Option<u64> = match known {
             .Size(n) => .Some(n),
             .Damaged => .None,
-            .Unknown => {
-                let (ok, consumed, _) = lzma_auto_decompress_count(input, off + size)
-                if ok { .Some(consumed) } else { .None }
-            }
+            .Unknown => lzma_decode(input, off + size, { _p => true }),
         }
         match stream {
             .Some(n) => { size = size + n }

@@ -14,9 +14,7 @@ pub fn bzip2_magics() -> Vec<Vec<u8>> {
 }
 
 pub fn sig_bzip2_parse(input: std.ReadMap, off: u64) -> Option<Found> {
-    let (ok, consumed, _) = bzip2_decompress_count(input, off)
-    if !ok { return .None }
-    .Some(sig_bzip2_hit(off, consumed))
+    .Some(sig_bzip2_hit(off, bzip2_decode(input, off, { _p => true })?))
 }
 
 pub fn sig_bzip2_hit(off: u64, bzip2_size: u64) -> Found {
