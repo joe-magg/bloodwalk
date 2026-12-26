@@ -4,41 +4,41 @@
 namespace bloodwalk
 
 priv fn ext_mbr_partition_name(os_type: u8) -> str {
-    if os_type == 0x07u8 { return "NTFS_IFS_HPFS_exFAT" }
-    if os_type == 0x0bu8 || os_type == 0x0cu8 { return "FAT32" }
-    if os_type == 0x43u8 || os_type == 0x83u8 { return "Linux" }
-    if os_type == 0x4du8 { return "QNX Primary Volume" }
-    if os_type == 0x4eu8 { return "QNX Secondary Volume" }
-    if os_type == 0x81u8 { return "Minix" }
-    if os_type == 0x8eu8 { return "Linux LVM" }
-    if os_type == 0x96u8 { return "ISO-9660" }
-    if os_type == 0xb1u8 || os_type == 0xb2u8 || os_type == 0xb3u8 {
-        return "QNXv6 File System"
+    match os_type {
+        0x07 => "NTFS_IFS_HPFS_exFAT",
+        0x0b | 0x0c => "FAT32",
+        0x43 | 0x83 => "Linux",
+        0x4d => "QNX Primary Volume",
+        0x4e => "QNX Secondary Volume",
+        0x81 => "Minix",
+        0x8e => "Linux LVM",
+        0x96 => "ISO-9660",
+        0xb1 | 0xb2 | 0xb3 => "QNXv6 File System",
+        0xee => "EFI GPT Protective",
+        0xef => "EFI System Partition",
+        _ => "Unknown",
     }
-    if os_type == 0xeeu8 { return "EFI GPT Protective" }
-    if os_type == 0xefu8 { return "EFI System Partition" }
-    "Unknown"
 }
 
 pub fn ext_mbr(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    if off != 0u64 { return extr_result(false, 0u64) }
-    let .Some(hit) = sig_mbr_parse(data, SIG_MBR_MAGIC_OFFSET) else { return extr_result(false, 0u64) }
-    let fail: ExtrResult = extr_result(false, hit.size)
+    let data = input.view_of()
+    if off != 0 { return extr_result(false, 0) }
+    let .Some(hit) = sig_mbr_parse(data, SIG_MBR_MAGIC_OFFSET) else { return extr_result(false, 0) }
+    let fail = extr_result(false, hit.size)
 
-    let index: u64 = 0u64
-    for i in 0u64..4u64 {
-        let entry: u64 = 446u64 + i * 16u64
+    let index = 0u64
+    for i in 0..4 {
+        let entry = 446 + i * 16
         let .Some(status) = get_u8(data, entry) else { return fail }
-        let .Some(os_type) = get_u8(data, entry + 4u64) else { return fail }
-        let .Some(lba_start) = get_u32le(data, entry + 8u64) else { return fail }
-        let .Some(lba_size) = get_u32le(data, entry + 12u64) else { return fail }
+        let .Some(os_type) = get_u8(data, entry + 4) else { return fail }
+        let .Some(lba_start) = get_u32le(data, entry + 8) else { return fail }
+        let .Some(lba_size) = get_u32le(data, entry + 12) else { return fail }
         // The same entries that the parser counts.
-        if (os_type == 0u8 && lba_size == 0u64) || (status != 0u8 && status != 0x80u8) { continue }
-        if lba_start == 0u64 || (lba_start + lba_size) * 512u64 > data.len() { continue }
-        let name: str = "${ext_mbr_partition_name(os_type)}_partition.${index}"
-        if !carve_input(outdir, name, input, lba_start * 512u64, lba_size * 512u64) { return fail }
-        index = index + 1u64
+        if (os_type == 0 && lba_size == 0) || (status != 0 && status != 0x80) { continue }
+        if lba_start == 0 || (lba_start + lba_size) * 512 > data.len() { continue }
+        let name = "${ext_mbr_partition_name(os_type)}_partition.${index}"
+        if !carve_input(outdir, name, input, lba_start * 512, lba_size * 512) { return fail }
+        index = index + 1
     }
     extr_result(true, hit.size)
 }

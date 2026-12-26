@@ -6,12 +6,12 @@ namespace bloodwalk
 
 /// Copy `size` bytes to a new file, dropping input pages on the way.
 priv fn ext_romfs_file(root: str, rel: str, input: std.ReadMap, off: u64, size: u64, executable: bool) -> bool needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
+    let data = input.view_of()
     if !executable { return carve_input(root, rel, input, off, size) }
     if !write_executable_under(root, rel, []) { return false }
-    let at: u64 = off
+    let at = off
     while at < off + size {
-        let n: u64 = if off + size - at < RELEASE_STEP { off + size - at } else { RELEASE_STEP }
+        let n = if off + size - at < RELEASE_STEP { off + size - at } else { RELEASE_STEP }
         if !append_file_under(root, rel, data[at..at + n]) { return false }
         if size > RELEASE_STEP { release_pages(input) }
         at = at + n
@@ -22,26 +22,26 @@ priv fn ext_romfs_file(root: str, rel: str, input: std.ReadMap, off: u64, size: 
 /// Extract the list of entries at `start` into `prefix`, and return how many
 /// were. `base` and `len` delimit the image; offsets are relative to it.
 priv fn ext_romfs_list(input: std.ReadMap, base: u64, len: u64, start: u64, root: str, prefix: str) -> u64 needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    let count: u64 = 0u64
-    let at: u64 = start
-    while at != 0u64 && at < len {
+    let data = input.view_of()
+    let count = 0u64
+    let at = start
+    while at != 0 && at < len {
         let .Some(entry) = romfs_parse_entry(data, base, len, at) else { break }
-        let from: u64 = base + at + entry.data_offset
-        let path: str = "${prefix}/${entry.name}"
+        let from = base + at + entry.data_offset
+        let path = "${prefix}/${entry.name}"
         if entry.name != "." && entry.name != ".." {
-            let made: bool = match entry.file_type {
+            let made = match entry.file_type {
                 1 => make_dir_under(root, path),
                 2 => {
                     let .Some(mode) = get_u32be(data, base + at) else { break }
-                    ext_romfs_file(root, path, input, from, entry.size, (mode & 8u64) != 0u64)
+                    ext_romfs_file(root, path, input, from, entry.size, (mode & 8) != 0)
                 }
                 3 => symlink_under(root, path.clone(), std.text.from_utf8_slice(data[from..from + entry.size]) ?? ""),
                 _ => false,
             }
             if made {
-                count = count + 1u64
-                if entry.file_type == 1u64 { count = count + ext_romfs_list(input, base, len, entry.info, root, path) }
+                count = count + 1
+                if entry.file_type == 1 { count = count + ext_romfs_list(input, base, len, entry.info, root, path) }
             }
         }
         if entry.next_off <= at { break }
@@ -51,12 +51,12 @@ priv fn ext_romfs_list(input: std.ReadMap, base: u64, len: u64, start: u64, root
 }
 
 pub fn ext_romfs(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    let fail: ExtrResult = extr_result(false, 0u64)
+    let data = input.view_of()
+    let fail = extr_result(false, 0)
     let .Some(hit) = sig_romfs_parse(data, off) else { return fail }
     let .Some(header) = romfs_parse_header(data, off) else { return fail }
     // Links are relative to the volume's directory, not to `outdir`.
     if !make_dir_under(outdir, header.volume_name) { return fail }
-    let root: str = safe_join(outdir, header.volume_name)
-    extr_result(ext_romfs_list(input, off, hit.size, header.header_size, root, "") > 0u64, hit.size)
+    let root = safe_join(outdir, header.volume_name)
+    extr_result(ext_romfs_list(input, off, hit.size, header.header_size, root, "") > 0, hit.size)
 }

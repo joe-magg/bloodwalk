@@ -4,18 +4,18 @@
 namespace bloodwalk
 
 /// Output is written in pieces of about this size.
-priv const EXT_LZMA_FLUSH: u64 = 262144u64
+priv const EXT_LZMA_FLUSH: u64 = 262144
 
 pub fn ext_lzma(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let fail: ExtrResult = extr_result(false, 0u64)
-    let stream: LzStream = lzma_stream_start(input.view_of(), off)
+    let fail = extr_result(false, 0)
+    let stream = lzma_stream_start(input.view_of(), off)
     loop {
-        let step: LzStreamStep = lzma_stream_next(input, mut stream, EXT_LZMA_FLUSH)
-        if step.out.len() > 0u64 && !append_file_under(outdir, "decompressed.bin", step.out.view_of()) {
+        let step = lzma_stream_next(input, mut stream, EXT_LZMA_FLUSH)
+        if step.out.len() > 0 && !append_file_under(outdir, "decompressed.bin", step.out.view_of()) {
             fail.write_failed = true
             return fail
         }
         if !step.ok { return fail }
-        if step.done { return if step.out_len > 0u64 { extr_result(true, step.consumed) } else { fail } }
+        if step.done { return if step.out_len > 0 { extr_result(true, step.consumed) } else { fail } }
     }
 }

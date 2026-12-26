@@ -2,8 +2,8 @@
 namespace bloodwalk
 
 pub fn ext_bzip2(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let bz: BzResult = bzip2_decompress_stream(input, off, outdir)
-    let r: ExtrResult = extr_result(bz.ok, bz.consumed)
+    let bz = bzip2_decompress_stream(input, off, outdir)
+    let r = extr_result(bz.ok, bz.consumed)
     r.write_failed = bz.write_failed
     r
 }

@@ -3,15 +3,15 @@
 namespace bloodwalk
 
 pub fn ext_wince(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    let .Some(hit) = sig_wince_parse(data, off) else { return extr_result(false, 0u64) }
+    let data = input.view_of()
+    let .Some(hit) = sig_wince_parse(data, off) else { return extr_result(false, 0) }
     // The parser has checked that the blocks end with one at address 0.
-    let at: u64 = off + 15u64
+    let at = off + 15
     while get_u32le(data, at) is .Some(address) {
-        if address == 0u64 { return extr_result(true, hit.size) }
-        let .Some(size) = get_u32le(data, at + 4u64) else { break }
-        if !carve_input(outdir, "${hex_upper(address)}.bin", input, at + 12u64, size) { break }
-        at = at + 12u64 + size
+        if address == 0 { return extr_result(true, hit.size) }
+        let .Some(size) = get_u32le(data, at + 4) else { break }
+        if !carve_input(outdir, "${hex_upper(address)}.bin", input, at + 12, size) { break }
+        at = at + 12 + size
     }
     extr_result(false, hit.size)
 }

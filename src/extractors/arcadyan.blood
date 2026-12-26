@@ -4,41 +4,38 @@
 namespace bloodwalk
 
 priv fn extarcadyan_nibble_swap(b: u8) -> u8 {
-    let x: u64 = b.to_u64()
-    (((x & 15u64) << 4u64) | ((x >> 4u64) & 15u64)).to_u8()
+    let x = b.to_u64()
+    (((x & 15) << 4) | ((x >> 4) & 15)).to_u8()
 }
 
 /// Deobfuscate `available` bytes starting at `off` (the container start).
 pub fn extarcadyan_deobfuscate(data: [u8], off: u64, available: u64) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity<u8>(available)
-    let c: [u8] = data[off..off + available]
-    out.push_bytes(c[0u64..4u64])
-    out.push_bytes(c[104u64..136u64])
-    out.push_bytes(c[36u64..104u64])
-    out.push_bytes(c[4u64..36u64])
-    out.push_bytes(c[136u64..available])
+    let out = Vec.with_capacity<u8>(available)
+    let c = data[off..off + available]
+    out.push_bytes(c[0..4])
+    out.push_bytes(c[104..136])
+    out.push_bytes(c[36..104])
+    out.push_bytes(c[4..36])
+    out.push_bytes(c[136..available])
 
-    let k: u64 = 4u64
-    while k < 36u64 {
+    for k in 4..36 {
         out[k] = extarcadyan_nibble_swap(out[k])
-        k = k + 1u64
     }
-    k = 4u64
-    while k < 36u64 {
-        let b0: u8 = out[k]
-        out[k] = out[k + 1u64]
-        out[k + 1u64] = b0
-        k = k + 2u64
+    for k in 0..16 {
+        let at = 4 + k * 2
+        let b0 = out[at]
+        out[at] = out[at + 1]
+        out[at + 1] = b0
     }
     out
 }
 
 pub fn ext_arcadyan(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    if off > data.len() || data.len() - off <= 0x100u64 || data.len() - off > 0x1B0000u64 {
-        return extr_result(false, 0u64)
+    let data = input.view_of()
+    if off > data.len() || data.len() - off <= 0x100 || data.len() - off > 0x1B0000 {
+        return extr_result(false, 0)
     }
-    let plain: std.ReadMap = std.ReadMap.from_vec(extarcadyan_deobfuscate(data, off, data.len() - off))
+    let plain = std.ReadMap.from_vec(extarcadyan_deobfuscate(data, off, data.len() - off))
     defer close_input(move plain)
-    ext_lzma(plain, 4u64, outdir)
+    ext_lzma(plain, 4, outdir)
 }

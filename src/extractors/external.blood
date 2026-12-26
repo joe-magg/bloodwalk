@@ -27,17 +27,17 @@ pub fn external_tool(name: str) -> Option<ExternalTool> {
         "7zip" | "zip" | "cpio" | "cramfs" | "compressd" | "efigpt" | "apfs" | "arj" => .Some(seven_zip("bin")),
         // 7z does not recognise some kinds of ISO image by another name.
         "iso9660" => .Some(seven_zip("iso")),
-        "tarball" => .Some(ExternalTool { command: "tar", extension: "tar", args: ["-x", "-f", CARVED], exit_codes: [2u64] }),
-        "squashfs" => .Some(ExternalTool { command: "sasquatch", extension: "sqsh", args: [CARVED], exit_codes: [2u64] }),
-        "squashfs_le" => .Some(ExternalTool { command: "sasquatch", extension: "sqsh", args: ["-le", CARVED], exit_codes: [2u64] }),
-        "squashfs_be" => .Some(ExternalTool { command: "sasquatch", extension: "sqsh", args: ["-be", CARVED], exit_codes: [2u64] }),
-        "squashfs_v4be" => .Some(ExternalTool { command: "sasquatch-v4be", extension: "sqsh", args: [CARVED], exit_codes: [2u64] }),
+        "tarball" => .Some(ExternalTool { command: "tar", extension: "tar", args: ["-x", "-f", CARVED], exit_codes: [2] }),
+        "squashfs" => .Some(ExternalTool { command: "sasquatch", extension: "sqsh", args: [CARVED], exit_codes: [2] }),
+        "squashfs_le" => .Some(ExternalTool { command: "sasquatch", extension: "sqsh", args: ["-le", CARVED], exit_codes: [2] }),
+        "squashfs_be" => .Some(ExternalTool { command: "sasquatch", extension: "sqsh", args: ["-be", CARVED], exit_codes: [2] }),
+        "squashfs_v4be" => .Some(ExternalTool { command: "sasquatch-v4be", extension: "sqsh", args: [CARVED], exit_codes: [2] }),
         "ext" | "fat" | "ntfs" =>
             .Some(ExternalTool { command: "tsk_recover", extension: "img", args: ["-i", "raw", "-a", CARVED, "rootfs"] }),
         "cab" => .Some(ExternalTool { command: "cabextract", extension: "cab", args: [CARVED] }),
-        "dmg" => .Some(ExternalTool { command: "dmg2img", extension: "dmg", args: ["-i", CARVED, "-o", "mbr.img"], exit_codes: [1u64] }),
+        "dmg" => .Some(ExternalTool { command: "dmg2img", extension: "dmg", args: ["-i", CARVED, "-o", "mbr.img"], exit_codes: [1] }),
         "qnx_ifs" => .Some(ExternalTool { command: "dumpifs", extension: "ifs", args: ["-x", CARVED] }),
-        "jffs2" => .Some(ExternalTool { command: "jefferson", extension: "img", args: ["-f", "-d", "jffs2-root", CARVED], exit_codes: [1u64, 2u64] }),
+        "jffs2" => .Some(ExternalTool { command: "jefferson", extension: "img", args: ["-f", "-d", "jffs2-root", CARVED], exit_codes: [1, 2] }),
         "linux_kernel" => .Some(ExternalTool { command: "vmlinux-to-elf", extension: "bin", args: [CARVED, "linux_kernel.elf"], do_not_recurse: true }),
         "lz4" => .Some(ExternalTool { command: "lz4", extension: "lz4", args: ["-f", "-d", CARVED, "decompressed.bin"] }),
         "lzfse" => .Some(ExternalTool { command: "lzfse", extension: "bin", args: ["-decode", "-i", CARVED, "-o", "decompressed.bin"] }),
@@ -67,10 +67,10 @@ pub struct ToolOutcome {
 /// the hit spans all of it, a symlink stands in for the carved copy, unless there is no
 /// such file because the data came from standard input.
 pub fn run_external(tool: ExternalTool, name: str, input: std.ReadMap, file_path: str, off: u64, size: u64, outdir: str) -> ToolOutcome needs { std.sys.Fs, std.sys.Process } {
-    let data: [u8] = input.view_of()
-    let carved_name: str = "${name}_${std.text.fmt_hex_u64_upper(off, 0u64)}.${tool.extension}"
-    let carved: str = "${outdir}/${carved_name}"
-    let placed: bool = if off == 0u64 && size == data.len() && (std.sys.Fs.exists(file_path) ?? false) {
+    let data = input.view_of()
+    let carved_name = "${name}_${std.text.fmt_hex_u64_upper(off, 0)}.${tool.extension}"
+    let carved = "${outdir}/${carved_name}"
+    let placed = if off == 0 && size == data.len() && (std.sys.Fs.exists(file_path) ?? false) {
         try {
             std.sys.Fs.symlink(file_path, carved)?
             true
@@ -80,16 +80,16 @@ pub fn run_external(tool: ExternalTool, name: str, input: std.ReadMap, file_path
     }
     if !placed { return ToolOutcome {} }
 
-    let argv: Vec<str> = Vec.new<str>()
-    let command: str = tool.command.clone()
+    let argv = Vec.new<str>()
+    let command = tool.command.clone()
     argv.push(command.clone())
     for a in tool.args.view_of() { argv.push(if a == CARVED { carved.clone() } else { a.clone() }) }
-    let exit: Option<std.sys.Exit> = run_tool(argv, outdir)
+    let exit = run_tool(argv, outdir)
     // Some tools consume their input, so failing to remove it is fine.
     let _ = try { std.sys.Fs.remove(carved)? } catch { std.sys.IoError { .. } => {} }
     match exit {
         .None => ToolOutcome { not_run: command },
-        .Some(std.sys.Exit.Code { code }) => ToolOutcome { ok: code == 0u8 || tool.exit_codes.any({ c => c == code.to_u64() }), ran: command },
+        .Some(std.sys.Exit.Code { code }) => ToolOutcome { ok: code == 0 || tool.exit_codes.any({ c => c == code.to_u64() }), ran: command },
         .Some(_) => ToolOutcome { ran: command },
     }
 }
