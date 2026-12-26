@@ -39,7 +39,7 @@ pub fn sig_dlink_tlv_parse(data: [u8], off: u64) -> Option<Hit> {
     if !has_bytes(data, data_start, header.data_size + 8u64) { return .None }
     let payload: [u8] = data[data_start..data_start + header.data_size + 8u64]
     let digest = std.crypto.md5(payload)
-    let md5_hex: str = decrypt_hex_lower(digest)
+    let md5_hex: str = std.enc.hex_str(digest)
     if header.data_checksum.len() > 0u64 && md5_hex != header.data_checksum { return .None }
 
     let size: u64 = 0x74u64 + header.data_size
@@ -47,7 +47,7 @@ pub fn sig_dlink_tlv_parse(data: [u8], off: u64) -> Option<Hit> {
     let description: str = base
     let crypt_start: u64 = off + 0x74u64
     if crypt_start <= data.len() {
-        if decrypt_openssl_nested(data, crypt_start) is .Some(crypt_desc) {
+        if openssl_description(data, crypt_start) is .Some(crypt_desc) {
             description = "${base}, ${crypt_desc}"
         }
     }

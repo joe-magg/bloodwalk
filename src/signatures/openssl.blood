@@ -1,25 +1,23 @@
-/// OpenSSL encryption: port of binwalk signatures/openssl.rs (+
-/// structures/openssl.rs). The 16-byte header is "Salted__" and a big-endian
-/// non-zero 8-byte salt that is not entirely NUL or printable ASCII.
+/// OpenSSL encryption: port of binwalk signatures/openssl.rs (+ structures/openssl.rs).
+/// "Salted__" and a salt of 8 bytes, which must not look like text or zeros.
 namespace bloodwalk
 
 pub fn sig_openssl_magics() -> Vec<Magic> { [mk_magic("openssl", b"Salted__")] }
 
+/// The description, for whatever magic bytes are at `off`, as other formats contain this.
+pub fn openssl_description(data: [u8], off: u64) -> Option<str> {
+    let salt = get_u64be(data, off + 8)?
+    if data[off + 8..off + 16].all({ b => b == 0 || (b >= 0x0A && b <= 0x7E) }) { return .None }
+    .Some("OpenSSL encryption, salt: 0x${hex_upper(salt)}")
+}
+
 pub fn sig_openssl_parse(data: [u8], off: u64) -> Option<Hit> {
-    if !starts_with(data, off, b"Salted__") || !has_bytes(data, off, 16u64) { return .None }
-    let salt = get_u64be(data, off + 8u64)?
-    if salt == 0u64 { return .None }
-    let bad: u64 = 0u64
-    for i in 0u64..8u64 {
-        let b: u8 = data[off + 8u64 + i]
-        if b == 0u8 || (b >= 0x0Au8 && b <= 0x7Eu8) { bad = bad + 1u64 }
-    }
-    if bad == 8u64 { return .None }
+    if !starts_with(data, off, b"Salted__") { return .None }
     .Some(Hit {
         name: "openssl",
         offset: off,
-        size: 0u64,
-        description: "OpenSSL encryption, salt: 0x${hex_upper(salt)}",
-        confidence: if off == 0u64 { CONF_MED } else { CONF_LOW },
+        size: 0,
+        description: openssl_description(data, off)?,
+        confidence: if off == 0 { CONF_MED } else { CONF_LOW },
     })
 }

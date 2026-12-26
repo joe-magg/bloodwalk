@@ -1,7 +1,8 @@
-/// Known encrypted firmware extractor: port of binwalk extractors/encfw.rs.
-/// Decrypts with delink and writes decrypted.bin; the size is not reported.
+/// Encrypted firmware of a known kind: port of binwalk extractors/encfw.rs. The size is
+/// not reported.
 namespace bloodwalk
 
 pub fn ext_encfw(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    ExtrResult { success: decrypt_to_file(input, off, outdir, "decrypted.bin") }
+    let .Some(plan) = decrypt_plan(input.view_of(), off) else { return extr_result(false, 0) }
+    ExtrResult { success: plan.write(input, outdir) }
 }

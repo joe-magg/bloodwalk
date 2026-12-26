@@ -14,7 +14,7 @@ pub fn sig_shrs_parse(data: [u8], off: u64) -> Option<Hit> {
     let iv: [u8; 16] = [0u8; 16]
     for i in 0..16u64 { iv[i] = data[off + 12u64 + i] }
     let size: u64 = 0x6DCu64 + data_size
-    let description: str = "SHRS encrypted firmware, header size: 1756 bytes, encrypted data size: ${data_size} bytes, IV: ${decrypt_hex_lower(iv)}"
+    let description: str = "SHRS encrypted firmware, header size: 1756 bytes, encrypted data size: ${data_size} bytes, IV: ${std.enc.hex_str(iv)}"
     .Some(Hit {
         name: "shrs",
         offset: off,

@@ -23,21 +23,21 @@ test "aes decrypt block vectors" {
 
 test "unhex and nested openssl salt checks" {
     let bad1: Vec<u8> = dec_t_hex("00112233445566778899aabbccddeeff")
-    assert decrypt_unhex16(bad1.view_of()[0..15u64]).is_none()
+    assert unhex16(bad1.view_of()[0..15u64]).is_none()
     bad1[0] = 0x67u8
-    assert decrypt_unhex16(bad1.view_of()).is_none()
+    assert unhex16(bad1.view_of()).is_none()
     let ok: Vec<u8> = std.bytes.of_str("00112233445566778899AABBCCDDEEFF")
-    assert decrypt_unhex16(ok.view_of()).is_some()
+    assert unhex16(ok.view_of()).is_some()
 
     let buf: Vec<u8> = Vec.new<u8>()
     for b in std.bytes.of_str("Salted__") { buf.push(b) }
     for _ in 0..8u64 { buf.push(0u8) }
-    assert decrypt_openssl_nested(buf.view_of(), 0u64).is_none()
+    assert openssl_description(buf.view_of(), 0u64).is_none()
     for i in 8..16u64 { buf[i] = 0x41u8 }
-    assert decrypt_openssl_nested(buf.view_of(), 0u64).is_none()
+    assert openssl_description(buf.view_of(), 0u64).is_none()
     buf[15] = 0xFFu8
-    assert decrypt_openssl_nested(buf.view_of(), 0u64).is_some()
-    assert decrypt_openssl_nested(buf.view_of()[0..15u64], 0u64).is_none()
+    assert openssl_description(buf.view_of(), 0u64).is_some()
+    assert openssl_description(buf.view_of()[0..15u64], 0u64).is_none()
 }
 
 test "decrypt_plan on short and huge offsets never traps" {

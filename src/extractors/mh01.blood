@@ -1,25 +1,14 @@
-/// MH01 extractor: port of binwalk extractors/mh01.rs. Writes decrypted.bin
-/// when the MH01 decryptor accepts the image; otherwise carves iv.bin,
-/// signature.bin and encrypted.bin. Reported size is always the header total.
+/// MH01 extractor: port of binwalk extractors/mh01.rs. Decrypts the image if a key is
+/// known, and otherwise saves its parts.
 namespace bloodwalk
 
 pub fn ext_mh01(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    let .Some(header) = sig_mh01_header(data, off) else { return extr_result(false, 0u64) }
-    match decrypt_plan_mh01_only(data, off) {
-        .Some(plan) => {
-            let wrote: bool = decrypt_plan_to_file(input, off, move plan, outdir, "decrypted.bin")
-            return extr_result(wrote, header.total_size)
-        }
-        .None => {},
+    let data = input.view_of()
+    let .Some(h) = sig_mh01_header(data, off) else { return extr_result(false, 0) }
+    let ok = if plan_mh01(data, off) is .Some(plan) { plan.write(input, outdir) } else {
+        carve_input(outdir, "iv.bin", input, off + h.iv_offset, h.iv_size)
+            && carve_input(outdir, "signature.bin", input, off + h.signature_offset, h.signature_size)
+            && carve_input(outdir, "encrypted.bin", input, off + h.encrypted_data_offset, h.encrypted_data_size)
     }
-    let ok_iv: bool = carve_input(outdir, "iv.bin", input, off + header.iv_offset, header.iv_size)
-    let ok: bool = false
-    if ok_iv {
-        let ok_sig: bool = carve_input(outdir, "signature.bin", input, off + header.signature_offset, header.signature_size)
-        if ok_sig {
-            ok = carve_input(outdir, "encrypted.bin", input, off + header.encrypted_data_offset, header.encrypted_data_size)
-        }
-    }
-    extr_result(ok, header.total_size)
+    extr_result(ok, h.total_size)
 }
