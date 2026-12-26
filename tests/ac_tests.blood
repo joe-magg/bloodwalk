@@ -115,3 +115,36 @@ test "ac agrees with a naive search, however the data is split" {
         assert got == expected
     }
 }
+
+/// Patterns and text of few different bytes, so that they overlap in every way.
+test "finds what a search at every position does" {
+    let seed = 1u64
+    let random = [0u64; 4096]
+    for i in 0..4096 {
+        seed = (seed * 48271) % 2147483647
+        random[i] = seed >> 8
+    }
+    let at = 0u64
+    for round in 0..300 {
+        let kinds = 2 + round % 3
+        let patterns = Vec.new<Magic>()
+        for _ in 0..1 + round % 12 {
+            let bytes = [(random[(at + i) % 4096] % kinds).to_u8() for i in 0..1 + random[(at + 9) % 4096] % 7]
+            at = at + 10
+            patterns.push(mk_magic("x", bytes))
+        }
+        let text = [(random[(at + i) % 4096] % kinds).to_u8() for i in 0..80 + round % 9]
+        at = at + 97
+        let expected = Vec.new<(u64, u64)>()
+        for end in 1..=text.len() {
+            // Longest first, then in the order given.
+            for back in 0..8 {
+                let len = 8 - back
+                for p in 0..patterns.len() {
+                    if patterns[p].pat.len() == len && len <= end && text[end - len..end] == patterns[p].pat { expected.push((end - len, p)) }
+                }
+            }
+        }
+        assert ac_find_all(text, ac_build(patterns), 0) == expected
+    }
+}
