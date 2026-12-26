@@ -95,7 +95,11 @@ pub fn cstring(data: [u8], off: u64, max: u64) -> str {
     let stop = if max < data.len() - off { off + max } else { data.len() }
     let end = text_end(data, off, stop)
     if end < stop && !ends_text(data, end) { return "" }
-    try { std.text.from_utf8_slice(data[off..end])? } catch { std.Malformed { .. } => "" }
+    let valid: Option<str> = try { .Some(std.text.from_utf8_slice(data[off..end])?) } catch { std.Malformed { .. } => .None }
+    match valid {
+        .Some(text) => text,
+        .None => "",
+    }
 }
 
 /// Format an epoch timestamp the way Binwalk's `epoch_to_string` does:

@@ -86,7 +86,7 @@ pub fn run_external(tool: ExternalTool, name: str, input: std.ReadMap, file_path
     for a in tool.args.view_of() { argv.push(if a == CARVED { carved.clone() } else { a.clone() }) }
     let exit = run_tool(argv, outdir)
     // Some tools consume their input, so failing to remove it is fine.
-    let _ = try { std.sys.Fs.remove(carved)? } catch { std.sys.IoError { .. } => {} }
+    let _ = try { std.sys.Fs.remove(carved)?; true } catch { std.sys.IoError { .. } => false }
     match exit {
         .None => ToolOutcome { not_run: command },
         .Some(std.sys.Exit.Code { code }) => ToolOutcome { ok: code == 0 || tool.exit_codes.any({ c => c == code.to_u64() }), ran: command },
