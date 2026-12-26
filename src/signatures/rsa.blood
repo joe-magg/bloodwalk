@@ -16,39 +16,37 @@ priv struct RsaKeyType {
 }
 
 priv const RSA_KEY_TYPES: [RsaKeyType; 5] = [
-    RsaKeyType { bits: 1024u64, magic_len: 3u64, magic: b"\x84\x8C\x03\x00", terminator_offset: 142u64 },
-    RsaKeyType { bits: 2048u64, magic_len: 4u64, magic: b"\x85\x01\x0C\x03", terminator_offset: 271u64 },
-    RsaKeyType { bits: 3072u64, magic_len: 4u64, magic: b"\x85\x01\x8C\x03", terminator_offset: 399u64 },
-    RsaKeyType { bits: 4096u64, magic_len: 4u64, magic: b"\x85\x02\x0C\x03", terminator_offset: 527u64 },
-    RsaKeyType { bits: 8192u64, magic_len: 4u64, magic: b"\x85\x04\x0C\x03", terminator_offset: 1039u64 },
+    RsaKeyType { bits: 1024, magic_len: 3, magic: b"\x84\x8C\x03\x00", terminator_offset: 142 },
+    RsaKeyType { bits: 2048, magic_len: 4, magic: b"\x85\x01\x0C\x03", terminator_offset: 271 },
+    RsaKeyType { bits: 3072, magic_len: 4, magic: b"\x85\x01\x8C\x03", terminator_offset: 399 },
+    RsaKeyType { bits: 4096, magic_len: 4, magic: b"\x85\x02\x0C\x03", terminator_offset: 527 },
+    RsaKeyType { bits: 8192, magic_len: 4, magic: b"\x85\x04\x0C\x03", terminator_offset: 1039 },
 ]
 
 pub fn sig_rsa_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    for k in RSA_KEY_TYPES { t.push(mk_magic("rsa", k.magic[0u64..k.magic_len].to_vec())) }
-    t
+    [mk_magic("rsa", k.magic[0..k.magic_len].to_vec()) for k in RSA_KEY_TYPES]
 }
 
 pub fn sig_rsa_parse(data: [u8], off: u64) -> Option<Hit> {
     for k in RSA_KEY_TYPES {
-        if !starts_with(data, off, k.magic[0u64..k.magic_len]) { continue }
-        let size: u64 = k.terminator_offset + 1u64
-        if !has_bytes(data, off, size) || data[off + k.terminator_offset] != 0xD2u8 { return .None }
+        if !starts_with(data, off, k.magic[0..k.magic_len]) { continue }
+        let size = k.terminator_offset + 1
+        if !has_bytes(data, off, size) || data[off + k.terminator_offset] != 0xD2 { return .None }
 
-        let at: u64 = off + k.magic_len
+        let at = off + k.magic_len
         let key_id = get_u64be(data, at)?
-        let usage: u8 = data[at + 8u64]
-        if usage != 1u8 && usage != 2u8 { return .None }
-        let length = get_u16be(data, at + 9u64)?
-        if length > k.bits || length + 7u64 < k.bits { return .None }
+        let usage = data[at + 8]
+        if usage != 1 && usage != 2 { return .None }
+        let length = get_u16be(data, at + 9)?
+        if length > k.bits || length + 7 < k.bits { return .None }
 
-        let key_id_hex: std.bytes.Bytes = std.bytes.Bytes.new()
-        key_id_hex.push_hex(key_id, 16u64, .Upper)
+        let key_id_hex = std.bytes.Bytes.new()
+        key_id_hex.push_hex(key_id, 16, .Upper)
         return .Some(Hit {
             name: "rsa",
             offset: off,
             size: size,
-            description: "RSA encrypted session key, ${k.bits} bits, can sign: ${usage == 1u8}, can encrypt: true, key ID: 0x${std.text.from_utf8_lossy(key_id_hex.view_of())}",
+            description: "RSA encrypted session key, ${k.bits} bits, can sign: ${usage == 1}, can encrypt: true, key ID: 0x${std.text.from_utf8_lossy(key_id_hex.view_of())}",
             confidence: CONF_MED,
         })
     }
