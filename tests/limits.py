@@ -6,6 +6,8 @@ confine() makes such a process fail instead, and bounds the whole run as well.
 import os, resource, subprocess, sys, tempfile
 
 GB = 1 << 30
+# Larger files are not compared (HUGE in harness.py), so nothing needs to write them.
+MAX_FILE = GB + (1 << 20)
 
 
 def meminfo(field):
@@ -58,6 +60,12 @@ def confine():
     if hard != resource.RLIM_INFINITY:
         most = min(most, hard)
     resource.setrlimit(resource.RLIMIT_DATA, (most, most))
+
+    # On some damaged images dmg2img writes for as long as it is allowed to.
+    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE, MAX_FILE))
+    # Tools crash on damaged input all the time. Where a program collects core dumps, 0
+    # would only make it discard them; 1 is what tells Linux not to start it (core(5)).
+    resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
 
     # Extracted trees are large, and /tmp is often memory.
     if "TMPDIR" not in os.environ:
