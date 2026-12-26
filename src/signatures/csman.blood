@@ -56,7 +56,7 @@ pub fn csman_entries(input: std.ReadMap, off: u64, entry: |u64, [u8]| -> bool fr
     if r.limited {
         // Two bytes of zlib header, of which one is checked, and no checksum.
         if size < 2 || get_u8(data, start) != .Some(0x78) { return .None }
-        let inf = deflate_pieces(input, start + 2, end, false, { p => csman_read(mut r, p, entry) })
+        let inf = deflate_pieces(input, start + 2, end, false, { p => csman_read(mut r, p, entry) }, true)
         if !inf.ok || inf.truncated { return .None }
     } else {
         let at = start

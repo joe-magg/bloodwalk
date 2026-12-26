@@ -362,6 +362,15 @@ def main():
     deep_entries.append(("eof",))
     write(out, "dtb/tree_deep.bin", fdt_tree(deep_entries))
 
+    deeper = [("begin", "")]
+    for i in range(1030):
+        deeper.append(("begin", "n"))
+    deeper.append(("prop", "leaf", b"deep"))
+    for i in range(1031):
+        deeper.append(("end",))
+    deeper.append(("eof",))
+    write(out, "dtb/tree_deeper.bin", fdt_tree(deeper))
+
     repeats = [
         ("begin", ""),
         ("begin", "dup"),

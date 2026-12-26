@@ -52,6 +52,8 @@ priv struct DfState {
     dist: [u32; 768]
     /// The input ended before the stream did, which upstream takes for its end.
     truncated: bool = false
+    /// The first byte of `out` that a match may refer to.
+    floor: u64 = 0
 }
 
 priv const DF_WINDOW: u64 = 32768
@@ -398,6 +400,7 @@ priv fn df_codes(mut st: DfState, data: [u8]) -> DfStep {
     let dist: [u32] = st.dist[0u64..768u64]
     let br: DfBits = st.br
     let out_pos: u64 = st.out_pos
+    let floor = st.floor
     let step: DfStep = DfStep.PieceFull
     while out_pos < DF_PIECE_END {
         // The longest symbol pair with its extra bits takes 48 bits.
@@ -431,7 +434,9 @@ priv fn df_codes(mut st: DfState, data: [u8]) -> DfStep {
             step = DfStep.StreamEnd
             break
         }
-        df_copy(mut out, out_pos, df_value(d, br.buf), len)
+        let distance = df_value(d, br.buf)
+        if distance > out_pos - floor { return DfStep.Bad }
+        df_copy(mut out, out_pos, distance, len)
         br.buf = br.buf >> d_used
         br.live = br.live - d_used
         out_pos = out_pos + len
@@ -493,14 +498,18 @@ priv fn df_next_piece(mut st: DfState) {
     }
     st.total_len = st.total_len + from
     st.out_pos = DF_WINDOW
+    st.floor = 0
 }
 
 /// Decode one raw RFC 1951 stream in `input[start..end]`, passing its output on in pieces
 /// until `piece` returns false. With `checksum` also computes the output's Adler-32.
-pub fn deflate_pieces(input: std.ReadMap, start: u64, end: u64, checksum: bool, piece: |[u8]| -> bool from { piece }) -> DfResult {
+/// Matches may refer to zeros before the start of the output, as in upstream's streaming
+/// decoder, unless `strict`, as in the one it uses for data in memory.
+pub fn deflate_pieces(input: std.ReadMap, start: u64, end: u64, checksum: bool, piece: |[u8]| -> bool from { piece }, strict: bool = false) -> DfResult {
     let r = DfResult { ok: false, consumed: 0, out_len: 0 }
     if start > end || end > input.len() { return r }
     let st = df_new()
+    if strict { st.floor = DF_WINDOW }
     let sum: u32 = 1
     loop {
         let step = df_piece(mut st, input, start, end)

@@ -32,6 +32,20 @@ priv fn matter_read_le(data: [u8], at: u64, width: u64) -> Option<u64> {
     get_u64le(data, at)
 }
 
+/// Upstream keeps the last element of each tag, and a field whose element then has
+/// another type than expected is taken as missing.
+priv fn matter_reset_tag(mut result: MatterOtaHeader, tag: u64) {
+    match tag {
+        0 => result.vendor_id = 0,
+        1 => result.product_id = 0,
+        3 => result.version = "",
+        4 => result.payload_size = 0,
+        8 => result.image_digest_type = 0,
+        9 => result.image_digest = "",
+        _ => {},
+    }
+}
+
 priv fn matter_parse_tlv(data: [u8], mut result: MatterOtaHeader) -> bool {
     let next: u64 = 0u64
     let last: u64 = 0u64
@@ -55,18 +69,18 @@ priv fn matter_parse_tlv(data: [u8], mut result: MatterOtaHeader) -> bool {
             }
             _ => return false,
         }
+        if tag is .Some(t) {
+            if t >= MATTER_FIELDS.len() { return false }
+            matter_reset_tag(mut result, t)
+        }
         let field_offset: u64 = if tag_control == 0u8 { 1u64 } else { 2u64 }
         let new_offset: u64 = 0u64
         if element_type == 21u8 || element_type == 24u8 {
             new_offset = field_offset
-            if tag is .Some(t) {
-                if t >= MATTER_FIELDS.len() { return false }
-            }
         } else if element_type >= 4u8 && element_type <= 7u8 {
             let .Some(v) = matter_read_le(rest, field_offset, width) else { return false }
             new_offset = field_offset + width
             if tag is .Some(t) {
-                if t >= MATTER_FIELDS.len() { return false }
                 match t {
                     0u64 => result.vendor_id = v,
                     1u64 => result.product_id = v,
@@ -82,7 +96,6 @@ priv fn matter_parse_tlv(data: [u8], mut result: MatterOtaHeader) -> bool {
             let s: str = cstring(rest, start, len)
             new_offset = start + len
             if tag is .Some(t) {
-                if t >= MATTER_FIELDS.len() { return false }
                 if t == 3u64 { result.version = s.clone() }
             }
         } else if element_type >= 16u8 && element_type <= 19u8 {
@@ -91,7 +104,6 @@ priv fn matter_parse_tlv(data: [u8], mut result: MatterOtaHeader) -> bool {
             if len > rest.len() - start { return false }
             new_offset = start + len
             if tag is .Some(t) {
-                if t >= MATTER_FIELDS.len() { return false }
                 if t == 9u64 { result.image_digest = std.enc.hex_str_in(rest[start..start + len], .Lower) }
             }
         } else {

@@ -218,6 +218,15 @@ _dup_tlv = (tlv_uint(0, 0, 1) + tlv_uint(0, 1, 0xBEEF)
             + tlv_octet(9, 0, b"\x01\x02") + tlv_octet(9, 0, b"\x03\x04\x05")
             + tlv_uint(4, 1, 0) + tlv_uint(8, 0, 0))
 put("matter_ota_dup_zero.bin", matter(_dup_tlv))
+# A later tag of a different type replaces the field in the latest-value map,
+# so the field falls back to its default.
+_mixed_tlv = (tlv_uint(0, 1, 0x1234) + tlv_str(0, 0, b"vendor")
+              + tlv_uint(1, 1, 0x5678) + bytes([0x35, 1])
+              + tlv_str(3, 0, b"1.2") + tlv_uint(3, 0, 7)
+              + tlv_uint(4, 1, 8) + tlv_str(4, 0, b"nine")
+              + tlv_uint(8, 0, 1) + tlv_octet(8, 0, b"x")
+              + tlv_octet(9, 0, b"\x01\x02") + tlv_uint(9, 0, 9))
+put("matter_ota_dup_mixed_zero.bin", matter(_mixed_tlv))
 # String stops at its first NUL; invalid UTF-8 becomes the empty string.
 put("matter_ota_nulstr_zero.bin",
     matter(tlv_str(3, 0, b"1.2\x00ignored") + tlv_uint(4, 0, 0)))
@@ -320,6 +329,10 @@ put("csman_bad_comp_magic.bin", b"CS" + struct.pack("<HIII", 0, 20, 0, 21)
     + b"\x79\xda" + b"\x00" * 18)
 put("csman_bad_deflate.bin", b"CS" + struct.pack("<HIII", 0, 8, 0, 9)
     + b"\x78\xda" + b"\xff" * 6)
+# DEFLATE match before the start of the output: upstream decodes into a
+# non-wrapping buffer and rejects it.
+put("csman_comp_far_distance.bin",
+    bytes.fromhex("435300001200000000000030136900c97800ab0833116261285f2df06160ca60009d"))
 put("csman_raw_trunc_entries.bin",
     b"CS" + struct.pack("<HIII", 0, 20, 0, 20) + b"\x00" * 8)
 put("csman_no_eof.bin", csman_raw([(1, b"ab")], True, end=b""))
