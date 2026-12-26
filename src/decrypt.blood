@@ -4,26 +4,8 @@
 /// Deciding only decrypts single blocks. The output is then streamed.
 namespace bloodwalk
 
-priv const MH01_KEYS: [str; 16] = [
-    "927fc5786df1a9557524a0289e1e3f3b", // E15 > v1.20
-    "044b4e59846ecee953662ff2238fcc23", // E15 v1.00 - v1.20
-    "238a29b9432f688e30b701548c753146", // E30 > v1.10
-    "4d5ee2c8b5d0fdd9a9a2d351ba897752", // E30 v1.00 - v1.10
-    "1ae6c79be7d069ca74df7670bdfc4952", // M18
-    "05c79b73cf88619d7b9725505cfd718f", // M30 > v1.10
-    "b4517d9b98e04d9f075f5e78c743e097", // M30 v1.02 - v1.10
-    "1bfb1004e29f9eb76dbe26eb0dd87cd1", // M32 > v1.10
-    "6b29f1d663a21b35fb45b69a42649f5e", // M32 v1.00 - 1.10
-    "6420da70a975455e4ddd6b8fa5b652e7", // M60 > v1.10
-    "c5f8a1e22f808abc84f2e4a6fa5f10bb", // M60 v1.10
-    "6b5a65dbc1ebc492ac6d8efbbb59ae09", // R12 > v1.10
-    "a4f7c17c3e0aa4532c2024ce6ac5f17c", // R12 v1.00 - v1.10
-    "7b4df82f7f042b9d0b40971be0ff53c4", // R15 > v1.20
-    "70070e579f97548a96a7794d4d779376", // R15 v1.00 - v1.20
-    "6276ccf4c1d8d6f54b481095e78ff97f", // R18
-]
-
-priv const DLK_KEYS: [str; 16] = [
+/// By model. The order matters to `plan_dlk`: on a short image a wrong key can seem right.
+priv const DLINK_KEYS: [str; 16] = [
     "044b4e59846ecee953662ff2238fcc23", // E15 v1.00 - v1.20
     "927fc5786df1a9557524a0289e1e3f3b", // E15 > v1.20
     "4d5ee2c8b5d0fdd9a9a2d351ba897752", // E30 v1.00 - v1.10
@@ -181,7 +163,7 @@ pub fn plan_mh01(data: [u8], off: u64) -> Option<DecryptPlan> {
     let iv = unhex16(data[off + 0x20..off + 0x40])?
     let start = off + 0x41
     if !has_bytes(data, start, len) { return .None }
-    for password in MH01_KEYS {
+    for password in DLINK_KEYS {
         if openssl_plan(data, start, start + len, std.bytes.of_str(password), .Sha256, .Some(iv), 4) is .Some(plan) {
             if plan.finds(data, 0, 0, b"MH01") { return .Some(plan) }
         }
@@ -205,7 +187,7 @@ priv fn plan_dlk(data: [u8], off: u64) -> Option<DecryptPlan> {
     let len = get_u32le(data, inner + 0x2C)?
     let start = inner + 0x50
     if !has_bytes(data, start, len) { return .None }
-    for hex in DLK_KEYS {
+    for hex in DLINK_KEYS {
         let key = aes_key(std.bytes.of_str(hex))?
         if dlk_padding_ok(key, data, start, len, chunk) {
             return .Some(DecryptPlan { key: move key, iv: .None, start: start, len: len, chunk: chunk, padded: true })

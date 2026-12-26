@@ -39,17 +39,8 @@ priv fn cramfs_parse_header(data: [u8], base: u64) -> Option<CramfsHeader> {
 /// taken as zero. `size` covers at least the superblock.
 priv fn cramfs_image_crc32(input: std.ReadMap, base: u64, size: u64) -> u64 {
     let data = input.view_of()
-    let zeros = [0u8; 4]
-    let head = crc32_update(0xFFFFFFFF, data, base, 32)
-    let crc = crc32_update(head, zeros, 0, 4)
-    let at = base + 36
-    let end = base + size
-    while end - at > RELEASE_STEP {
-        crc = crc32_update(crc, data, at, RELEASE_STEP)
-        release_pages(input)
-        at = at + RELEASE_STEP
-    }
-    (crc32_update(crc, data, at, end - at) ^ 0xFFFFFFFF).to_u64()
+    let crc = std.hash.crc32_from(std.hash.crc32(data[base..base + 32]), [0u8; 4])
+    crc32_more(crc, input, base + 36, base + size).to_u64()
 }
 
 pub fn sig_cramfs_parse(input: std.ReadMap, off: u64) -> Option<Found> {
