@@ -1,9 +1,9 @@
 # bloodwalk
 
-Rewrite of [Binwalk](https://github.com/ReFirmLabs/binwalk)
+Rewrite of firmware analysis tool [Binwalk](https://github.com/ReFirmLabs/binwalk)
 in [Blood](https://github.com/anomalyco/blood).
 
-It follows Binwalk's upstream version (last commit August 2026), which has more formats than its last release, 3.1.0. On real firmware it is usually more than twice as fast, and it
+It follows Binwalk's upstream version ([last commit August 2026](https://github.com/ReFirmLabs/binwalk/commit/26713972e3f9f52dc37d4a421c4554b0bd9e82ef)). On real firmware it is usually more than twice as fast, and it
 needs less memory.
 
     bloodwalk firmware.bin                 # scan
@@ -65,7 +65,7 @@ each file are in `tests/bench-results`. Additional tests, benchmarking, and repr
 ## More
 
 - [Differences from Binwalk][differences]: mostly bugs that bloodwalk does not have,
-  and what changed since Binwalk 3.1.0 and bloodwalk 0.1.0.
+  and what changed since bloodwalk 0.1.0 (based on [Binwalk 3.1.0](https://github.com/ReFirmLabs/binwalk/releases/tag/v3.1.0), the last release).
 - [Contributing][contributing]: building, and adding a format.
 - [Tests][tests]: how bloodwalk is compared with Binwalk.
 
