@@ -30,7 +30,7 @@ ROOT = os.path.dirname(H.HERE)
 BIN = os.path.join(ROOT, "bloodwalk-test")
 BLOOD = os.environ.get("BLOOD", "blood")
 COSTS = os.path.join(H.HERE, "costs.json")
-SCRIPTS = "".join(H.digest(os.path.join(H.HERE, f)) for f in ("harness.py", "t"))
+SCRIPTS = "".join(H.digest(os.path.join(H.HERE, f)) for f in ("harness.py", "t", "cost.py"))
 PERF = os.path.join(os.path.dirname(H.SAMPLES), "samples-perf")
 CHECKS = ["unit", "scan", "extract", "tools", "fuzz", "cost"]
 FORMATS = tomllib.load(open(os.path.join(H.HERE, "formats.toml"), "rb"))
@@ -190,7 +190,13 @@ class Runner:
             f.write(small * min(200, 1 + (1 << 20) // max(1, len(small))))
         return path
 
-    def cost(self, name, argv, limits, seen):
+    def cost(self, name, flags, path, limits, seen):
+        work = lambda: self.measure(name, [*flags, path], limits, seen)
+        if self.a.accept_costs:
+            return work()
+        return self.remembered("cost", (name, self.sha(path), limits.get(name)), work)
+
+    def measure(self, name, argv, limits, seen):
         """The lowest of up to 5 tries: idle threads spin for a varying time."""
         old, best = limits.get(name), None
         for _ in range(5):
@@ -303,12 +309,12 @@ def main():
                 cases += [Case(f, "fuzz", f"mutation {i}", lambda f=f, l=live, i=i: r.fuzz(f, l, i)) for i in range(a.n if live else 0)]
             if "cost" in checks and paths:
                 if f not in ("firmware", "unknown", "extraction"):
-                    costs.append(Case(f, "cost", "many candidates", lambda f=f, p=paths: r.cost(f, ["-q", r.soup(f, p)], limits, seen)))
+                    costs.append(Case(f, "cost", "many candidates", lambda f=f, p=paths: r.cost(f, ["-q"], r.soup(f, p), limits, seen)))
                 bigs = FORMATS[f].get("perf", [])
                 for big in [b for b in bigs if not os.path.exists(os.path.join(PERF, b))]:
                     print(f"warning: no {os.path.join(PERF, big)}, so its cost is not measured")
                 for big in [b for b in bigs if os.path.exists(os.path.join(PERF, b))]:
-                    costs.append(Case(f, "cost", f"extract {big}", lambda b=big: r.cost(b, ["-q", "-e", "-M", os.path.join(PERF, b)], limits, seen)))
+                    costs.append(Case(f, "cost", f"extract {big}", lambda b=big: r.cost(b, ["-q", "-e", "-M"], os.path.join(PERF, b), limits, seen)))
         if "cli" in names and "scan" in checks:
             import cli_cases
             cases += [Case("cli", "scan", label, run) for label, run in cli_cases.cases(BIN)]
