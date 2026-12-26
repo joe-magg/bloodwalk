@@ -9,11 +9,11 @@ ARG SNAPSHOT=20261220T000000Z
 RUN apt-get update --snapshot "$SNAPSHOT" \
     && apt-get install -y --snapshot "$SNAPSHOT" clang curl git lld musl-dev
 ARG BLOOD_VERSION=0.0.22
-ARG TARGETARCH=amd64
-RUN case "$TARGETARCH" in \
+ARG TARGETARCH
+RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
         amd64) arch=x86_64 sum=f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b ;; \
         arm64) arch=arm64 sum=2a40114ff137097ea3910351f8859762712af567d5d4387ccf92ed15071da468 ;; \
-        *) echo "no Blood release for $TARGETARCH"; exit 1 ;; \
+        *) echo "no Blood release for ${TARGETARCH:-$(dpkg --print-architecture)}"; exit 1 ;; \
     esac \
     && curl -fsSL -o /tmp/blood.tar.gz "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-$arch.tar.gz" \
     && echo "$sum  /tmp/blood.tar.gz" | sha256sum -c \

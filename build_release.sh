@@ -13,7 +13,15 @@ trap '"$engine" rm "$box" >/dev/null; rm -rf "$work"' EXIT
 "$engine" cp "$box:/release" "$work/release"
 
 version=$("$work/release/bloodwalk" --version | cut -d' ' -f2)
-name=bloodwalk-$version-linux-$(uname -m)
+# The ELF machine says which architecture the image built for, even when the
+# build was cross-platform and the host is another.
+machine=$(od -An -tx1 -j18 -N2 "$work/release/bloodwalk" | tr -d ' \n')
+case "$machine" in
+    3e00) arch=x86_64 ;;
+    b700) arch=aarch64 ;;
+    *) echo "unknown binary architecture: $machine" >&2; exit 1 ;;
+esac
+name=bloodwalk-$version-linux-$arch
 mv "$work/release" "$work/$name"
 chmod 755 "$work/$name" "$work/$name/bloodwalk"
 chmod 644 "$work/$name"/*LICENSE*
