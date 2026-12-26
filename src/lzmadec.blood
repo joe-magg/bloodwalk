@@ -115,7 +115,7 @@ priv fn lzcheck_verify(mut c: LzCheck, data: [u8], off: u64) -> bool {
 
 @derive(Copy)
 priv struct LzRange {
-    /// Position in the 64 bytes that the current symbol may read.
+    /// Position in the input.
     at: u64
     range: u32
     code: u32
@@ -141,7 +141,7 @@ priv const LZP_MASK: u64 = 2047
 priv fn LzRange.normalize(mut r: LzRange, src: [u8]) {
     if r.range < 0x01000000 {
         r.range = r.range << 8
-        r.code = (r.code << 8) | src[r.at & 63].to_u32()
+        r.code = (r.code << 8) | src[r.at].to_u32()
         r.at = r.at + 1
     }
 }
@@ -531,8 +531,7 @@ priv fn lzdec_run(data: [u8], mut d: LzDec) -> LzStatus {
 /// stop are one comparison with `stop`. They are told apart after the loop.
 @overflow(wrap)
 priv fn lzd_symbols(input: [u8], from: u64, pause: u64, mut d: LzDec) -> LzStatus {
-    let r = LzRange { at: 0, range: d.range, code: d.code }
-    let base = from
+    let r = LzRange { at: from, range: d.range, code: d.code }
     let state = d.state
     let (rep0, rep1, rep2, rep3) = (d.rep0, d.rep1, d.rep2, d.rep3)
     let (pos_mask, lp_mask, lc, dict) = (d.pos_mask, d.lp_mask, d.lc, d.dict_size)
@@ -548,33 +547,30 @@ priv fn lzd_symbols(input: [u8], from: u64, pause: u64, mut d: LzDec) -> LzStatu
     let status = LzStatus.Drain
 
     loop {
-        while fill < stop && base <= pause {
-            let src = input[base..base + 64]
+        while fill < stop && r.at <= pause {
             let position = fill - origin
             let pos_state = position & pos_mask
-            if !r.test(src, mut d.probs, LZP_MATCH + state * 16 + pos_state) {
+            if !r.test(input, mut d.probs, LZP_MATCH + state * 16 + pos_state) {
                 let previous: u64 = if position == 0 { 0 } else { w[fill - 1].to_u64() }
                 let context = (((position & lp_mask) << lc) + (previous >> (8 - lc))) & 15
                 if state < 7 {
                     state = if state <= 3 { 0 } else { state - 3 }
-                    w[fill] = r.literal(src, mut d.lit[context])
+                    w[fill] = r.literal(input, mut d.lit[context])
                 } else {
                     state = if state <= 9 { state - 3 } else { state - 6 }
-                    w[fill] = r.matched_literal(src, mut d.lit[context], w[fill - rep0 - 1].to_u64())
+                    w[fill] = r.matched_literal(input, mut d.lit[context], w[fill - rep0 - 1].to_u64())
                 }
                 fill = fill + 1
-                base = base + r.at
-                r.at = 0
                 continue
             }
             let len: u64 = 1
-            if !r.test(src, mut d.probs, LZP_REP + state) {
+            if !r.test(input, mut d.probs, LZP_REP + state) {
                 state = if state < 7 { 7 } else { 10 }
                 rep3 = rep2
                 rep2 = rep1
                 rep1 = rep0
-                len = r.length(src, mut d.probs, LZP_MATCH_LEN, pos_state)
-                rep0 = r.distance(src, mut d.probs, len)
+                len = r.length(input, mut d.probs, LZP_MATCH_LEN, pos_state)
+                rep0 = r.distance(input, mut d.probs, len)
                 // Later uses need no check: the output only grows.
                 if rep0 >= position || rep0 >= dict {
                     status = if rep0 == 0xFFFFFFFF && d.eopm_valid { .End } else { .Invalid }
@@ -585,11 +581,11 @@ priv fn lzd_symbols(input: [u8], from: u64, pause: u64, mut d: LzDec) -> LzStatu
                     status = .Invalid
                     break
                 }
-                if r.test(src, mut d.probs, LZP_REP0 + state) {
+                if r.test(input, mut d.probs, LZP_REP0 + state) {
                     let chosen = rep1
-                    if r.test(src, mut d.probs, LZP_REP1 + state) {
+                    if r.test(input, mut d.probs, LZP_REP1 + state) {
                         chosen = rep2
-                        if r.test(src, mut d.probs, LZP_REP2 + state) {
+                        if r.test(input, mut d.probs, LZP_REP2 + state) {
                             chosen = rep3
                             rep3 = rep2
                         }
@@ -598,24 +594,22 @@ priv fn lzd_symbols(input: [u8], from: u64, pause: u64, mut d: LzDec) -> LzStatu
                     rep1 = rep0
                     rep0 = chosen
                     len = 0
-                } else if r.test(src, mut d.probs, LZP_REP0_LONG + state * 16 + pos_state) {
+                } else if r.test(input, mut d.probs, LZP_REP0_LONG + state * 16 + pos_state) {
                     len = 0
                 }
                 if len == 0 {
                     state = if state < 7 { 8 } else { 11 }
-                    len = r.length(src, mut d.probs, LZP_REP_LEN, pos_state)
+                    len = r.length(input, mut d.probs, LZP_REP_LEN, pos_state)
                 } else {
                     state = if state < 7 { 9 } else { 11 }
                 }
             }
             lzd_copy_match(mut w, fill, rep0 + 1, len)
             fill = fill + len
-            base = base + r.at
-            r.at = 0
         }
         if status == LzStatus.End {
             // `r.at` still counts from the marker, which left room for this.
-            r.normalize(input[base..base + 64])
+            r.normalize(input)
             if r.code != 0 { status = .Invalid }
             break
         }
@@ -630,9 +624,7 @@ priv fn lzd_symbols(input: [u8], from: u64, pause: u64, mut d: LzDec) -> LzStatu
             status = .Invalid
             break
         }
-        r.normalize(input[base..base + 64])
-        base = base + r.at
-        r.at = 0
+        r.normalize(input)
         if r.code == 0 || !d.allow_eopm {
             status = if r.code == 0 { .End } else { .Invalid }
             break
@@ -645,7 +637,7 @@ priv fn lzd_symbols(input: [u8], from: u64, pause: u64, mut d: LzDec) -> LzStatu
     d.produced = d.produced + (fill - started)
     d.range = r.range
     d.code = r.code
-    d.pos = d.pos + (base + r.at - from)
+    d.pos = d.pos + (r.at - from)
     d.state = state
     d.rep0 = rep0
     d.rep1 = rep1
