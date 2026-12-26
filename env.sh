@@ -11,3 +11,5 @@ export BW_SAMPLES="$BW_TOOLCHAIN/samples"
 export BW_REF="${BW_REF:-$BW_TOOLCHAIN/binwalk-dev/binwalk}"
 # Extraction tools, when present, for both bloodwalk and the oracle.
 [ -d "$BW_TOOLCHAIN/tools/bin" ] && export PATH="$BW_TOOLCHAIN/tools/bin:$PATH"
+# Where Blood keeps what it built. Delete it for a clean build.
+export BLOOD_DB="${BLOOD_DB:-$HOME/.cache/bloodwalk-build/$(basename "$_bw_here")}"

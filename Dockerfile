@@ -8,10 +8,10 @@ RUN apt-get update && apt-get install -y ca-certificates
 ARG SNAPSHOT=20261220T000000Z
 RUN apt-get update --snapshot "$SNAPSHOT" \
     && apt-get install -y --snapshot "$SNAPSHOT" clang curl git lld musl-dev
-ARG BLOOD_VERSION=0.0.22
+ARG BLOOD_VERSION=0.0.23
 RUN case "$(dpkg --print-architecture)" in \
-        amd64) arch=x86_64 sum=f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b ;; \
-        arm64) arch=arm64 sum=2a40114ff137097ea3910351f8859762712af567d5d4387ccf92ed15071da468 ;; \
+        amd64) arch=x86_64 sum=22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a ;; \
+        arm64) arch=arm64 sum=d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e ;; \
         *) echo "no Blood release for $(dpkg --print-architecture)"; exit 1 ;; \
     esac \
     && curl -fsSL -o /tmp/blood.tar.gz "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-$arch.tar.gz" \

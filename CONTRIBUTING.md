@@ -9,14 +9,14 @@ Binwalk has it.
 ## Building
 
 Needs Clang 18 or newer, Git, a CPU no older than Intel Haswell or AMD Zen, and
-[Blood](https://github.com/anomalyco/blood) 0.0.22. To install it in `~/.blood`:
+[Blood](https://github.com/anomalyco/blood) 0.0.23. To install it in `~/.blood`:
 
-    curl -fsSL -o /tmp/blood.sh https://github.com/anomalyco/blood/raw/v0.0.22/tools/install/install.sh
-    sh /tmp/blood.sh --version 0.0.22
+    curl -fsSL -o /tmp/blood.sh https://github.com/anomalyco/blood/raw/v0.0.23/tools/install/install.sh
+    sh /tmp/blood.sh --version 0.0.23
     export PATH="$HOME/.blood/bin:$PATH"
 
 Another version of Blood downloads this one by itself when it is run here. If it
-refuses because this one is too old, run `export BLOOD_TOOLCHAIN=0.0.22`. If Clang
+refuses because this one is too old, run `export BLOOD_TOOLCHAIN=0.0.23`. If Clang
 has another name, such as `clang-19` on Debian 12, set `BLOOD_CC=clang-19`. Then:
 
     blood pkg fetch    # once
