@@ -3,8 +3,7 @@
 /// Markers are walked from start to end: each is 0xFF, an id, and unless the id
 /// has no length field, a big-endian length covering itself and the payload.
 /// A start-of-scan payload runs to 0xFF followed by anything but 0x00 or a
-/// restart marker; the first end marker gives the size. The parser does not
-/// re-check the magic bytes; the signature matcher does.
+/// restart marker; the first end marker gives the size.
 namespace bloodwalk
 
 pub fn sig_jpeg_magics() -> Vec<Magic> {
@@ -16,11 +15,11 @@ pub fn sig_jpeg_magics() -> Vec<Magic> {
 }
 
 priv fn jpeg_no_length(marker: u8) -> bool {
-    marker == 0x00u8 || marker == 0x01u8 || (marker >= 0xD0u8 && marker <= 0xD9u8)
+    marker == 0 || marker == 1 || (marker >= 0xD0 && marker <= 0xD9)
 }
 
 priv fn jpeg_sos_skip(marker: u8) -> bool {
-    marker == 0x00u8 || (marker >= 0xD0u8 && marker <= 0xD7u8)
+    marker == 0 || (marker >= 0xD0 && marker <= 0xD7)
 }
 
 priv fn jpeg_data_size(input: std.ReadMap, off: u64) -> Option<u64> {
@@ -58,6 +57,6 @@ pub fn sig_jpeg_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
         size: size,
         description: "JPEG image, total size: ${size} bytes",
         confidence: CONF_MED,
-        declined: off == 0u64 && size == input.len(),
+        declined: off == 0 && size == input.len(),
     })
 }

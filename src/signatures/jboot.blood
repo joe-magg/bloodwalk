@@ -1,25 +1,26 @@
 /// jboot: port of binwalk signatures/jboot.rs, structures/jboot.rs and
 /// extractors/jboot.rs (the SCH2 parser dry-runs the extractor, so both the
-/// header CRC and the kernel CRC are checked, matching Rust).
+/// header CRC and the kernel CRC are checked, matching Binwalk).
 ///
 /// Three variants share this module:
 ///   - jboot_arm:  18-byte magic (16 NULs + "BH") found 48 bytes into an
-///                 80-byte header; validates reserved2..8, lpvs, mbz, header_id
-///                 and header_version <= 4; confidence MEDIUM.
-///   - jboot_stag: 4-byte magic + 16-byte header; requires image_size > 16,
-///                 factory (cmark 0xFF) or system-upgrade (cmark == id), and
-///                 offset + 16 + image_size strictly less than file length;
-///                 confidence LOW.
+///                 80-byte header; reserved2..8 zero, lpvs 1, mbz 0,
+///                 header_id 0x4842, header_version <= 4; confidence MEDIUM.
+///   - jboot_stag: 4-byte magic + 16-byte header; image_size > 16, factory
+///                 (cmark 0xFF) or system-upgrade (cmark == id), and the total
+///                 strictly less than the file length; confidence LOW.
 ///   - jboot_sch2: 4-byte magic + 40-byte header; version 2, header_size 40,
-///                 compression type 0..3, header CRC32 with the CRC field
-///                 zeroed, plus kernel data CRC32; confidence HIGH, size =
-///                 40 + kernel_image_size.
-///
-/// The ARM parser guards magic offsets below 48 rather than subtracting past
-/// zero; the release oracle wraps to a huge slice start and rejects the same.
+///                 compression 0..3, header CRC32 with the CRC field zeroed,
+///                 plus kernel data CRC32; confidence HIGH.
 namespace bloodwalk
 
 priv const JBOOT_ARM_MAGIC: [u8; 18] = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00BH"
+priv const JBOOT_ARM_MAGIC_OFFSET: u64 = 48
+priv const JBOOT_ARM_STRUCTURE_OFFSET: u64 = 12
+priv const JBOOT_ARM_STRUCTURE_SIZE: u64 = 68
+priv const JBOOT_ARM_HEADER_SIZE: u64 = JBOOT_ARM_STRUCTURE_SIZE + JBOOT_ARM_STRUCTURE_OFFSET
+priv const JBOOT_STAG_HEADER_SIZE: u64 = 16
+priv const JBOOT_SCH2_HEADER_SIZE: u64 = 40
 
 pub fn sig_jboot_arm_magics() -> Vec<Magic> { [mk_magic("jboot_arm", JBOOT_ARM_MAGIC.to_vec())] }
 
@@ -40,136 +41,106 @@ pub fn sig_jboot_sch2_magics() -> Vec<Magic> {
 }
 
 pub fn sig_jboot_arm_parse(data: [u8], off: u64) -> Option<Hit> {
-    let MAGIC_OFFSET: u64 = 48u64
-    let STRUCTURE_OFFSET: u64 = 12u64
-    let STRUCTURE_SIZE: u64 = 68u64
-    let HEADER_SIZE: u64 = STRUCTURE_SIZE + STRUCTURE_OFFSET
+    if off < JBOOT_ARM_MAGIC_OFFSET || !starts_with(data, off, JBOOT_ARM_MAGIC) { return .None }
+    let hs = off - JBOOT_ARM_MAGIC_OFFSET
+    if !has_bytes(data, hs, JBOOT_ARM_HEADER_SIZE) { return .None }
 
-    // Magic-relative slice guard: the oracle wraps the subtraction in release.
-    if off < MAGIC_OFFSET { return .None }
-    if !starts_with(data, off, JBOOT_ARM_MAGIC) { return .None }
+    let rom_id = cstring(data, hs, JBOOT_ARM_STRUCTURE_OFFSET)
+    let b = hs + JBOOT_ARM_STRUCTURE_OFFSET
+    let reserved2 = get_u32le(data, b + 8)?
+    let reserved3 = get_u16le(data, b + 12)?
+    let lpvs = get_u8(data, b + 14)?
+    let mbz = get_u8(data, b + 15)?
+    let erase_start = get_u32le(data, b + 20)?
+    let erase_size = get_u32le(data, b + 24)?
+    let data_start = get_u32le(data, b + 28)?
+    let data_size = get_u32le(data, b + 32)?
+    let reserved4 = get_u32le(data, b + 36)?
+    let reserved5 = get_u32le(data, b + 40)?
+    let reserved6 = get_u32le(data, b + 44)?
+    let reserved7 = get_u32le(data, b + 48)?
+    let header_id = get_u16le(data, b + 52)?
+    let header_version = get_u16le(data, b + 54)?
+    let reserved8 = get_u16le(data, b + 56)?
 
-    let hs: u64 = off - MAGIC_OFFSET
-    if !has_bytes(data, hs, HEADER_SIZE) { return .None }
-
-    let rom_id: str = cstring(data, hs, STRUCTURE_OFFSET)
-
-    // Structure starts at hs + STRUCTURE_OFFSET.
-    let b: u64 = hs + STRUCTURE_OFFSET
-    let reserved2 = get_u32le(data, b + 8u64)?
-    let reserved3 = get_u16le(data, b + 12u64)?
-    let lpvs = get_u8(data, b + 14u64)?
-    let mbz = get_u8(data, b + 15u64)?
-    let erase_start = get_u32le(data, b + 20u64)?
-    let erase_size = get_u32le(data, b + 24u64)?
-    let data_start = get_u32le(data, b + 28u64)?
-    let data_size = get_u32le(data, b + 32u64)?
-    let reserved4 = get_u32le(data, b + 36u64)?
-    let reserved5 = get_u32le(data, b + 40u64)?
-    let reserved6 = get_u32le(data, b + 44u64)?
-    let reserved7 = get_u32le(data, b + 48u64)?
-    let header_id = get_u16le(data, b + 52u64)?
-    let header_version = get_u16le(data, b + 54u64)?
-    let reserved8 = get_u16le(data, b + 56u64)?
-
-    if reserved2 != 0u64 || reserved3 != 0u64
-        || reserved4 != 0u64 || reserved5 != 0u64
-        || reserved6 != 0u64 || reserved7 != 0u64
-        || reserved8 != 0u64 {
-        return .None
-    }
-    if lpvs != 1u64 || mbz != 0u64 { return .None }
-    if header_id != 0x4842u64 { return .None }
-    if header_version > 4u64 { return .None }
-
-    let description: str = "JBOOT firmware header, header size: ${HEADER_SIZE} bytes, ROM ID: ${rom_id}, erase offset: 0x${hex_upper(erase_start)}, erase size: 0x${hex_upper(erase_size)}, data flash offset: 0x${hex_upper(data_start)}, data size: 0x${hex_upper(data_size)}"
+    if reserved2 != 0 || reserved3 != 0 || reserved4 != 0 || reserved5 != 0
+        || reserved6 != 0 || reserved7 != 0 || reserved8 != 0 { return .None }
+    if lpvs != 1 || mbz != 0 || header_id != 0x4842 || header_version > 4 { return .None }
 
     .Some(Hit {
         name: "jboot_arm",
         offset: hs,
-        size: HEADER_SIZE,
-        description: description,
+        size: JBOOT_ARM_HEADER_SIZE,
+        description: "JBOOT firmware header, header size: ${JBOOT_ARM_HEADER_SIZE} bytes, ROM ID: ${rom_id}, erase offset: 0x${hex_upper(erase_start)}, erase size: 0x${hex_upper(erase_size)}, data flash offset: 0x${hex_upper(data_start)}, data size: 0x${hex_upper(data_size)}",
         confidence: CONF_MED,
     })
 }
 
 pub fn sig_jboot_stag_parse(data: [u8], off: u64) -> Option<Hit> {
-    let HEADER_SIZE: u64 = 16u64
-
     // The first byte (cmark) is checked below.
-    if !starts_with(data, off + 1u64, b"\x04\x24\x2b") { return .None }
-    if !has_bytes(data, off, HEADER_SIZE) { return .None }
+    if !starts_with(data, off + 1, b"\x04\x24\x2b") { return .None }
+    if !has_bytes(data, off, JBOOT_STAG_HEADER_SIZE) { return .None }
 
     let cmark = get_u8(data, off)?
-    let id = get_u8(data, off + 1u64)?
-    let image_size = get_u32le(data, off + 8u64)?
+    let id = get_u8(data, off + 1)?
+    let image_size = get_u32le(data, off + 8)?
 
-    if image_size <= HEADER_SIZE { return .None }
-    let is_factory: bool = cmark == 0xffu64
-    let is_sysupgrade: bool = cmark == id.to_u64()
+    if image_size <= JBOOT_STAG_HEADER_SIZE { return .None }
+    let is_factory = cmark == 0xff
+    let is_sysupgrade = cmark == id
     if !is_factory && !is_sysupgrade { return .None }
 
-    // Rust requires offset + header_size + image_size < file len (strict).
-    let end: u64 = off + HEADER_SIZE + image_size
+    // The total must be strictly less than the file length.
+    let end = off + JBOOT_STAG_HEADER_SIZE + image_size
     if end >= data.len() { return .None }
-
-    let image_type: str = if is_sysupgrade { "system upgrade image" } else { "factory image" }
-    let description: str = "JBOOT STAG header, ${image_type}, header size: ${HEADER_SIZE} bytes, kernel data size: ${image_size} bytes"
-
+    let image_type = if is_sysupgrade { "system upgrade image" } else { "factory image" }
     .Some(Hit {
         name: "jboot_stag",
         offset: off,
-        size: HEADER_SIZE,
-        description: description,
+        size: JBOOT_STAG_HEADER_SIZE,
+        description: "JBOOT STAG header, ${image_type}, header size: ${JBOOT_STAG_HEADER_SIZE} bytes, kernel data size: ${image_size} bytes",
         confidence: CONF_LOW,
     })
 }
 
 pub fn sig_jboot_sch2_parse(data: [u8], off: u64) -> Option<Hit> {
-    let HEADER_SIZE: u64 = 40u64
-
     // Compression type and version, the rest of the magic, are checked below.
     if !starts_with(data, off, b"\x24\x21") { return .None }
-    if !has_bytes(data, off, HEADER_SIZE) { return .None }
+    if !has_bytes(data, off, JBOOT_SCH2_HEADER_SIZE) { return .None }
 
-    let compression_type = get_u8(data, off + 2u64)?
-    let version = get_u8(data, off + 3u64)?
-    let ram_entry_address = get_u32le(data, off + 4u64)?
-    let kernel_image_size = get_u32le(data, off + 8u64)?
-    let kernel_image_crc = get_u32le(data, off + 12u64)?
-    let header_crc = get_u32le(data, off + 32u64)?
-    let header_size = get_u16le(data, off + 36u64)?
+    let compression_type = get_u8(data, off + 2)?
+    let version = get_u8(data, off + 3)?
+    let ram_entry_address = get_u32le(data, off + 4)?
+    let kernel_image_size = get_u32le(data, off + 8)?
+    let kernel_image_crc = get_u32le(data, off + 12)?
+    let header_crc = get_u32le(data, off + 32)?
+    let header_size = get_u16le(data, off + 36)?
 
-    if version != 2u64 { return .None }
-    if header_size != HEADER_SIZE { return .None }
-    if compression_type > 3u64 { return .None }
-
-    let compression: str = if compression_type == 0u64 { "none" }
-        else if compression_type == 1u64 { "jz" }
-        else if compression_type == 2u64 { "gzip" }
-        else { "lzma" }
-
-    // Header CRC32 over the 40-byte header with the CRC field (32..36) zeroed.
-    let hdr: Vec<u8> = data[off..off + HEADER_SIZE].to_vec()
-    for i in 32u64..36u64 { hdr[i] = 0u8 }
-    if crc32(hdr.view_of(), 0u64, HEADER_SIZE) != header_crc { return .None }
-
-    // Extractor dry run: kernel must fit and match its CRC32.
-    let kernel_start: u64 = off + HEADER_SIZE
-    if kernel_start > data.len() { return .None }
-    if kernel_image_size > data.len() - kernel_start { return .None }
-    if crc32(data, kernel_start, kernel_image_size) != kernel_image_crc {
-        return .None
+    if version != 2 || header_size != JBOOT_SCH2_HEADER_SIZE || compression_type > 3 { return .None }
+    let compression = match compression_type {
+        0 => "none",
+        1 => "jz",
+        2 => "gzip",
+        _ => "lzma",
     }
 
-    let total_size: u64 = HEADER_SIZE + kernel_image_size
-    let description: str = "JBOOT SCH2 header, header size: ${HEADER_SIZE} bytes, kernel size: ${kernel_image_size} bytes, kernel compression: ${compression}, kernel entry point: 0x${hex_upper(ram_entry_address)}"
+    // Header CRC32 over the 40-byte header with the CRC field (32..36) zeroed.
+    let hdr = data[off..off + JBOOT_SCH2_HEADER_SIZE].to_vec()
+    for i in 32..36 { hdr[i] = 0 }
+    if crc32(hdr.view_of(), 0, JBOOT_SCH2_HEADER_SIZE) != header_crc { return .None }
 
+    // Extractor dry run: kernel must fit and match its CRC32.
+    let kernel_start = off + JBOOT_SCH2_HEADER_SIZE
+    if kernel_start > data.len() { return .None }
+    if kernel_image_size > data.len() - kernel_start { return .None }
+    if crc32(data, kernel_start, kernel_image_size) != kernel_image_crc { return .None }
+
+    let total_size = JBOOT_SCH2_HEADER_SIZE + kernel_image_size
     .Some(Hit {
         name: "jboot_sch2",
         offset: off,
         size: total_size,
-        description: description,
+        description: "JBOOT SCH2 header, header size: ${JBOOT_SCH2_HEADER_SIZE} bytes, kernel size: ${kernel_image_size} bytes, kernel compression: ${compression}, kernel entry point: 0x${hex_upper(ram_entry_address)}",
         confidence: CONF_HIGH,
     })
 }
