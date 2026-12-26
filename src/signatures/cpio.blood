@@ -5,7 +5,7 @@
 /// once a "TRAILER!!!" entry ends it after at least one other entry.
 namespace bloodwalk
 
-priv const CPIO_HEADER_SIZE: u64 = 110u64
+priv const CPIO_HEADER_SIZE: u64 = 110
 
 pub fn sig_cpio_magics() -> Vec<Magic> {
     [
@@ -16,52 +16,52 @@ pub fn sig_cpio_magics() -> Vec<Magic> {
 
 /// The 8-digit field at `at`. As Rust's `from_str_radix`, allows a leading '+'.
 priv fn cpio_hex(data: [u8], at: u64) -> Option<u64> {
-    let value: u64 = 0u64
-    for i in at..at + 8u64 {
-        let c: u8 = data[i]
-        let digit: u8 = if c >= 0x30u8 && c <= 0x39u8 { c - 0x30u8 }
-            else if c >= 0x61u8 && c <= 0x66u8 { c - 0x57u8 }
-            else if c >= 0x41u8 && c <= 0x46u8 { c - 0x37u8 }
-            else if c == 0x2Bu8 && i == at { 0u8 }
+    let value = 0u64
+    for i in at..at + 8 {
+        let c = data[i]
+        let digit = if c >= 0x30 && c <= 0x39 { c - 0x30 }
+            else if c >= 0x61 && c <= 0x66 { c - 0x57 }
+            else if c >= 0x41 && c <= 0x46 { c - 0x37 }
+            else if c == 0x2B && i == at { 0 }
             else { return .None }
-        value = value * 16u64 + digit.to_u64()
+        value = value * 16 + digit.to_u64()
     }
     .Some(value)
 }
 
-priv fn cpio_padded(n: u64) -> u64 { (n + 3u64) / 4u64 * 4u64 }
+priv fn cpio_padded(n: u64) -> u64 { (n + 3) / 4 * 4 }
 
 /// Size of the entry at `at`, header and data, and whether it is the trailer.
 priv fn cpio_entry(data: [u8], at: u64) -> Option<(u64, bool)> {
     // Upstream wants more than just the header.
-    if !has_bytes(data, at, CPIO_HEADER_SIZE + 1u64) { return .None }
+    if !has_bytes(data, at, CPIO_HEADER_SIZE + 1) { return .None }
     if !starts_with(data, at, b"070701") && !starts_with(data, at, b"070702") { return .None }
-    let data_size = cpio_hex(data, at + 54u64)?
+    let data_size = cpio_hex(data, at + 54)?
     // Includes the terminating NUL.
-    let name_size = cpio_hex(data, at + 94u64)?
-    let name_start: u64 = at + CPIO_HEADER_SIZE
-    if name_size == 0u64 || !has_bytes(data, name_start, name_size - 1u64) { return .None }
-    let name: [u8] = data[name_start..name_start + name_size - 1u64]
+    let name_size = cpio_hex(data, at + 94)?
+    let name_start = at + CPIO_HEADER_SIZE
+    if name_size == 0 || !has_bytes(data, name_start, name_size - 1) { return .None }
+    let name = data[name_start..name_start + name_size - 1]
     try { std.bytes.validate_utf8(name)? } catch { std.Malformed { .. } => return .None }
     .Some((cpio_padded(CPIO_HEADER_SIZE + name_size) + cpio_padded(data_size), name == b"TRAILER!!!"))
 }
 
 pub fn sig_cpio_parse(input: std.ReadMap, off: u64, mut rejected: DeadChain) -> Option<Hit> {
-    let data: [u8] = input.view_of()
-    let known: bool = on_dead_chain(mut rejected, off) { at =>
+    let data = input.view_of()
+    let known = on_dead_chain(mut rejected, off) { at =>
         match cpio_entry(data, at) { .Some((size, _)) => .Some(size), .None => .None }
     }
     if known { return .None }
-    let file_count: u64 = 0u64
-    let next: u64 = off
-    let mark: u64 = off
-    let ended: bool = false
+    let file_count = 0u64
+    let next = off
+    let mark = off
+    let ended = false
     while !ended && cpio_entry(data, next) is .Some((entry_size, is_trailer)) {
         next = next + entry_size
         release_behind(input, mut mark, next)
-        if is_trailer { ended = true } else { file_count = file_count + 1u64 }
+        if is_trailer { ended = true } else { file_count = file_count + 1 }
     }
-    if file_count == 0u64 { return .None }
+    if file_count == 0 { return .None }
     // The scan rejects archives that are cut short, even if only in the padding.
     if !ended || next > data.len() { rejected = DeadChain { next: off } }
     if !ended { return .None }

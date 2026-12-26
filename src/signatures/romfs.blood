@@ -1,7 +1,7 @@
 /// RomFS: port of binwalk signatures/romfs.rs, structures/romfs.rs and the
-/// validation half of extractors/romfs.rs (Binwalk's signature parser does an
-/// extraction dry run, so the superblock alone is not sufficient: the image
-/// must contain at least one parseable root file entry).
+/// validation half of extractors/romfs.rs. Binwalk's parser does an extraction
+/// dry run, so the superblock alone is not enough: the image must contain at
+/// least one parseable root file entry.
 namespace bloodwalk
 
 priv struct RomfsHeader {
@@ -22,74 +22,57 @@ priv struct RomfsEntry {
 pub fn sig_romfs_magics() -> Vec<Magic> { [mk_magic("romfs", b"-rom1fs-")] }
 
 priv fn romfs_align16(x: u64) -> u64 {
-    let rem: u64 = x % 16u64
-    if rem > 0u64 { x + (16u64 - rem) } else { x }
+    let rem = x % 16
+    if rem > 0 { x + (16 - rem) } else { x }
 }
 
 /// Port of structures/romfs.rs parse_romfs_header.
 priv fn romfs_parse_header(data: [u8], off: u64) -> Option<RomfsHeader> {
     let magic = get_u64be(data, off)?
-    // "-rom1fs-" (redundant after the scan magic match, but keeps the parser
-    // self-contained for direct calls).
-    if magic != 0x2d726f6d3166732du64 { return .None }
-    let image_size = get_u32be(data, off + 8u64)?
+    // "-rom1fs-" (redundant after the magic table match).
+    if magic != 0x2d726f6d3166732d { return .None }
+    let image_size = get_u32be(data, off + 8)?
+    if image_size <= 16 { return .None }
 
-    // Rust: header["image_size"] > header_size (16)
-    if image_size <= 16u64 { return .None }
-
-    // Header checksum is the sum of big-endian u32 words over min(512, image_size)
-    // bytes, required to wrap to zero. The byte count must be 4-byte aligned.
-    let crc_data_len: u64 = if image_size < 512u64 { image_size } else { 512u64 }
-    if !has_bytes(data, off, crc_data_len) { return .None }
-    if crc_data_len % 4u64 != 0u64 { return .None }
-    let sum: u64 = 0
-    let i: u64 = 0
+    // Header checksum: the sum of big-endian u32 words over min(512, image_size)
+    // bytes must wrap to zero; the byte count must be 4-byte aligned.
+    let crc_data_len = if image_size < 512 { image_size } else { 512 }
+    if !has_bytes(data, off, crc_data_len) || crc_data_len % 4 != 0 { return .None }
+    let sum = 0u64
+    let i = 0u64
     while i < crc_data_len {
         let w = get_u32be(data, off + i)?
-        sum = (sum + w) & 4294967295u64
-        i = i + 4u64
+        sum = (sum + w) & 4294967295
+        i = i + 4
     }
-    if sum != 0u64 { return .None }
+    if sum != 0 { return .None }
 
     // Read only now: nothing limits the length of the name, so reading it for
     // every rejected header would be slow.
-    let volume_name: str = cstring(data, off + 16u64, data.len() - (off + 16u64))
-    let header_size: u64 = 16u64 + romfs_align16(volume_name.len() + 1u64)
-    .Some(RomfsHeader {
-        image_size: image_size,
-        volume_name: volume_name,
-        header_size: header_size,
-    })
+    let volume_name = cstring(data, off + 16, data.len() - (off + 16))
+    let header_size = 16 + romfs_align16(volume_name.len() + 1)
+    .Some(RomfsHeader { image_size, volume_name, header_size })
 }
 
 /// Port of structures/romfs.rs parse_romfs_file_entry, bounds-checked against
 /// the image slice length (offsets relative to the start of the RomFS image).
 priv fn romfs_parse_entry(data: [u8], base: u64, img_len: u64, rel: u64) -> Option<RomfsEntry> {
-    if rel > img_len { return .None }
-    if img_len - rel < 16u64 { return .None }
+    if rel > img_len || img_len - rel < 16 { return .None }
 
     let raw_next = get_u32be(data, base + rel)?
-    let info = get_u32be(data, base + rel + 4u64)?
-    let size = get_u32be(data, base + rel + 8u64)?
+    let info = get_u32be(data, base + rel + 4)?
+    let size = get_u32be(data, base + rel + 8)?
 
     // File name is a NUL-terminated string immediately after the 16-byte entry header.
-    let name_start: u64 = base + rel + 16u64
-    let name_max: u64 = img_len - rel - 16u64
-    let name: str = cstring(data, name_start, name_max)
-    if name.len() == 0u64 { return .None }
+    let name_start = base + rel + 16
+    let name_max = img_len - rel - 16
+    let name = cstring(data, name_start, name_max)
+    if name.len() == 0 { return .None }
 
-    let data_offset: u64 = 16u64 + romfs_align16(name.len() + 1u64)
-    let file_type: u64 = raw_next & 7u64
-    let next_off: u64 = raw_next & 4294967280u64
-
-    .Some(RomfsEntry {
-        next_off: next_off,
-        info: info,
-        size: size,
-        file_type: file_type,
-        name: name,
-        data_offset: data_offset,
-    })
+    let data_offset = 16 + romfs_align16(name.len() + 1)
+    let file_type = raw_next & 7
+    let next_off = raw_next & 4294967280
+    .Some(RomfsEntry { next_off, info, size, file_type, name, data_offset })
 }
 
 priv fn romfs_utf8_valid(d: [u8]) -> bool {
@@ -105,53 +88,46 @@ priv fn romfs_utf8_valid(d: [u8]) -> bool {
 /// that share children would otherwise take exponential time.
 priv fn romfs_process_entries(data: [u8], base: u64, img_len: u64, start: u64,
         depth: u64, mut budget: u64) -> Option<u64> {
-    if depth > 1024u64 { return .None }
+    if depth > 1024 { return .None }
 
-    let prev_exists: bool = false
-    let prev: u64 = 0
-    let file_offset: u64 = start
-    let count: u64 = 0
+    let prev_exists = false
+    let prev = 0u64
+    let file_offset = start
+    let count = 0u64
 
-    while file_offset != 0u64 {
+    while file_offset != 0 {
         // is_offset_safe(available_data, file_offset, previous_file_offset)
         if prev_exists && prev >= file_offset { break }
         if file_offset >= img_len { break }
 
-        let parsed = romfs_parse_entry(data, base, img_len, file_offset)
-        match parsed {
-            .None => break,
-            .Some(entry) => {
-                let entry_off: u64 = file_offset + entry.data_offset
-                if entry_off + entry.size > img_len { return .None }
-                if entry.data_offset > budget { return .None }
-                budget = budget - entry.data_offset
+        let .Some(entry) = romfs_parse_entry(data, base, img_len, file_offset) else { break }
+        let entry_off = file_offset + entry.data_offset
+        if entry_off + entry.size > img_len { return .None }
+        if entry.data_offset > budget { return .None }
+        budget = budget - entry.data_offset
 
-                let ignored: bool = entry.name == "." || entry.name == ".."
-                if !ignored {
-                    // Symlink targets must be valid UTF-8.
-                    if entry.file_type == 3u64 {
-                        if !romfs_utf8_valid(data[base + entry_off..base + entry_off + entry.size]) {
-                            return .None
-                        }
-                    }
-                    // Directories have children at offset `info` (relative to image start).
-                    if entry.file_type == 1u64 {
-                        let children = romfs_process_entries(data, base, img_len,
-                            entry.info, depth + 1u64, mut budget)
-                        let _c = children?
-                    }
-                    // Only directories, regular files and symlinks count.
-                    if entry.file_type == 1u64 || entry.file_type == 2u64
-                        || entry.file_type == 3u64 {
-                        count = count + 1u64
-                    }
+        let ignored = entry.name == "." || entry.name == ".."
+        if !ignored {
+            // Symlink targets must be valid UTF-8.
+            if entry.file_type == 3 {
+                if !romfs_utf8_valid(data[base + entry_off..base + entry_off + entry.size]) {
+                    return .None
                 }
-
-                prev_exists = true
-                prev = file_offset
-                file_offset = entry.next_off
+            }
+            // Directories have children at offset `info` (relative to image start).
+            if entry.file_type == 1 {
+                let _ = romfs_process_entries(data, base, img_len, entry.info,
+                    depth + 1, mut budget)?
+            }
+            // Only directories, regular files and symlinks count.
+            if entry.file_type == 1 || entry.file_type == 2 || entry.file_type == 3 {
+                count = count + 1
             }
         }
+
+        prev_exists = true
+        prev = file_offset
+        file_offset = entry.next_off
     }
 
     .Some(count)
@@ -159,23 +135,20 @@ priv fn romfs_process_entries(data: [u8], base: u64, img_len: u64, start: u64,
 
 pub fn sig_romfs_parse(data: [u8], off: u64) -> Option<Hit> {
     let header = romfs_parse_header(data, off)?
-
     // Extraction dry run: the image must fit after `off` and contain at least
     // one root file entry that parses cleanly.
     if !has_bytes(data, off, header.image_size) { return .None }
-    let budget: u64 = header.image_size
-    let root_entries = romfs_process_entries(data, off, header.image_size,
-        header.header_size, 0u64, mut budget)
-    let n_root = root_entries?
-    if n_root == 0u64 { return .None }
+    let budget = header.image_size
+    let n_root = romfs_process_entries(data, off, header.image_size,
+        header.header_size, 0, mut budget)?
+    if n_root == 0 { return .None }
 
-    let size: u64 = header.image_size
-    let desc: str = "RomFS filesystem, volume name: \"${header.volume_name}\", total size: ${size} bytes"
+    let size = header.image_size
     .Some(Hit {
         name: "romfs",
         offset: off,
         size: size,
-        description: desc,
+        description: "RomFS filesystem, volume name: \"${header.volume_name}\", total size: ${size} bytes",
         confidence: CONF_HIGH,
     })
 }

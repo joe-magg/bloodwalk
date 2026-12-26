@@ -1,39 +1,26 @@
 /// PackImg firmware header: port of binwalk signatures/packimg.rs
 /// (+ structures/packimg.rs).
 ///
-/// Layout (little-endian u32s): magic_p1, magic_p2, magic_p3, padding1,
-/// data_size at bytes 16..20. The structure parser needs 20 bytes; the
-/// reported header size is the constant 32. The parser accepts only when
-/// available_data >= header_size (32) + data_size. Hit.size is the constant
-/// header size (32), NOT the total size -- matching Rust. No magic-field
-/// comparison is done in the structure parser (the magic table matched
-/// "--PaCkImGs--"). Confidence is the Rust default, CONF_LOW.
+/// Little-endian u32s: magic_p1/p2/p3, padding1, data_size at +16. The header
+/// size is the constant 32 (also the reported hit size, not the total), and the
+/// available data must cover header_size + data_size.
 namespace bloodwalk
 
-pub fn sig_packimg_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    // "--PaCkImGs--"
-    t.push(mk_magic("packimg", b"--PaCkImGs--"))
-    t
-}
+priv const PACKIMG_HEADER_SIZE: u64 = 32
+
+pub fn sig_packimg_magics() -> Vec<Magic> { [mk_magic("packimg", b"--PaCkImGs--")] }
 
 pub fn sig_packimg_parse(data: [u8], off: u64) -> Option<Hit> {
-    let HEADER_SIZE: u64 = 32u64
-
-    if off > data.len() { return .None }
-    // Structure: 5 little-endian u32 fields = 20 bytes; data_size at +16.
-    if !has_bytes(data, off, 20u64) { return .None }
-    let data_size = get_u32le(data, off + 16u64)?
-
-    let available_data: u64 = data.len() - off
-    // Rust: available_data >= header_size + data_size (both small; no overflow).
-    if available_data < HEADER_SIZE + data_size { return .None }
+    if off > data.len() || !has_bytes(data, off, 20) { return .None }
+    let data_size = get_u32le(data, off + 16)?
+    let available_data = data.len() - off
+    if available_data < PACKIMG_HEADER_SIZE + data_size { return .None }
 
     .Some(Hit {
         name: "packimg",
         offset: off,
-        size: HEADER_SIZE,
-        description: "PackImg firmware header, header size: ${HEADER_SIZE} bytes, data size: ${data_size} bytes",
+        size: PACKIMG_HEADER_SIZE,
+        description: "PackImg firmware header, header size: ${PACKIMG_HEADER_SIZE} bytes, data size: ${data_size} bytes",
         confidence: CONF_LOW,
     })
 }

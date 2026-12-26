@@ -5,20 +5,25 @@
 /// stream is decoded in full to validate it and to learn its compressed size.
 namespace bloodwalk
 
+priv const LZMA_DICTIONARY_SIZES: [u32; 12] = [
+    0x10000000u32, 0x20000000u32, 0x01000000u32, 0x02000000u32, 0x04000000u32, 0x00800000u32,
+    0x00400000u32, 0x00200000u32, 0x00100000u32, 0x00080000u32, 0x00020000u32, 0x00010000u32,
+]
+
+priv fn lzma_magic(properties: u8, dictionary_size: u32) -> Magic {
+    let pat = [properties].to_vec()
+    pat.push_u32_le(dictionary_size)
+    mk_magic("lzma", pat)
+}
+
 pub fn sig_lzma_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    let dictionary_sizes: [u32; 12] = [
-        0x10000000u32, 0x20000000u32, 0x01000000u32, 0x02000000u32, 0x04000000u32, 0x00800000u32,
-        0x00400000u32, 0x00200000u32, 0x00100000u32, 0x00080000u32, 0x00020000u32, 0x00010000u32,
-    ]
+    let out = Vec.new<Magic>()
     for properties in [0x5Du8, 0x6Eu8, 0x6Du8, 0x6Cu8] {
-        for size in dictionary_sizes {
-            let pat: Vec<u8> = [properties].to_vec()
-            pat.push_u32_le(size)
-            t.push(mk_magic("lzma", pat))
+        for size in LZMA_DICTIONARY_SIZES {
+            out.push(lzma_magic(properties, size))
         }
     }
-    t
+    out
 }
 
 pub fn sig_lzma_parse(input: std.ReadMap, off: u64) -> Option<Hit> {

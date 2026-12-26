@@ -5,18 +5,18 @@ namespace bloodwalk
 pub fn sig_pdf_magics() -> Vec<Magic> { [mk_magic("pdf", b"%PDF-1.")] }
 
 pub fn sig_pdf_parse(data: [u8], off: u64) -> Option<Hit> {
-    if !has_bytes(data, off, 16u64) { return .None }
-    let version_minor: u8 = data[off + 7u64]
-    if version_minor < 0x30u8 || version_minor > 0x39u8 { return .None }
+    if !has_bytes(data, off, 16) { return .None }
+    let version_minor = data[off + 7]
+    if version_minor < 0x30 || version_minor > 0x39 { return .None }
 
-    for byte in data[off + 8u64..off + 16u64] {
-        if byte == 0x0Au8 || byte == 0x0Du8 { continue }
-        if byte != 0x25u8 { return .None }
+    for byte in data[off + 8..off + 16] {
+        if byte == 0x0A || byte == 0x0D { continue }
+        if byte != 0x25 { return .None }
         return .Some(Hit {
             name: "pdf",
             offset: off,
-            size: 0u64,
-            description: "PDF document, version 1.${version_minor - 0x30u8}",
+            size: 0,
+            description: "PDF document, version 1.${version_minor - 0x30}",
             confidence: CONF_LOW,
         })
     }

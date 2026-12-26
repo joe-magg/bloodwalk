@@ -1,26 +1,22 @@
 /// EFI GPT: port of binwalk signatures/efigpt.rs (+ structures/efigpt.rs).
 ///
-/// Magic pattern is `55 AA "EFI PART"`; the match at `off` is the MBR's
-/// 0x55AA at +510 followed by the GPT header's "EFI PART" at +512. The
-/// reported GPT image starts 510 bytes before the match and the 92-byte GPT
-/// header begins at +512. Validation mirrors Binwalk's parser: reserved u32
-/// at +20 must be zero, revision u32 at +8 must be 0x00010000, the partition
-/// entry array at LBA (partition_entry_lba * 512, wrapping) with
-/// count * entry_size bytes must be in bounds and match partition_entries_crc
-/// (CRC32 over the entry array), and at least one non-empty partition entry
-/// (both type GUID halves non-zero, starting_lba < ending_lba) must exist.
-/// Size is the farthest partition ending_lba * 512, clamped to
-/// `data.len() - magic_offset` exactly as Rust does.
-///
-/// Binwalk does not validate the GPT header's header_size, header_crc, my_lba
-/// or alternate_lba fields, so neither does this parser.
+/// The magic "EFI PART" follows the MBR's 55 AA at +510, so the reported image
+/// starts at `off - 510`. The 92-byte GPT header at +512 must be revision 1.0
+/// with reserved zero; the entry array (wrapping LBA arithmetic) must fit, match
+/// partition_entries_crc, and contain a non-empty partition. Size is the farthest
+/// ending LBA clamped to the input. Binwalk does not check header_size,
+/// header_crc, my_lba or alternate_lba.
 namespace bloodwalk
 
-pub fn sig_efigpt_magics() -> Vec<Magic> { [mk_magic("efigpt", b"\x55\xaaEFI PART")] }
+priv const EFIGPT_MAGIC: [u8; 10] = b"\x55\xaaEFI PART"
+priv const EFIGPT_MAGIC_OFFSET: u64 = 510
+priv const EFIGPT_BLOCK_SIZE: u64 = 512
+
+pub fn sig_efigpt_magics() -> Vec<Magic> { [mk_magic("efigpt", EFIGPT_MAGIC.to_vec())] }
 
 @overflow(wrap)
 priv fn efigpt_lba_to_offset(lba: u64) -> u64 {
-    lba * 512u64
+    lba * EFIGPT_BLOCK_SIZE
 }
 
 @overflow(wrap)
@@ -29,70 +25,60 @@ priv fn efigpt_entries_end(start: u64, count: u64, size: u64) -> u64 {
 }
 
 pub fn sig_efigpt_parse(data: [u8], off: u64) -> Option<Hit> {
-    let MAGIC_OFFSET: u64 = 510u64
-    let BLOCK_SIZE: u64 = 512u64
-    if !starts_with(data, off, b"\x55\xaaEFI PART") { return .None }
-    if off < MAGIC_OFFSET { return .None }
-    let base: u64 = off - MAGIC_OFFSET
-    // GPT header starts at base + 512 and its fixed structure is 92 bytes.
-    let gpt: u64 = base + BLOCK_SIZE
-    if !has_bytes(data, gpt, 92u64) { return .None }
+    if !starts_with(data, off, EFIGPT_MAGIC) || off < EFIGPT_MAGIC_OFFSET { return .None }
+    let base = off - EFIGPT_MAGIC_OFFSET
+    let gpt = base + EFIGPT_BLOCK_SIZE
+    if !has_bytes(data, gpt, 92) { return .None }
 
-    let revision = get_u32le(data, gpt + 8u64)?
-    let reserved = get_u32le(data, gpt + 20u64)?
-    let partition_entry_lba = get_u64le(data, gpt + 72u64)?
-    let partition_entry_count = get_u32le(data, gpt + 80u64)?
-    let partition_entry_size = get_u32le(data, gpt + 84u64)?
-    let partition_entries_crc = get_u32le(data, gpt + 88u64)?
+    let revision = get_u32le(data, gpt + 8)?
+    let reserved = get_u32le(data, gpt + 20)?
+    let partition_entry_lba = get_u64le(data, gpt + 72)?
+    let partition_entry_count = get_u32le(data, gpt + 80)?
+    let partition_entry_size = get_u32le(data, gpt + 84)?
+    let partition_entries_crc = get_u32le(data, gpt + 88)?
 
-    if reserved != 0u64 { return .None }
-    if revision != 0x00010000u64 { return .None }
+    if reserved != 0 || revision != 0x00010000 { return .None }
 
     // Rust computes the entry slice bounds with wrapping usize arithmetic
     // and then uses slice.get(start..end), which requires start <= end <= len.
-    let part_start: u64 = efigpt_lba_to_offset(partition_entry_lba)
-    let part_end: u64 = efigpt_entries_end(part_start, partition_entry_count,
-        partition_entry_size)
-    let efi_len: u64 = data.len() - base
+    let part_start = efigpt_lba_to_offset(partition_entry_lba)
+    let part_end = efigpt_entries_end(part_start, partition_entry_count, partition_entry_size)
+    let efi_len = data.len() - base
     if part_start > part_end || part_end > efi_len { return .None }
 
-    let entries_len: u64 = part_end - part_start
-    let entries_base: u64 = base + part_start
-    if crc32(data, entries_base, entries_len) != partition_entries_crc {
-        return .None
-    }
+    let entries_len = part_end - part_start
+    let entries_base = base + part_start
+    if crc32(data, entries_base, entries_len) != partition_entries_crc { return .None }
 
     // Upstream ignores an entry with less than 56 bytes left for it. An entry
     // size of 0 cannot get here: it leaves no entries at all.
-    let total_size: u64 = 0u64
-    let next_offset: u64 = 0u64
-    while next_offset < entries_len && entries_len - next_offset >= 56u64 {
-        let ent: u64 = entries_base + next_offset
+    let total_size = 0u64
+    let next_offset = 0u64
+    while next_offset < entries_len && entries_len - next_offset >= 56 {
+        let ent = entries_base + next_offset
         let .Some(type_guid_p1) = get_u64le(data, ent) else { break }
-        let .Some(type_guid_p2) = get_u64le(data, ent + 8u64) else { break }
-        if type_guid_p1 != 0u64 && type_guid_p2 != 0u64 {
-            let .Some(starting_lba) = get_u64le(data, ent + 32u64) else { break }
-            let .Some(ending_lba) = get_u64le(data, ent + 40u64) else { break }
-            let start_offset: u64 = efigpt_lba_to_offset(starting_lba)
-            let end_offset: u64 = efigpt_lba_to_offset(ending_lba)
+        let .Some(type_guid_p2) = get_u64le(data, ent + 8) else { break }
+        if type_guid_p1 != 0 && type_guid_p2 != 0 {
+            let .Some(starting_lba) = get_u64le(data, ent + 32) else { break }
+            let .Some(ending_lba) = get_u64le(data, ent + 40) else { break }
+            let start_offset = efigpt_lba_to_offset(starting_lba)
+            let end_offset = efigpt_lba_to_offset(ending_lba)
             if start_offset < end_offset && end_offset > total_size {
                 total_size = end_offset
             }
         }
         next_offset = next_offset + partition_entry_size
     }
-
-    if total_size == 0u64 { return .None }
+    if total_size == 0 { return .None }
 
     // Rust's available_data is measured from the magic match offset.
-    let available_data: u64 = data.len() - off
-    let size: u64 = if total_size > available_data { available_data } else { total_size }
-    let description: str = "EFI Global Partition Table, total size: ${size}"
+    let available_data = data.len() - off
+    let size = std.num.min(total_size, available_data)
     .Some(Hit {
         name: "efigpt",
         offset: base,
         size: size,
-        description: description,
+        description: "EFI Global Partition Table, total size: ${size}",
         confidence: CONF_HIGH,
     })
 }

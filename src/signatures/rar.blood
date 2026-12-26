@@ -7,17 +7,17 @@ namespace bloodwalk
 pub fn sig_rar_magics() -> Vec<Magic> { [mk_magic("rar", b"Rar!\x1A\x07")] }
 
 pub fn sig_rar_parse(input: std.ReadMap, off: u64, mut memo: ScanMemo) -> Option<Hit> {
-    let version_field = get_u8(input.view_of(), off.saturating_add(6u64))?
-    if version_field > 1u8 { return .None }
-    let version: u64 = version_field.to_u64() + 4u64
-    let eof: Option<u64> = if version == 4u64 {
+    let version_field = get_u8(input.view_of(), off.saturating_add(6))?
+    if version_field > 1 { return .None }
+    let version = version_field.to_u64() + 4
+    let eof = if version == 4 {
         find_next(mut memo.rar4_end, off) { from => find_input(input, from, b"\xC4\x3D\x7B\x00\x40\x07\x00") }
     } else {
         find_next(mut memo.rar5_end, off) { from => find_input(input, from, b"\x1D\x77\x56\x51\x03\x05\x04\x00") }
     }
     // The markers are 7 and 8 bytes long.
-    let size: u64 = match eof { .Some(at) => at - off + version + 3u64, .None => 0u64 }
-    let note: str = if eof is .None { " (failed to locate RAR EOF)" } else { "" }
+    let size = match eof { .Some(at) => at - off + version + 3, .None => 0 }
+    let note = if eof is .None { " (failed to locate RAR EOF)" } else { "" }
     .Some(Hit {
         name: "rar",
         offset: off,

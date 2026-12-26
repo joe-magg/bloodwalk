@@ -1,52 +1,30 @@
 /// BTRFS: port of binwalk signatures/btrfs.rs (+ structures/btrfs.rs).
 ///
-/// Registration in Binwalk magic.rs: `btrfs`, short=false, magic_offset=0,
-/// magic "_BHRfS_M" (at +0x10040 from the start of the BTRFS filesystem).
-/// The scanner reports the magic match offset; the parser rewinds by
-/// 0x10040 so that the superblock starts at file offset `start`.
-///
-/// Validation mirrors `parse_btrfs_header`:
-/// - The file slice from `start` must contain the full 4 KiB superblock
-///   window [0x10000, 0x11000) (all other bytes before it are not part of
-///   the superblock).
-/// - header_checksum (u32 LE at superblock +0) must equal CRC-32C over
-///   superblock bytes +0x20..+0x1000 (4064 bytes).
-/// - The structure parser also requires the 160-byte field block (all inside
-///   the 4 KiB window already checked).
-///
-/// Size: total_bytes (u64 LE at superblock +0x70). Description:
-/// "BTRFS file system, node size: ..., sector size: ..., leaf size: ...,
-/// stripe size: ..., bytes used: ..., total size: ... bytes".
-/// Confidence: CONFIDENCE_MEDIUM.
+/// The magic "_BHRfS_M" sits at +0x10040 of the filesystem, so a hit is reported
+/// at `off - 0x10040`. The full 4 KiB superblock is required at +0x10000, and its
+/// header checksum must be the CRC-32C of its bytes from +0x20 on.
 namespace bloodwalk
 
 pub fn sig_btrfs_magics() -> Vec<Magic> { [mk_magic("btrfs", b"_BHRfS_M")] }
 
 pub fn sig_btrfs_parse(data: [u8], off: u64) -> Option<Hit> {
-    // Offset of the superblock magic bytes in a BTRFS image.
-    if off < 0x10040u64 { return .None }
-    if off > data.len() { return .None }
-    let start: u64 = off - 0x10040u64
+    if off < 0x10040 || off > data.len() { return .None }
+    let start = off - 0x10040
+    if !has_bytes(data, start, 0x11000) { return .None }
 
-    // Rust slices file_data[start..][0x10000..0x11000]: the full 4 KiB
-    // superblock must be present at start + 0x10000.
-    if !has_bytes(data, start, 0x11000u64) { return .None }
-
-    let sb: u64 = start + 0x10000u64
+    let sb = start + 0x10000
     let header_checksum = get_u32le(data, sb)?
-
-    // CRC over btrfs_header_data[0x20..] (0x1000 - 0x20 = 0xFE0 bytes).
-    let computed: u32 = std.hash.crc32c(data[sb + 0x20u64..sb + 0x1000u64])
+    let computed = std.hash.crc32c(data[sb + 0x20..sb + 0x1000])
     if header_checksum != computed.to_u64() { return .None }
 
-    let total_bytes = get_u64le(data, sb + 0x70u64)?
-    let bytes_used = get_u64le(data, sb + 0x78u64)?
-    let sector_size = get_u32le(data, sb + 0x90u64)?
-    let node_size = get_u32le(data, sb + 0x94u64)?
-    let leaf_size = get_u32le(data, sb + 0x98u64)?
-    let stripe_size = get_u32le(data, sb + 0x9cu64)?
+    let total_bytes = get_u64le(data, sb + 0x70)?
+    let bytes_used = get_u64le(data, sb + 0x78)?
+    let sector_size = get_u32le(data, sb + 0x90)?
+    let node_size = get_u32le(data, sb + 0x94)?
+    let leaf_size = get_u32le(data, sb + 0x98)?
+    let stripe_size = get_u32le(data, sb + 0x9c)?
 
-    let desc: str = "BTRFS file system, node size: ${node_size}, sector size: ${sector_size}, leaf size: ${leaf_size}, stripe size: ${stripe_size}, bytes used: ${bytes_used}, total size: ${total_bytes} bytes"
+    let desc = "BTRFS file system, node size: ${node_size}, sector size: ${sector_size}, leaf size: ${leaf_size}, stripe size: ${stripe_size}, bytes used: ${bytes_used}, total size: ${total_bytes} bytes"
     .Some(Hit {
         name: "btrfs",
         offset: start,

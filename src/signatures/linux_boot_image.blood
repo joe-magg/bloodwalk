@@ -1,10 +1,8 @@
 /// linux_boot_image: port of binwalk signatures/linux.rs
 /// (linux_boot_image_magic + linux_boot_image_parser).
 ///
-/// Validation: 16-byte x86 setup-header magic at `off`, plus the literal
-/// "!HdrS" at off + 514. Rust does not validate anything else, reports size
-/// 0 and default (low) confidence. Parser also verifies the registered magic
-/// at `off` (Rust relies on the scanner's magic match).
+/// Validation: the 16-byte x86 setup-header magic at `off`, plus "!HdrS" at
+/// `off + 514`. Size 0 and low confidence.
 namespace bloodwalk
 
 priv const LINUX_BOOT_MAGIC: [u8; 16] = b"\xb8\xc0\x07\x8e\xd8\xb8\x00\x90\x8e\xc0\xb9\x00\x01\x29\xf6\x29"
@@ -13,12 +11,12 @@ pub fn sig_linux_boot_image_magics() -> Vec<Magic> { [mk_magic("linux_boot_image
 
 pub fn sig_linux_boot_image_parse(data: [u8], off: u64) -> Option<Hit> {
     if !starts_with(data, off, LINUX_BOOT_MAGIC) { return .None }
-    if !starts_with(data, off + 514u64, b"!HdrS") { return .None }
+    if !starts_with(data, off + 514, b"!HdrS") { return .None }
 
     .Some(Hit {
         name: "linux_boot_image",
         offset: off,
-        size: 0u64,
+        size: 0,
         description: "Linux kernel boot image",
         confidence: CONF_LOW,
     })

@@ -3,22 +3,23 @@
 namespace bloodwalk
 
 pub fn ext_trx(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    let .Some(hit) = sig_trx_parse(input, off) else { return extr_result(false, 0u64) }
-    let fail: ExtrResult = extr_result(false, hit.size)
+    let data = input.view_of()
+    let .Some(hit) = sig_trx_parse(input, off) else { return extr_result(false, 0) }
+    let fail = extr_result(false, hit.size)
 
-    let .Some(version) = get_u16le(data, off + 14u64) else { return fail }
-    let bounds: Vec<u64> = Vec.new<u64>()
-    for i in 0u64..(if version == 2u64 { 4u64 } else { 3u64 }) {
-        let .Some(start) = get_u32le(data, off + 16u64 + i * 4u64) else { return fail }
-        if start != 0u64 { bounds.push(start) }
+    let .Some(version) = get_u16le(data, off + 14) else { return fail }
+    let count: u64 = if version == 2 { 4 } else { 3 }
+    let bounds = Vec.new<u64>()
+    for i in 0..count {
+        let .Some(start) = get_u32le(data, off + 16 + i * 4) else { return fail }
+        if start != 0 { bounds.push(start) }
     }
     bounds.push(hit.size)
-    for i in 0u64..bounds.len() - 1u64 {
+    for i in 0..bounds.len() - 1 {
         // Upstream's subtraction wraps when partitions are out of order, which
         // its carving then rejects.
-        if bounds[i + 1u64] < bounds[i] { return fail }
-        if !carve_input(outdir, "partition_${i}.bin", input, off + bounds[i], bounds[i + 1u64] - bounds[i]) { return fail }
+        if bounds[i + 1] < bounds[i] { return fail }
+        if !carve_input(outdir, "partition_${i}.bin", input, off + bounds[i], bounds[i + 1] - bounds[i]) { return fail }
     }
     extr_result(true, hit.size)
 }

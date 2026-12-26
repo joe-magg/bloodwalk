@@ -8,38 +8,38 @@ namespace bloodwalk
 pub fn sig_svg_magics() -> Vec<Magic> { [mk_magic("svg", b"<svg ")] }
 
 pub fn sig_svg_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
-    let data: [u8] = input.view_of()
-    let found_head: bool = false
+    let data = input.view_of()
+    let found_head = false
     // Signed: upstream's count wraps below zero and back, with the same outcome.
     let unclosed: i64 = 0
     // One search for what both tags share, so that neither is looked for far
     // beyond the other.
-    let from: u64 = off
+    let from = off
     while find_input(input, from, b"svg") is .Some(name) {
-        from = name + 3u64
-        let is_open: bool = name > off && starts_with(data, name - 1u64, b"<svg ")
-        let is_close: bool = name > off + 1u64 && starts_with(data, name - 2u64, b"</svg>")
+        from = name + 3
+        let is_open = name > off && starts_with(data, name - 1, b"<svg ")
+        let is_close = name > off + 1 && starts_with(data, name - 2, b"</svg>")
         if !is_open && !is_close { continue }
 
-        let tag: u64 = if is_open { name - 1u64 } else { name - 2u64 }
+        let tag = if is_open { name - 1 } else { name - 2 }
         let end = find_input(input, tag, b">")?
-        let text: [u8] = data[tag..end]
+        let text = data[tag..end]
         try { std.bytes.validate_utf8(text)? } catch { std.Malformed { .. } => return .None }
 
-        if find_from(text, 0u64, b"xmlns=\"http://www.w3.org/2000/svg\"") is .Some(_) {
+        if find_from(text, 0, b"xmlns=\"http://www.w3.org/2000/svg\"").is_some() {
             if found_head { return .None }
             found_head = true
         }
-        unclosed = if is_open { unclosed + 1i64 } else { unclosed - 1i64 }
-        if found_head && unclosed == 0i64 {
-            let size: u64 = tag - off + 6u64
+        unclosed = if is_open { unclosed + 1 } else { unclosed - 1 }
+        if found_head && unclosed == 0 {
+            let size = tag - off + 6
             return .Some(Hit {
                 name: "svg",
                 offset: off,
                 size: size,
                 description: "SVG image, total size: ${size} bytes",
                 confidence: CONF_MED,
-                declined: off == 0u64,
+                declined: off == 0,
             })
         }
     }

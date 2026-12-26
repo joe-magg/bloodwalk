@@ -3,18 +3,18 @@
 /// validate it and to learn its compressed size.
 namespace bloodwalk
 
+priv fn bzip2_magic(level: u8) -> Magic {
+    let pat = b"BZh01AY&SY".to_vec()
+    pat[3] = level
+    mk_magic("bzip2", pat)
+}
+
 pub fn sig_bzip2_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    for level in b"987654321" {
-        let pat: Vec<u8> = b"BZh01AY&SY".to_vec()
-        pat[3] = level
-        t.push(mk_magic("bzip2", pat))
-    }
-    t
+    [bzip2_magic(level) for level in b"987654321"]
 }
 
 pub fn sig_bzip2_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
-    let (ok, consumed, _out_len) = bzip2_decompress_count(input, off)
+    let (ok, consumed, _) = bzip2_decompress_count(input, off)
     if !ok { return .None }
     .Some(sig_bzip2_hit(off, consumed))
 }

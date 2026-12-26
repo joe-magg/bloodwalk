@@ -1,22 +1,16 @@
 /// vxworks_symtab: port of binwalk signatures/vxworks.rs
-/// (symbol_table_magic + symbol_table_parser), structures/vxworks.rs
-/// (parse_symtab_entry + get_symtab_endianness) and the dry-run path of
-/// extractors/vxworks.rs (extract_symbol_table with no output directory).
+/// (symbol_table_magic + symbol_table_parser), structures/vxworks.rs and the
+/// dry-run path of extractors/vxworks.rs.
 ///
-/// Fidelity notes:
-/// - Registered magics are the six 8-byte type+group patterns (type 0x500,
-///   0x700 or 0x900 in big- or little-endian byte order, group zero). Magic
-///   sits 8 bytes into the first 16-byte symbol table entry, so the hit
-///   starts at off - 8.
-/// - The Rust extractor dry-run is replicated inline faithfully: endianness
-///   is determined from byte 9 of the symbol data (0 => big, else little);
-///   16-byte entries (name_ptr, value_ptr, type, group u32) are consumed
-///   while a full entry is available and valid (type in {0x500,0x700,0x900},
-///   name_ptr != 0, value_ptr != 0; group is NOT validated). The walk stops
-///   at the first invalid entry or end of data. Success requires at least
-///   250 entries; size = consumed entries * 16. Description:
-///   "VxWorks symbol table, total size: <size> bytes", confidence high.
+/// The magic is 8 bytes into the first 16-byte symbol entry, so the hit starts
+/// at `off - 8`. Endianness comes from byte 9 of the data (0 => big). Entries
+/// are consumed while 16 bytes remain and type is 0x500, 0x700 or 0x900 with
+/// non-zero name and value pointers; the group is not checked. At least 250
+/// entries are required; size is entries * 16.
 namespace bloodwalk
+
+priv const VXWORKS_MAGIC_OFFSET: u64 = 8
+priv const VXWORKS_MIN_ENTRIES: u64 = 250
 
 pub fn sig_vxworks_symtab_magics() -> Vec<Magic> {
     [
@@ -34,41 +28,33 @@ priv fn vxworks_symtab_u32(data: [u8], at: u64, big: bool) -> Option<u64> {
 }
 
 pub fn sig_vxworks_symtab_parse(data: [u8], off: u64) -> Option<Hit> {
-    let MAGIC_OFFSET: u64 = 8u64
-    let MIN_VALID_ENTRIES: u64 = 250u64
-    if off < MAGIC_OFFSET { return .None }
+    if off < VXWORKS_MAGIC_OFFSET { return .None }
+    let start = off - VXWORKS_MAGIC_OFFSET
+    let big_endian = get_u8(data, start + 9)? == 0
 
-    let start: u64 = off - MAGIC_OFFSET
+    let cur = start
+    let count = 0u64
+    while cur < data.len() && data.len() - cur >= 16 {
+        let name_ptr = vxworks_symtab_u32(data, cur, big_endian)?
+        let value_ptr = vxworks_symtab_u32(data, cur + 4, big_endian)?
+        let stype = vxworks_symtab_u32(data, cur + 8, big_endian)?
+        match stype {
+            0x500 | 0x700 | 0x900 => {}
+            _ => break,
+        }
+        if name_ptr == 0 || value_ptr == 0 { break }
 
-    // get_symtab_endianness reads byte 9 of the symbol table data: 0 => big.
-    let probe = get_u8(data, start + 9u64)?
-    let big_endian: bool = probe == 0u8
-
-    let cur: u64 = start
-    let count: u64 = 0
-    while cur < data.len() && data.len() - cur >= 16u64 {
-        let .Some(name_ptr) = vxworks_symtab_u32(data, cur, big_endian) else { break }
-        let .Some(value_ptr) = vxworks_symtab_u32(data, cur + 4u64, big_endian) else { break }
-        let .Some(stype) = vxworks_symtab_u32(data, cur + 8u64, big_endian) else { break }
-
-        let type_ok: bool = stype == 0x500u64 || stype == 0x700u64 || stype == 0x900u64
-        if !type_ok { break }
-        if name_ptr == 0u64 || value_ptr == 0u64 { break }
-
-        cur = cur + 16u64
-        count = count + 1u64
+        cur = cur + 16
+        count = count + 1
     }
 
-    if count >= MIN_VALID_ENTRIES {
-        let size: u64 = cur - start
-        .Some(Hit {
-            name: "vxworks_symtab",
-            offset: start,
-            size: size,
-            description: "VxWorks symbol table, total size: ${size} bytes",
-            confidence: CONF_HIGH,
-        })
-    } else {
-        .None
-    }
+    if count < VXWORKS_MIN_ENTRIES { return .None }
+    let size = cur - start
+    .Some(Hit {
+        name: "vxworks_symtab",
+        offset: start,
+        size: size,
+        description: "VxWorks symbol table, total size: ${size} bytes",
+        confidence: CONF_HIGH,
+    })
 }

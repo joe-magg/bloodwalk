@@ -17,20 +17,20 @@ pub struct BzResult {
 }
 
 /// Output is handed over once there is this much of it.
-priv const BZ_PIECE: u64 = 262144u64
+priv const BZ_PIECE: u64 = 262144
 /// The most one step of `bz_expand` adds: a byte and 255 repeats of it.
-priv const BZ_MAX_STEP: u64 = 256u64
+priv const BZ_MAX_STEP: u64 = 256
 
-priv const BZ_BLOCK_MAGIC: u64 = 0x314159265359u64
-priv const BZ_END_MAGIC: u64 = 0x177245385090u64
-priv const BZ_MAX_GROUPS: u64 = 6u64
-priv const BZ_MAX_LEN: u64 = 20u64
+priv const BZ_BLOCK_MAGIC: u64 = 0x314159265359
+priv const BZ_END_MAGIC: u64 = 0x177245385090
+priv const BZ_MAX_GROUPS: u64 = 6
+priv const BZ_MAX_LEN: u64 = 20
 /// More selectors than this can not be used. libbzip2 skips the rest.
-priv const BZ_MAX_SELECTORS: u64 = 18002u64
-priv const BZ_SELECTOR_RUN: u64 = 50u64
+priv const BZ_MAX_SELECTORS: u64 = 18002
+priv const BZ_SELECTOR_RUN: u64 = 50
 /// Codes of up to this many bits are decoded with one lookup.
-priv const BZ_FAST_BITS: u64 = 10u64
-priv const BZ_FAST_SIZE: u64 = 1024u64
+priv const BZ_FAST_BITS: u64 = 10
+priv const BZ_FAST_SIZE: u64 = 1024
 
 /// MSB-first bit reader. The low `live` bits of `buf` are unread; those above are
 /// stale. Reading past the end sets `bad` and yields zeros.
@@ -83,15 +83,15 @@ priv enum BzStatus { More, Done, Bad }
 
 @overflow(wrap)
 priv fn bz_crc_table() -> [u32; 2048] {
-    let t: [u32; 2048] = [0u32; 2048]
-    for i in 0u64..2048u64 {
-        if i < 256u64 {
-            let c: u32 = i.to_u32() << 24u32
-            for _k in 0u64..8u64 { c = (c << 1u32) ^ (0x04C11DB7u32 & (0u32 - (c >> 31u32))) }
+    let t = [0u32; 2048]
+    for i in 0..2048 {
+        if i < 256 {
+            let c = i.to_u32() << 24
+            for _ in 0..8 { c = (c << 1) ^ (0x04C11DB7 & (0 - (c >> 31))) }
             t[i] = c
         } else {
-            let p: u32 = t[i - 256u64]
-            t[i] = (p << 8u32) ^ t[(p >> 24u32).to_u64()]
+            let p = t[i - 256]
+            t[i] = (p << 8) ^ t[(p >> 24).to_u64()]
         }
     }
     t
@@ -102,24 +102,24 @@ priv const BZ_CRC_TAB: [u32; 2048] = bz_crc_table()
 
 @overflow(wrap)
 priv fn bz_crc_update(crc_in: u32, data: [u8]) -> u32 {
-    let crc: u32 = crc_in
-    let n8: u64 = data.len() & 0xFFFFFFFFFFFFFFF8u64
-    let i: u64 = 0u64
+    let crc = crc_in
+    let n8 = data.len() & 0xFFFFFFFFFFFFFFF8
+    let i = 0u64
     while i < n8 {
-        let x: u64 = std.bytes.load_u64_be(data, i) ^ (crc.to_u64() << 32u64)
-        crc = BZ_CRC_TAB[1792u64 + (x >> 56u64)]
-            ^ BZ_CRC_TAB[1536u64 + ((x >> 48u64) & 0xFFu64)]
-            ^ BZ_CRC_TAB[1280u64 + ((x >> 40u64) & 0xFFu64)]
-            ^ BZ_CRC_TAB[1024u64 + ((x >> 32u64) & 0xFFu64)]
-            ^ BZ_CRC_TAB[768u64 + ((x >> 24u64) & 0xFFu64)]
-            ^ BZ_CRC_TAB[512u64 + ((x >> 16u64) & 0xFFu64)]
-            ^ BZ_CRC_TAB[256u64 + ((x >> 8u64) & 0xFFu64)]
-            ^ BZ_CRC_TAB[x & 0xFFu64]
-        i = i + 8u64
+        let x = std.bytes.load_u64_be(data, i) ^ (crc.to_u64() << 32)
+        crc = BZ_CRC_TAB[1792 + (x >> 56)]
+            ^ BZ_CRC_TAB[1536 + ((x >> 48) & 0xFF)]
+            ^ BZ_CRC_TAB[1280 + ((x >> 40) & 0xFF)]
+            ^ BZ_CRC_TAB[1024 + ((x >> 32) & 0xFF)]
+            ^ BZ_CRC_TAB[768 + ((x >> 24) & 0xFF)]
+            ^ BZ_CRC_TAB[512 + ((x >> 16) & 0xFF)]
+            ^ BZ_CRC_TAB[256 + ((x >> 8) & 0xFF)]
+            ^ BZ_CRC_TAB[x & 0xFF]
+        i = i + 8
     }
     while i < data.len() {
-        crc = (crc << 8u32) ^ BZ_CRC_TAB[(crc >> 24u32).to_u64() ^ data[i].to_u64()]
-        i = i + 1u64
+        crc = (crc << 8) ^ BZ_CRC_TAB[(crc >> 24).to_u64() ^ data[i].to_u64()]
+        i = i + 1
     }
     crc
 }
@@ -128,17 +128,17 @@ priv fn bz_crc_update(crc_in: u32, data: [u8]) -> u32 {
 @inline(always)
 @overflow(wrap)
 priv fn bz_fill(data: [u8], mut b: BzBits) {
-    if b.live > 32u64 { return }
-    if b.pos + 4u64 <= data.len() {
-        b.buf = (b.buf << 32u64) | std.bytes.load_u32_be(data, b.pos).to_u64()
-        b.live = b.live + 32u64
-        b.pos = b.pos + 4u64
-        if b.live > 32u64 { return }
+    if b.live > 32 { return }
+    if b.pos + 4 <= data.len() {
+        b.buf = (b.buf << 32) | std.bytes.load_u32_be(data, b.pos).to_u64()
+        b.live = b.live + 32
+        b.pos = b.pos + 4
+        if b.live > 32 { return }
     }
-    while b.live <= 32u64 && b.pos < data.len() {
-        b.buf = (b.buf << 8u64) | data[b.pos].to_u64()
-        b.live = b.live + 8u64
-        b.pos = b.pos + 1u64
+    while b.live <= 32 && b.pos < data.len() {
+        b.buf = (b.buf << 8) | data[b.pos].to_u64()
+        b.live = b.live + 8
+        b.pos = b.pos + 1
     }
 }
 
@@ -148,46 +148,46 @@ priv fn bz_get(data: [u8], mut b: BzBits, n: u64) -> u64 {
     bz_fill(data, mut b)
     if b.live < n {
         b.bad = true
-        return 0u64
+        return 0
     }
     b.live = b.live - n
-    (b.buf >> b.live) & ((1u64 << n) - 1u64)
+    (b.buf >> b.live) & ((1 << n) - 1)
 }
 
 priv fn bz_code_new() -> BzCode {
-    BzCode { min_len: 0u64, end: [0u64; 21], base: [0u64; 21], perm: [0u16; 258], fast: [0u16; 1024] }
+    BzCode { min_len: 0, end: [0; 21], base: [0; 21], perm: [0; 258], fast: [0; 1024] }
 }
 
 /// Set up `c` for symbols with these code lengths, each 1 to BZ_MAX_LEN. They need
 /// not form a complete code: unused codes are found out when read, and if there
 /// are too many symbols the shorter codes win, as in libbzip2.
 priv fn bz_code_build(mut c: BzCode, lengths: [u8]) {
-    c.min_len = 0u64
-    c.end = [0u64; 21]
-    c.fast = [0u16; 1024]
-    let index: u64 = 0u64
-    let code: u64 = 0u64
-    let slot: u64 = 0u64
-    for len in 1u64..=BZ_MAX_LEN {
-        let first: u64 = index
-        for sym in 0u64..lengths.len() {
+    c.min_len = 0
+    c.end = [0; 21]
+    c.fast = [0; 1024]
+    let index = 0u64
+    let code = 0u64
+    let slot = 0u64
+    for len in 1..=BZ_MAX_LEN {
+        let first = index
+        for sym in 0..lengths.len() {
             if lengths[sym].to_u64() != len { continue }
             c.perm[index] = sym.to_u16()
-            index = index + 1u64
+            index = index + 1
             if len <= BZ_FAST_BITS {
-                let stop: u64 = slot + (1u64 << (BZ_FAST_BITS - len))
+                let stop = slot + (1 << (BZ_FAST_BITS - len))
                 while slot < stop && slot < BZ_FAST_SIZE {
-                    c.fast[slot] = ((len << 9u64) | sym).to_u16()
-                    slot = slot + 1u64
+                    c.fast[slot] = ((len << 9) | sym).to_u16()
+                    slot = slot + 1
                 }
             }
         }
-        if index > 0u64 && c.min_len == 0u64 { c.min_len = len }
+        if index > 0 && c.min_len == 0 { c.min_len = len }
         // Never negative: `code` grows at least as fast as `index`.
         c.base[len] = code - first
         code = code + (index - first)
         if index > first { c.end[len] = code }
-        code = code * 2u64
+        code = code * 2
     }
 }
 
@@ -196,46 +196,46 @@ priv fn bz_code_build(mut c: BzCode, lengths: [u8]) {
 priv fn bz_long_symbol(mut b: BzBits, c: BzCode) -> u64 {
     for len in c.min_len..=BZ_MAX_LEN {
         if len > b.live { break }
-        let code: u64 = (b.buf >> (b.live - len)) & ((1u64 << len) - 1u64)
+        let code = (b.buf >> (b.live - len)) & ((1 << len) - 1)
         if code < c.end[len] {
             b.live = b.live - len
             return c.perm[code - c.base[len]].to_u64()
         }
     }
     b.bad = true
-    0u64
+    0
 }
 
 /// Take entry `at` out of the move-to-front list and put it first.
 @inline(always)
 @overflow(wrap)
 priv fn bz_to_front(mut list: [u8; 256], at: u64) -> u8 {
-    let v: u8 = list[at]
-    let e: u64 = at
-    while e >= 8u64 {
-        let chunk: u64 = std.bytes.load_u64_le(list, e - 8u64)
-        std.bytes.store_u64_le_slice(mut list, e - 7u64, chunk)
-        e = e - 8u64
+    let v = list[at]
+    let e = at
+    while e >= 8 {
+        let chunk = std.bytes.load_u64_le(list, e - 8)
+        std.bytes.store_u64_le_slice(mut list, e - 7, chunk)
+        e = e - 8
     }
-    while e > 0u64 {
-        list[e] = list[e - 1u64]
-        e = e - 1u64
+    while e > 0 {
+        list[e] = list[e - 1]
+        e = e - 1
     }
-    list[0u64] = v
+    list[0] = v
     v
 }
 
 /// Read which bytes occur in the block into `used`; returns how many do.
 priv fn bz_read_used(data: [u8], mut b: BzBits, mut used: [u8; 256]) -> u64 {
-    let n: u64 = 0u64
-    let rows: u64 = bz_get(data, mut b, 16u64)
-    for i in 0u64..16u64 {
-        if (rows >> (15u64 - i)) & 1u64 == 0u64 { continue }
-        let row: u64 = bz_get(data, mut b, 16u64)
-        for j in 0u64..16u64 {
-            if (row >> (15u64 - j)) & 1u64 == 0u64 { continue }
-            used[n] = (i * 16u64 + j).to_u8()
-            n = n + 1u64
+    let n = 0u64
+    let rows = bz_get(data, mut b, 16)
+    for i in 0..16 {
+        if (rows >> (15 - i)) & 1 == 0 { continue }
+        let row = bz_get(data, mut b, 16)
+        for j in 0..16 {
+            if (row >> (15 - j)) & 1 == 0 { continue }
+            used[n] = (i * 16 + j).to_u8()
+            n = n + 1
         }
     }
     n
@@ -243,36 +243,36 @@ priv fn bz_read_used(data: [u8], mut b: BzBits, mut used: [u8; 256]) -> u64 {
 
 /// Read the selectors: which code each run of BZ_SELECTOR_RUN symbols uses.
 priv fn bz_read_selectors(data: [u8], mut b: BzBits, n_codes: u64) -> Option<Vec<u8>> {
-    let n: u64 = bz_get(data, mut b, 15u64)
-    let selectors: Vec<u8> = Vec.with_capacity<u8>(n)
-    let recent: [u8; 256] = [0u8; 256]
-    for i in 0u64..n_codes { recent[i] = i.to_u8() }
-    for i in 0u64..n {
-        let at: u64 = 0u64
-        while bz_get(data, mut b, 1u64) == 1u64 {
-            at = at + 1u64
+    let n = bz_get(data, mut b, 15)
+    let selectors = Vec.with_capacity<u8>(n)
+    let recent = [0u8; 256]
+    for i in 0..n_codes { recent[i] = i.to_u8() }
+    for i in 0..n {
+        let at = 0u64
+        while bz_get(data, mut b, 1) == 1 {
+            at = at + 1
             if at >= n_codes { return .None }
         }
         if i < BZ_MAX_SELECTORS { selectors.push(bz_to_front(mut recent, at)) }
     }
-    if b.bad || n == 0u64 { return .None }
+    if b.bad || n == 0 { return .None }
     .Some(selectors)
 }
 
 /// Read the code lengths of one Huffman code and set up its tables.
 priv fn bz_read_code(data: [u8], mut b: BzBits, n_symbols: u64, mut c: BzCode) -> bool {
-    let lengths: [u8; 258] = [0u8; 258]
-    let len: u64 = bz_get(data, mut b, 5u64)
-    for i in 0u64..n_symbols {
+    let lengths = [0u8; 258]
+    let len = bz_get(data, mut b, 5)
+    for i in 0..n_symbols {
         while true {
-            if len < 1u64 || len > BZ_MAX_LEN { return false }
-            if bz_get(data, mut b, 1u64) == 0u64 { break }
-            len = if bz_get(data, mut b, 1u64) == 0u64 { len + 1u64 } else { len - 1u64 }
+            if len < 1 || len > BZ_MAX_LEN { return false }
+            if bz_get(data, mut b, 1) == 0 { break }
+            len = if bz_get(data, mut b, 1) == 0 { len + 1 } else { len - 1 }
         }
         lengths[i] = len.to_u8()
     }
     if b.bad { return false }
-    bz_code_build(mut c, lengths[0u64..n_symbols])
+    bz_code_build(mut c, lengths[0..n_symbols])
     true
 }
 
@@ -280,53 +280,53 @@ priv fn bz_read_code(data: [u8], mut b: BzBits, n_symbols: u64, mut c: BzCode) -
 /// counting each in `counts`. Returns the length of the block.
 @overflow(wrap)
 priv fn bz_read_symbols(data: [u8], mut z: BzDecoder, selectors: [u8], n_used: u64, mut counts: [u32; 256]) -> Option<u64> {
-    let b: BzBits = z.bits
-    let codes: [BzCode] = z.codes.view_of()
+    let b = z.bits
+    let codes = z.codes.view_of()
     z.rev.clear()
     z.rev.reserve(z.block_max)
-    let list: [u8; 256] = [0u8; 256]
-    for i in 0u64..n_used { list[i] = i.to_u8() }
-    let end_symbol: u64 = n_used + 1u64
-    let n: u64 = 0u64
+    let list = [0u8; 256]
+    for i in 0..n_used { list[i] = i.to_u8() }
+    let end_symbol = n_used + 1
+    let n = 0u64
     // Symbols 0 and 1 are the digits of a run length, least significant first.
-    let run: u64 = 0u64
-    let digit: u64 = 1u64
+    let run = 0u64
+    let digit = 1u64
     for s in selectors {
         let code: view BzCode = codes[s.to_u64()]
-        for _i in 0u64..BZ_SELECTOR_RUN {
+        for _i in 0..BZ_SELECTOR_RUN {
             bz_fill(data, mut b)
-            let entry: u64 = if b.live >= BZ_FAST_BITS {
-                code.fast[(b.buf >> (b.live - BZ_FAST_BITS)) & (BZ_FAST_SIZE - 1u64)].to_u64()
+            let entry = if b.live >= BZ_FAST_BITS {
+                code.fast[(b.buf >> (b.live - BZ_FAST_BITS)) & (BZ_FAST_SIZE - 1)].to_u64()
             } else { 0u64 }
-            let symbol: u64 = entry & 511u64
-            if entry != 0u64 {
-                b.live = b.live - (entry >> 9u64)
+            let symbol = entry & 511
+            if entry != 0 {
+                b.live = b.live - (entry >> 9)
             } else {
                 symbol = bz_long_symbol(mut b, code)
                 if b.bad { return .None }
             }
-            if symbol <= 1u64 {
+            if symbol <= 1 {
                 run = run + (digit << symbol)
-                digit = digit * 2u64
+                digit = digit * 2
                 if run > z.block_max - n { return .None }
                 continue
             }
-            if run > 0u64 {
-                z.rev.resize_u8(n + run, list[0u64])
-                counts[list[0u64].to_u64()] = counts[list[0u64].to_u64()] + run.to_u32()
+            if run > 0 {
+                z.rev.resize_u8(n + run, list[0])
+                counts[list[0].to_u64()] = counts[list[0].to_u64()] + run.to_u32()
                 n = n + run
-                run = 0u64
-                digit = 1u64
+                run = 0
+                digit = 1
             }
             if symbol == end_symbol {
                 z.bits = b
                 return .Some(n)
             }
             if n == z.block_max { return .None }
-            let v: u8 = bz_to_front(mut list, symbol - 1u64)
+            let v = bz_to_front(mut list, symbol - 1)
             z.rev.push(v)
-            counts[v.to_u64()] = counts[v.to_u64()] + 1u32
-            n = n + 1u64
+            counts[v.to_u64()] = counts[v.to_u64()] + 1
+            n = n + 1
         }
     }
     .None
@@ -336,11 +336,11 @@ priv fn bz_read_symbols(data: [u8], mut z: BzDecoder, selectors: [u8], n_used: u
 /// storing the bytes passed. Returns the row reached.
 @overflow(wrap)
 priv fn bz_walk(lf: [u32], mut out: [u8], start: u64) -> u64 {
-    let row: u64 = start
-    for k in 0u64..lf.len() {
-        let v: u32 = lf[row]
-        out[k] = (v & 0xFFu32).to_u8()
-        row = (v >> 8u32).to_u64()
+    let row = start
+    for k in 0..lf.len() {
+        let v = lf[row]
+        out[k] = (v & 0xFF).to_u8()
+        row = (v >> 8).to_u64()
     }
     row
 }
@@ -349,78 +349,78 @@ priv fn bz_walk(lf: [u32], mut out: [u8], start: u64) -> u64 {
 /// block's bytes there in reverse.
 @overflow(wrap)
 priv fn bz_inverse_bwt(mut z: BzDecoder, n: u64, orig_ptr: u64, used: [u8; 256], counts: [u32; 256]) {
-    let next: [u32; 256] = [0u32; 256]
-    for i in 1u64..256u64 { next[i] = next[i - 1u64] + counts[i - 1u64] }
-    let rev: [u8] = z.rev.slice_mut(0u64, n)
+    let next = [0u32; 256]
+    for i in 1..256 { next[i] = next[i - 1] + counts[i - 1] }
+    let rev: [u8] = z.rev.slice_mut(0, n)
     z.lf.clear()
     z.lf.reserve(z.block_max)
-    for i in 0u64..n {
-        let s: u64 = rev[i].to_u64()
-        z.lf.push((next[s] << 8u32) | used[s].to_u32())
-        next[s] = next[s] + 1u32
+    for i in 0..n {
+        let s = rev[i].to_u64()
+        z.lf.push((next[s] << 8) | used[s].to_u32())
+        next[s] = next[s] + 1
     }
-    let lf: [u32] = z.lf.view_of()
+    let lf = z.lf.view_of()
     if bz_walk(lf, mut rev, orig_ptr) == orig_ptr { return }
     // libbzip2 walks forwards from origPtr. That ends where this walk starts only
     // if the cycle through origPtr divides the block, as it does in everything a
     // compressor writes. Otherwise start where libbzip2 ends.
-    let cycle: u64 = 1u64
-    let row: u64 = (lf[orig_ptr] >> 8u32).to_u64()
+    let cycle = 1u64
+    let row = (lf[orig_ptr] >> 8).to_u64()
     while row != orig_ptr {
-        row = (lf[row] >> 8u32).to_u64()
-        cycle = cycle + 1u64
+        row = (lf[row] >> 8).to_u64()
+        cycle = cycle + 1
     }
-    for _i in 0u64..cycle - n % cycle { row = (lf[row] >> 8u32).to_u64() }
+    for _ in 0..cycle - n % cycle { row = (lf[row] >> 8).to_u64() }
     let _ = bz_walk(lf, mut rev, row)
 }
 
 /// Undo the "randomisation" of old compressors, which flips the lowest bit of
 /// some bytes.
 priv fn bz_derandomise(mut rev: [u8]) {
-    let left: u64 = rev.len()
-    let k: u64 = 0u64
+    let left = rev.len()
+    let k = 0u64
     while true {
-        let gap: u64 = BZ_RAND[k % 512u64].to_u64()
+        let gap = BZ_RAND[k % 512].to_u64()
         // The last but one byte of each stretch, which may be cut short after it.
-        if left + 1u64 < gap { return }
-        let at: u64 = left + 1u64 - gap
-        rev[at] = rev[at] ^ 1u8
+        if left + 1 < gap { return }
+        let at = left + 1 - gap
+        rev[at] = rev[at] ^ 1
         if left < gap { return }
         left = left - gap
-        k = k + 1u64
+        k = k + 1
     }
 }
 
 /// Decode a block, whose magic number has been read, up to its run-length encoded
 /// bytes.
 priv fn bz_read_block(data: [u8], mut z: BzDecoder) -> bool {
-    let b: BzBits = z.bits
-    let stored_crc: u64 = bz_get(data, mut b, 32u64)
-    let randomised: bool = bz_get(data, mut b, 1u64) == 1u64
-    let orig_ptr: u64 = bz_get(data, mut b, 24u64)
-    let used: [u8; 256] = [0u8; 256]
-    let n_used: u64 = bz_read_used(data, mut b, mut used)
-    if n_used == 0u64 { return false }
+    let b = z.bits
+    let stored_crc = bz_get(data, mut b, 32)
+    let randomised = bz_get(data, mut b, 1) == 1
+    let orig_ptr = bz_get(data, mut b, 24)
+    let used = [0u8; 256]
+    let n_used = bz_read_used(data, mut b, mut used)
+    if n_used == 0 { return false }
 
-    let n_codes: u64 = bz_get(data, mut b, 3u64)
-    if n_codes < 2u64 || n_codes > BZ_MAX_GROUPS { return false }
+    let n_codes = bz_get(data, mut b, 3)
+    if n_codes < 2 || n_codes > BZ_MAX_GROUPS { return false }
     let .Some(selectors) = bz_read_selectors(data, mut b, n_codes) else { return false }
-    for i in 0u64..n_codes {
+    for i in 0..n_codes {
         if i == z.codes.len() { z.codes.push(bz_code_new()) }
-        if !bz_read_code(data, mut b, n_used + 2u64, mut z.codes[i]) { return false }
+        if !bz_read_code(data, mut b, n_used + 2, mut z.codes[i]) { return false }
     }
 
     z.bits = b
-    let counts: [u32; 256] = [0u32; 256]
+    let counts = [0u32; 256]
     let .Some(n) = bz_read_symbols(data, mut z, selectors.view_of(), n_used, mut counts) else { return false }
     if orig_ptr >= n { return false }
     bz_inverse_bwt(mut z, n, orig_ptr, used, counts)
-    if randomised { bz_derandomise(mut z.rev.slice_mut(0u64, n)) }
+    if randomised { bz_derandomise(mut z.rev.slice_mut(0, n)) }
 
     z.left = n
-    z.run = 0u64
-    z.run_byte = 256u64
-    z.crc = 0xFFFFFFFFu32
+    z.run = 0
+    z.run_byte = 256
+    z.crc = 0xFFFFFFFF
     z.stored_crc = stored_crc.to_u32()
     true
 }
@@ -429,66 +429,66 @@ priv fn bz_read_block(data: [u8], mut z: BzDecoder) -> bool {
 /// then checked. Four equal bytes are followed by a count of further ones.
 @overflow(wrap)
 priv fn bz_expand(mut z: BzDecoder) -> bool {
-    let rev: [u8] = z.rev.view_of()
-    let start: u64 = z.out_len
-    let n: u64 = start
-    let left: u64 = z.left
-    let room: u64 = if left < (BZ_PIECE - n) / BZ_MAX_STEP { n + left * BZ_MAX_STEP } else { BZ_PIECE + BZ_MAX_STEP }
-    if z.out.len() < room { z.out.resize_u8(room, 0u8) }
-    let out: [u8] = z.out.slice_mut(0u64, room)
-    let run: u64 = z.run
-    let run_byte: u64 = z.run_byte
-    while left > 0u64 && n < BZ_PIECE {
-        left = left - 1u64
-        let v: u8 = rev[left]
+    let rev = z.rev.view_of()
+    let start = z.out_len
+    let n = start
+    let left = z.left
+    let room = if left < (BZ_PIECE - n) / BZ_MAX_STEP { n + left * BZ_MAX_STEP } else { BZ_PIECE + BZ_MAX_STEP }
+    if z.out.len() < room { z.out.resize_u8(room, 0) }
+    let out: [u8] = z.out.slice_mut(0, room)
+    let run = z.run
+    let run_byte = z.run_byte
+    while left > 0 && n < BZ_PIECE {
+        left = left - 1
+        let v = rev[left]
         out[n] = v
-        n = n + 1u64
+        n = n + 1
         if v.to_u64() != run_byte {
-            run = 1u64
+            run = 1
             run_byte = v.to_u64()
             continue
         }
-        run = run + 1u64
-        if run < 4u64 { continue }
-        if left == 0u64 { return false }
-        left = left - 1u64
-        let more: u64 = rev[left].to_u64()
+        run = run + 1
+        if run < 4 { continue }
+        if left == 0 { return false }
+        left = left - 1
+        let more = rev[left].to_u64()
         std.slice.fill(mut out[n..n + more], v)
         n = n + more
-        run_byte = 256u64
+        run_byte = 256
     }
     z.crc = bz_crc_update(z.crc, out[start..n])
     z.out_len = n
     z.left = left
     z.run = run
     z.run_byte = run_byte
-    if left > 0u64 { return true }
-    let crc: u64 = (z.crc ^ 0xFFFFFFFFu32).to_u64()
-    z.combined_crc = (((z.combined_crc << 1u64) | (z.combined_crc >> 31u64)) & 0xFFFFFFFFu64) ^ crc
+    if left > 0 { return true }
+    let crc = (z.crc ^ 0xFFFFFFFF).to_u64()
+    z.combined_crc = (((z.combined_crc << 1) | (z.combined_crc >> 31)) & 0xFFFFFFFF) ^ crc
     crc == z.stored_crc.to_u64()
 }
 
 /// A decoder for the stream at the start of `data`, if it has a valid header.
 priv fn bz_decoder(data: [u8]) -> Option<BzDecoder> {
-    if data.len() < 4u64 || data[0u64] != 0x42u8 || data[1u64] != 0x5Au8 || data[2u64] != 0x68u8 { return .None }
-    let level: u8 = data[3u64]
-    if level < 0x31u8 || level > 0x39u8 { return .None }
-    let block_max: u64 = (level - 0x30u8).to_u64() * 100000u64
+    if data.len() < 4 || data[0] != 0x42 || data[1] != 0x5A || data[2] != 0x68 { return .None }
+    let level = data[3]
+    if level < 0x31 || level > 0x39 { return .None }
+    let block_max = (level - 0x30).to_u64() * 100000
     .Some(BzDecoder {
-        bits: BzBits { pos: 4u64, buf: 0u64, live: 0u64, bad: false },
-        mark: 0u64,
+        bits: BzBits { pos: 4, buf: 0, live: 0, bad: false },
+        mark: 0,
         block_max: block_max,
-        combined_crc: 0u64,
+        combined_crc: 0,
         codes: Vec.new<BzCode>(),
         rev: Vec.new<u8>(),
-        left: 0u64,
+        left: 0,
         lf: Vec.new<u32>(),
-        run: 0u64,
-        run_byte: 256u64,
-        stored_crc: 0u32,
-        crc: 0u32,
+        run: 0,
+        run_byte: 256,
+        stored_crc: 0,
+        crc: 0,
         out: Vec.new<u8>(),
-        out_len: 0u64,
+        out_len: 0,
     })
 }
 
@@ -496,17 +496,17 @@ priv fn bz_decoder(data: [u8]) -> Option<BzDecoder> {
 /// with `Done`, may be empty.
 priv fn bz_next_piece(input: std.ReadMap, off: u64, mut z: BzDecoder) -> BzStatus {
     let data: [u8] = input.view_of()[off..]
-    z.out_len = 0u64
+    z.out_len = 0
     while true {
-        if z.left > 0u64 {
+        if z.left > 0 {
             if !bz_expand(mut z) { return .Bad }
             if z.out_len >= BZ_PIECE { return .More }
         }
         release_behind(input, mut z.mark, z.bits.pos)
-        let high: u64 = bz_get(data, mut z.bits, 24u64)
-        let magic: u64 = (high << 24u64) | bz_get(data, mut z.bits, 24u64)
+        let high = bz_get(data, mut z.bits, 24)
+        let magic = (high << 24) | bz_get(data, mut z.bits, 24)
         if magic == BZ_END_MAGIC {
-            let stored: u64 = bz_get(data, mut z.bits, 32u64)
+            let stored = bz_get(data, mut z.bits, 32)
             return if !z.bits.bad && stored == z.combined_crc { .Done } else { .Bad }
         }
         if magic != BZ_BLOCK_MAGIC || !bz_read_block(data, mut z) { return .Bad }
@@ -514,19 +514,19 @@ priv fn bz_next_piece(input: std.ReadMap, off: u64, mut z: BzDecoder) -> BzStatu
     .Bad
 }
 
-priv fn bz_consumed(z: BzDecoder) -> u64 { z.bits.pos - z.bits.live / 8u64 }
+priv fn bz_consumed(z: BzDecoder) -> u64 { z.bits.pos - z.bits.live / 8 }
 
 /// Decode the stream at `off` into `outdir/decompressed.bin`. An invalid one may
 /// leave what was decoded before the error.
 pub fn bzip2_decompress_stream(input: std.ReadMap, off: u64, outdir: str) -> BzResult needs { std.sys.Fs } {
-    let fail: BzResult = BzResult { ok: false, consumed: 0u64 }
+    let fail = BzResult { ok: false, consumed: 0 }
     if off > input.len() { return fail }
     let .Some(z) = bz_decoder(input.view_of()[off..]) else { return fail }
     while true {
-        let status: BzStatus = bz_next_piece(input, off, mut z)
+        let status = bz_next_piece(input, off, mut z)
         if status is .Bad { return fail }
         // Like upstream, create the file even if the stream is empty.
-        if !append_file_under(outdir, "decompressed.bin", z.out.view_of()[0u64..z.out_len]) {
+        if !append_file_under(outdir, "decompressed.bin", z.out.view_of()[0..z.out_len]) {
             fail.write_failed = true
             return fail
         }
@@ -538,16 +538,16 @@ pub fn bzip2_decompress_stream(input: std.ReadMap, off: u64, outdir: str) -> BzR
 /// Validate the stream at `off` without keeping its output. Returns whether it is
 /// valid, the size of the stream and that of its output.
 pub fn bzip2_decompress_count(input: std.ReadMap, off: u64) -> (bool, u64, u64) {
-    if off > input.len() { return (false, 0u64, 0u64) }
-    let .Some(z) = bz_decoder(input.view_of()[off..]) else { return (false, 0u64, 0u64) }
-    let total: u64 = 0u64
+    if off > input.len() { return (false, 0, 0) }
+    let .Some(z) = bz_decoder(input.view_of()[off..]) else { return (false, 0, 0) }
+    let total = 0u64
     while true {
-        let status: BzStatus = bz_next_piece(input, off, mut z)
-        if status is .Bad { return (false, 0u64, 0u64) }
+        let status = bz_next_piece(input, off, mut z)
+        if status is .Bad { return (false, 0, 0) }
         total = total + z.out_len
         if status is .Done { return (true, bz_consumed(z), total) }
     }
-    (false, 0u64, 0u64)
+    (false, 0, 0)
 }
 
 /// libbzip2's BZ2_rNums: distances between the bytes that randomisation changes.

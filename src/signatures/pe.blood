@@ -1,18 +1,9 @@
 /// PE (Windows executable): port of binwalk signatures/pe.rs
 /// (+ structures/pe.rs).
 ///
-/// Validation mirrors Binwalk's `parse_pe_header`:
-/// - 64-byte DOS header must fit at the match offset; e_magic is "MZ".
-/// - Reserved DOS fields e_res_1..e_res_4 and e_res_5..e_res_14 must all be
-///   zero (e_oemid / e_oeminfo are not checked, matching Rust).
-/// - e_lfanew must point to a complete 24-byte PE header in bounds.
-/// - PE signature must be "PE\0\0" (0x00004550, little-endian u32).
-/// - Machine type must exist in the known_machine_types table.
-///
-/// Size: Rust's SignatureResult default size is 0 (the parser sets no size;
-/// Binwalk's scan post-pass fills it from the next signature / EOF, which our
-/// scan.blood likewise does). Description: "Windows PE binary, machine type:
-/// <machine>"; confidence = CONFIDENCE_MEDIUM.
+/// The 64-byte DOS header has "MZ" and zero reserved fields (except e_oemid and
+/// e_oeminfo); e_lfanew points to a complete 24-byte PE header with signature
+/// "PE\0\0" and a known machine type. Size is 0 (the scan fills it in).
 namespace bloodwalk
 
 pub fn sig_pe_magics() -> Vec<Magic> {
@@ -24,79 +15,64 @@ pub fn sig_pe_magics() -> Vec<Magic> {
 
 priv fn pe_machine_name(machine: u64) -> Option<str> {
     match machine {
-        0x0000u64 => .Some("Unknown"),
-        0x184u64 => .Some("Alpha32"),
-        0x284u64 => .Some("Alpha64"),
-        0x1D3u64 => .Some("Matsushita AM33"),
-        0x8664u64 => .Some("Intel x86-64"),
-        0x1C0u64 => .Some("ARM"),
-        0xAA64u64 => .Some("ARM-64"),
-        0x1C4u64 => .Some("ARM Thumb2"),
-        0xEBCu64 => .Some("EFI"),
-        0x14Cu64 => .Some("Intel x86"),
-        0x200u64 => .Some("Intel Itanium"),
-        0x6232u64 => .Some("LoongArch 32-bit"),
-        0x6264u64 => .Some("LoongArch 64-bit"),
-        0x9041u64 => .Some("Mitsubishi M32R"),
-        0x266u64 => .Some("MIPS16"),
-        0x366u64 => .Some("MIPS with FPU"),
-        0x466u64 => .Some("MIPS16 with FPU"),
-        0x1F0u64 => .Some("PowerPC"),
-        0x1F1u64 => .Some("PowerPC with FPU"),
-        0x5032u64 => .Some("RISC-V 32-bit"),
-        0x5064u64 => .Some("RISC-V 64-bit"),
-        0x5128u64 => .Some("RISC-V 128-bit"),
-        0x1A2u64 => .Some("Hitachi SH3"),
-        0x1A3u64 => .Some("Hitachi SH3 DSP"),
-        0x1A6u64 => .Some("Hitachi SH4"),
-        0x1A8u64 => .Some("Hitachi SH5"),
-        0x1C2u64 => .Some("Thumb"),
-        0x169u64 => .Some("MIPS WCEv2"),
+        0x0000 => .Some("Unknown"),
+        0x184 => .Some("Alpha32"),
+        0x284 => .Some("Alpha64"),
+        0x1D3 => .Some("Matsushita AM33"),
+        0x8664 => .Some("Intel x86-64"),
+        0x1C0 => .Some("ARM"),
+        0xAA64 => .Some("ARM-64"),
+        0x1C4 => .Some("ARM Thumb2"),
+        0xEBC => .Some("EFI"),
+        0x14C => .Some("Intel x86"),
+        0x200 => .Some("Intel Itanium"),
+        0x6232 => .Some("LoongArch 32-bit"),
+        0x6264 => .Some("LoongArch 64-bit"),
+        0x9041 => .Some("Mitsubishi M32R"),
+        0x266 => .Some("MIPS16"),
+        0x366 => .Some("MIPS with FPU"),
+        0x466 => .Some("MIPS16 with FPU"),
+        0x1F0 => .Some("PowerPC"),
+        0x1F1 => .Some("PowerPC with FPU"),
+        0x5032 => .Some("RISC-V 32-bit"),
+        0x5064 => .Some("RISC-V 64-bit"),
+        0x5128 => .Some("RISC-V 128-bit"),
+        0x1A2 => .Some("Hitachi SH3"),
+        0x1A3 => .Some("Hitachi SH3 DSP"),
+        0x1A6 => .Some("Hitachi SH4"),
+        0x1A8 => .Some("Hitachi SH5"),
+        0x1C2 => .Some("Thumb"),
+        0x169 => .Some("MIPS WCEv2"),
         _ => .None,
     }
 }
 
 /// True when all 14 reserved DOS header words checked by Rust are zero
 /// (e_res_1..e_res_4 at 28..36, e_res_5..e_res_14 at 40..60).
-/// The 64-byte DOS header must be in bounds.
-priv fn pe_reserved_zero(data: [u8], base: u64) -> bool {
-    for at in 28u64..60u64 {
-        // e_oemid and e_oeminfo
-        if at >= 36u64 && at < 40u64 { continue }
-        if data[base + at] != 0u8 { return false }
-    }
-    true
+priv fn pe_reserved_zero(data: [u8], base: u64) -> bool requires has_bytes(data, base, 64) {
+    !data[base + 28..base + 36].any({ b => b != 0 }) && !data[base + 40..base + 60].any({ b => b != 0 })
 }
 
 pub fn sig_pe_parse(data: [u8], off: u64) -> Option<Hit> {
-    // DOS header is 64 bytes (through e_lfanew at offset 60).
-    if !has_bytes(data, off, 64u64) { return .None }
-
-    // "MZ"
-    let e_magic = get_u16le(data, off)?
-    if e_magic != 0x5A4Du64 { return .None }
-
+    if !has_bytes(data, off, 64) { return .None }
+    if get_u16le(data, off)? != 0x5A4D { return .None }
     if !pe_reserved_zero(data, off) { return .None }
 
-    let e_lfanew = get_u32le(data, off + 60u64)?
-
-    // Rust slices pe_data[e_lfanew .. e_lfanew + 24] (pe_structure size).
-    // Work relative to `off` to avoid u64 overflow on hostile values.
-    let avail: u64 = data.len() - off
-    if e_lfanew > avail { return .None }
-    if 24u64 > avail - e_lfanew { return .None }
-    let pe_off: u64 = off + e_lfanew
+    let e_lfanew = get_u32le(data, off + 60)?
+    // Rust slices pe_data[e_lfanew .. e_lfanew + 24].
+    let avail = data.len() - off
+    if e_lfanew > avail || avail - e_lfanew < 24 { return .None }
+    let pe_off = off + e_lfanew
 
     let magic = get_u32le(data, pe_off)?
-    if magic != 0x00004550u64 { return .None } // "PE\0\0"
-
-    let machine = get_u16le(data, pe_off + 4u64)?
+    if magic != 0x00004550 { return .None }
+    let machine = get_u16le(data, pe_off + 4)?
     let machine_name = pe_machine_name(machine)?
 
     .Some(Hit {
         name: "pe",
         offset: off,
-        size: 0u64,
+        size: 0,
         description: "Windows PE binary, machine type: ${machine_name}",
         confidence: CONF_MED,
     })

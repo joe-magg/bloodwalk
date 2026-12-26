@@ -1,68 +1,52 @@
 /// fat: port of binwalk signatures/fat.rs (+ structures/fat.rs)
 ///
-/// Registration: SHORT magic 0x55 0xAA at fixed magic_offset 0x01FE (510),
-/// matching Rust (short=true, magic_offset=MAGIC_OFFSET=0x01FE). The parser
-/// recovers the boot sector start as `off - 0x01FE` and parses the 36-byte
-/// FAT boot sector: opcode1 in {0xEB, 0xE9}, bytes_per_sector in
-/// {512,1024,2048,4096}, sectors_per_cluster in {1,2,4,8,16,32,64,128},
-/// reserved_sectors > 0, fat_count == 2, media_type in
-/// {0xF0,0xF8..0xFE}. FAT32 is detected when fat_size_16 == 0. Total size is
-/// total_sectors_16 * bytes_per_sector if total_sectors_16 != 0, else
-/// total_sectors_32 * bytes_per_sector, and must be > 0.
+/// SHORT magic 0x55 0xAA at 0x01FE, the last two bytes of a 512-byte boot sector.
+/// The 36-byte boot sector prefix is validated: opcode 0xEB or 0xE9, a known
+/// sector size and cluster size, reserved sectors above 0, two FATs, and a known
+/// media type. Size is total sectors (16-bit if non-zero, else 32-bit) times the
+/// sector size, and must be above 0.
 namespace bloodwalk
 
-pub fn sig_fat_magics() -> Vec<Magic> { [mk_short_magic("fat", b"\x55\xaa", 0x01feu64)] }
+priv const FAT_MAGIC_OFFSET: u64 = 0x01FE
+
+pub fn sig_fat_magics() -> Vec<Magic> { [mk_short_magic("fat", b"\x55\xaa", FAT_MAGIC_OFFSET)] }
 
 pub fn sig_fat_parse(data: [u8], off: u64) -> Option<Hit> {
-    let fat_magic_offset: u64 = 0x01feu64
-    if off < fat_magic_offset { return .None }
-    let base: u64 = off - fat_magic_offset
-
-    // 36-byte boot sector prefix parsed by Rust.
-    if !has_bytes(data, base, 36u64) { return .None }
+    if off < FAT_MAGIC_OFFSET { return .None }
+    let base = off - FAT_MAGIC_OFFSET
+    if !has_bytes(data, base, 36) { return .None }
 
     let opcode1 = get_u8(data, base)?
-    // opcode2 (+1), opcode3 (+2) and oem_name (+3..11) are parsed but unused.
-    let bytes_per_sector = get_u16le(data, base + 11u64)?
-    let sectors_per_cluster = get_u8(data, base + 13u64)?
-    let reserved_sectors = get_u16le(data, base + 14u64)?
-    let fat_count = get_u8(data, base + 16u64)?
-    // root_entries_count_16 (+17) parsed but unused.
-    let total_sectors_16 = get_u16le(data, base + 19u64)?
-    let media_type = get_u8(data, base + 21u64)?
-    let fat_size_16 = get_u16le(data, base + 22u64)?
-    // sectors_per_track (+24), number_of_heads (+26), hidden_sectors (+28)
-    // are parsed but unused.
-    let total_sectors_32 = get_u32le(data, base + 32u64)?
+    let bytes_per_sector = get_u16le(data, base + 11)?
+    let sectors_per_cluster = get_u8(data, base + 13)?
+    let reserved_sectors = get_u16le(data, base + 14)?
+    let fat_count = get_u8(data, base + 16)?
+    let total_sectors_16 = get_u16le(data, base + 19)?
+    let media_type = get_u8(data, base + 21)?
+    let fat_size_16 = get_u16le(data, base + 22)?
+    let total_sectors_32 = get_u32le(data, base + 32)?
 
-    if opcode1 != 0xebu8 && opcode1 != 0xe9u8 { return .None }
-
-    if bytes_per_sector != 512u64 && bytes_per_sector != 1024u64
-        && bytes_per_sector != 2048u64 && bytes_per_sector != 4096u64 {
-        return .None
+    if opcode1 != 0xeb && opcode1 != 0xe9 { return .None }
+    match bytes_per_sector {
+        512 | 1024 | 2048 | 4096 => {}
+        _ => return .None,
+    }
+    match sectors_per_cluster {
+        1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 => {}
+        _ => return .None,
+    }
+    if reserved_sectors == 0 || fat_count != 2 { return .None }
+    match media_type {
+        0xf0 | 0xf8 | 0xf9 | 0xfa | 0xfb | 0xfc | 0xfd | 0xfe => {}
+        _ => return .None,
     }
 
-    let valid_spc: bool = sectors_per_cluster == 1u8 || sectors_per_cluster == 2u8
-        || sectors_per_cluster == 4u8 || sectors_per_cluster == 8u8
-        || sectors_per_cluster == 16u8 || sectors_per_cluster == 32u8
-        || sectors_per_cluster == 64u8 || sectors_per_cluster == 128u8
-    if !valid_spc { return .None }
+    let is_fat32 = fat_size_16 == 0
+    let sectors = if total_sectors_16 != 0 { total_sectors_16 } else { total_sectors_32 }
+    let total_size = sectors * bytes_per_sector
+    if total_size == 0 { return .None }
 
-    if reserved_sectors == 0u64 { return .None }
-    if fat_count != 2u8 { return .None }
-
-    let valid_media: bool = media_type == 0xf0u8 || media_type == 0xf8u8
-        || media_type == 0xf9u8 || media_type == 0xfau8 || media_type == 0xfbu8
-        || media_type == 0xfcu8 || media_type == 0xfdu8 || media_type == 0xfeu8
-    if !valid_media { return .None }
-
-    let is_fat32: bool = fat_size_16 == 0u64
-    let sectors: u64 = if total_sectors_16 != 0u64 { total_sectors_16 } else { total_sectors_32 }
-    let total_size: u64 = sectors * bytes_per_sector
-    if total_size == 0u64 { return .None }
-
-    let fat_type: str = if is_fat32 { "FAT32" } else { "FAT12/16" }
-
+    let fat_type = if is_fat32 { "FAT32" } else { "FAT12/16" }
     .Some(Hit {
         name: "fat",
         offset: base,

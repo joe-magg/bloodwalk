@@ -12,29 +12,29 @@ pub fn sig_copyright_magics() -> Vec<Magic> {
 }
 
 pub fn sig_copyright_parse(input: std.ReadMap, off: u64, mut last_end: NextFound) -> Option<Hit> {
-    let data: [u8] = input.view_of()
+    let data = input.view_of()
     if off > data.len() { return .None }
-    let end: u64 = find_next(mut last_end, off) { from => .Some(text_end_input(input, from)) } ?? off
-    let text: [u8] = data[off..end]
-    if text.len() <= 9u64 || !ends_text(data, end) { return .None }
+    let end = find_next(mut last_end, off) { from => .Some(text_end_input(input, from)) } ?? off
+    let text = data[off..end]
+    if text.len() <= 9 || !ends_text(data, end) { return .None }
 
     // The text can be as large as the file: only the part shown is copied. As
     // Rust's `{:.100}`, that is 100 characters, not bytes.
-    let shown: u64 = 0u64
-    let chars: u64 = 0u64
+    let shown = 0u64
+    let chars = 0u64
     while shown < text.len() {
-        if (text[shown] & 0xC0u8) != 0x80u8 {
-            if chars == 100u64 { break }
-            chars = chars + 1u64
+        if (text[shown] & 0xC0) != 0x80 {
+            if chars == 100 { break }
+            chars = chars + 1
         }
-        shown = shown + 1u64
+        shown = shown + 1
     }
     try {
         .Some(Hit {
             name: "copyright",
             offset: off,
             size: text.len(),
-            description: "Copyright text: \"${std.text.from_utf8_slice(text[0u64..shown])?}\"",
+            description: "Copyright text: \"${std.text.from_utf8_slice(text[0..shown])?}\"",
             confidence: CONF_HIGH,
         })
     } catch { std.Malformed { .. } => .None }

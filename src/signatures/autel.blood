@@ -1,36 +1,25 @@
 /// Autel obfuscated firmware: port of binwalk signatures/autel.rs
 /// (+ structures/autel.rs).
 ///
-/// Layout (little-endian): magic u64 (8 bytes, "ECC0101\0"; parsed but not
-/// compared, the magic table matched it), data_size u32 at 8, header_size
-/// u32 at 12 (must equal 0x20), then a 16-byte copyright field at 16 whose
-/// cstring must equal "Copyright Autel". Size = header_size + data_size;
-/// the Rust parser does not bounds-check that total against the input
-/// (the extractor dry-run does, but the signature parser does not).
-/// Confidence is CONF_MED.
+/// Little-endian: magic u64 "ECC0101\0", data_size u32 at 8, header_size u32 at
+/// 12 (must be 0x20), and a 16-byte copyright field at 16 that must be "Copyright
+/// Autel". Size is header_size + data_size, not bounds-checked here.
 namespace bloodwalk
 
-pub fn sig_autel_magics() -> Vec<Magic> {
-    let t: Vec<Magic> = Vec.new<Magic>()
-    // "ECC0101\x00"
-    t.push(mk_magic("autel", b"\x45\x43\x43\x30\x31\x30\x31\x00"))
-    t
-}
+priv const AUTEL_HEADER_SIZE: u64 = 0x20
+
+pub fn sig_autel_magics() -> Vec<Magic> { [mk_magic("autel", b"ECC0101\x00")] }
 
 pub fn sig_autel_parse(data: [u8], off: u64) -> Option<Hit> {
-    let EXPECTED_HEADER_SIZE: u64 = 0x20u64
-
     // magic u64 + data_size u32 + header_size u32 + 16-byte copyright = 32.
-    if !has_bytes(data, off, 32u64) { return .None }
+    if !has_bytes(data, off, 32) { return .None }
 
-    let data_size = get_u32le(data, off + 8u64)?
-    let header_size = get_u32le(data, off + 12u64)?
-    if header_size != EXPECTED_HEADER_SIZE { return .None }
+    let data_size = get_u32le(data, off + 8)?
+    let header_size = get_u32le(data, off + 12)?
+    if header_size != AUTEL_HEADER_SIZE { return .None }
+    if cstring(data, off + 16, 16) != "Copyright Autel" { return .None }
 
-    let copyright: str = cstring(data, off + 16u64, 16u64)
-    if copyright != "Copyright Autel" { return .None }
-
-    let size: u64 = header_size + data_size
+    let size = header_size + data_size
     .Some(Hit {
         name: "autel",
         offset: off,

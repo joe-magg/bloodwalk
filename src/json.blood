@@ -19,38 +19,39 @@ pub struct HitExtraction {
 
 /// Format 16 bytes as a version 4 UUID.
 pub fn uuid_text(raw: [u8]) -> str {
-    let out: str = ""
-    for i in 0u64..16u64 {
-        if i == 4u64 || i == 6u64 || i == 8u64 || i == 10u64 { out.push("-") }
-        let b: u64 = raw[i].to_u64()
-        if i == 6u64 { b = (b & 15u64) | 64u64 }
-        if i == 8u64 { b = (b & 63u64) | 128u64 }
-        out.push(std.text.fmt_hex_u64(b, 2u64))
+    let out = ""
+    for i in 0..16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { out.push("-") }
+        let b = raw[i].to_u64()
+        if i == 6 { b = (b & 15) | 64 }
+        if i == 8 { b = (b & 63) | 128 }
+        out.push(std.text.fmt_hex_u64(b, 2))
     }
     out
 }
 
 pub fn json_quote(s: str) -> str {
-    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let b = std.bytes.Bytes.new()
     std.json.push_str(mut b, s)
     b.into_str_lossy()
 }
 
 /// One `{"Analysis": ..}` log entry. `ids` holds one UUID per hit.
 pub fn analysis_json(file_path: str, hits: [Hit], extractions: [HitExtraction], ids: [str]) -> str {
-    let map: Vec<str> = Vec.new<str>()
-    let done: Vec<str> = Vec.new<str>()
-    for i in 0u64..hits.len() {
-        let h: Hit = hits[i].clone()
-        map.push("      {\n        \"offset\": ${h.offset},\n        \"id\": \"${ids[i]}\",\n        \"size\": ${h.size},\n        \"name\": ${json_quote(h.name)},\n        \"confidence\": ${h.confidence},\n        \"description\": ${json_quote(h.description)},\n        \"always_display\": ${always_display(h.name)},\n        \"extraction_declined\": ${h.declined}\n      }")
+    let map = Vec.new<str>()
+    let done = Vec.new<str>()
+    for i in 0..hits.len() {
+        map.push("      {\n        \"offset\": ${hits[i].offset},\n        \"id\": \"${ids[i]}\",\n        \"size\": ${hits[i].size},\n        \"name\": ${json_quote(hits[i].name)},\n        \"confidence\": ${hits[i].confidence},\n        \"description\": ${json_quote(hits[i].description)},\n        \"always_display\": ${always_display(hits[i].name)},\n        \"extraction_declined\": ${hits[i].declined}\n      }")
         if i < extractions.len() && extractions[i].attempted {
-            let x: HitExtraction = extractions[i].clone()
-            let size: str = match x.size { .Some(n) => "${n}", .None => "null" }
-            done.push("      \"${ids[i]}\": {\n        \"size\": ${size},\n        \"success\": ${x.success},\n        \"extractor\": ${json_quote(x.extractor)},\n        \"do_not_recurse\": ${x.do_not_recurse},\n        \"output_directory\": ${json_quote(x.output_dir)}\n      }")
+            let size = match extractions[i].size {
+                .Some(n) => "${n}",
+                .None => "null",
+            }
+            done.push("      \"${ids[i]}\": {\n        \"size\": ${size},\n        \"success\": ${extractions[i].success},\n        \"extractor\": ${json_quote(extractions[i].extractor)},\n        \"do_not_recurse\": ${extractions[i].do_not_recurse},\n        \"output_directory\": ${json_quote(extractions[i].output_dir)}\n      }")
         }
     }
-    let map_text: str = if map.len() == 0u64 { "[]" } else { "[\n${std.text.join(map, ",\n")}\n    ]" }
-    let done_text: str = if done.len() == 0u64 { "{}" } else { "{\n${std.text.join(done, ",\n")}\n    }" }
+    let map_text = if map.len() == 0 { "[]" } else { "[\n${std.text.join(map, ",\n")}\n    ]" }
+    let done_text = if done.len() == 0 { "{}" } else { "{\n${std.text.join(done, ",\n")}\n    }" }
     "{\n  \"Analysis\": {\n    \"file_path\": ${json_quote(file_path)},\n    \"file_map\": ${map_text},\n    \"extractions\": ${done_text}\n  }\n}"
 }
 
@@ -65,13 +66,12 @@ pub struct JsonLog {
 
 /// Like upstream, failing to write the log is reported but changes nothing else.
 priv fn JsonLog.write(mut log: JsonLog, text: str) needs { std.sys.Fs, std.sys.Stdio } {
-    if log.path.len() == 0u64 || log.failed { return }
-    let bytes: [u8] = text
-    let ok: bool = if log.path == "-" { emit(text) } else if log.entries == 0u64 { write_user_file(log.path, bytes) } else {
+    if log.path.len() == 0 || log.failed { return }
+    let ok = if log.path == "-" { emit(text) } else if log.entries == 0 { write_user_file(log.path, text) } else {
         try {
-            let fd: std.os.Fd = std.sys.Fs.open(log.path, std.sys.OpenHow.Append)?
+            let fd = std.sys.Fs.open(log.path, std.sys.OpenHow.Append)?
             defer std.sys.Fs.close_quiet(move fd)
-            std.sys.Fs.write_all(fd, bytes)?
+            std.sys.Fs.write_all(fd, text)?
             true
         } catch { std.sys.IoError { .. } => false }
     }
@@ -81,11 +81,11 @@ priv fn JsonLog.write(mut log: JsonLog, text: str) needs { std.sys.Fs, std.sys.S
 }
 
 pub fn JsonLog.add(mut log: JsonLog, entry: str) needs { std.sys.Fs, std.sys.Stdio } {
-    log.write("${if log.entries == 0u64 { "[\n" } else { ",\n" }}${entry}")
-    log.entries = log.entries + 1u64
+    log.write("${if log.entries == 0 { "[\n" } else { ",\n" }}${entry}")
+    log.entries = log.entries + 1
 }
 
 /// Close the list.
 pub fn JsonLog.finish(mut log: JsonLog) needs { std.sys.Fs, std.sys.Stdio } {
-    if log.entries > 0u64 { log.write("\n]\n") }
+    if log.entries > 0 { log.write("\n]\n") }
 }

@@ -15,40 +15,40 @@ pub fn sig_lzfse_magics() -> Vec<Magic> {
 priv fn lzfse_block_size(data: [u8], at: u64) -> Option<u64> {
     if starts_with(data, at, b"bvx-") {
         // Not compressed.
-        let raw_size = get_u32le(data, at + 4u64)?
-        return .Some(8u64 + raw_size)
+        let raw_size = get_u32le(data, at + 4)?
+        return .Some(8 + raw_size)
     }
     if starts_with(data, at, b"bvxn") {
         // LZVN.
-        let payload_size = get_u32le(data, at + 8u64)?
-        return .Some(12u64 + payload_size)
+        let payload_size = get_u32le(data, at + 8)?
+        return .Some(12 + payload_size)
     }
     if starts_with(data, at, b"bvx1") {
         // Upstream needs only the 50 bytes before the frequency tables.
-        if !has_bytes(data, at, 50u64) { return .None }
-        let literal_size = get_u32le(data, at + 20u64)?
-        let lmd_size = get_u32le(data, at + 24u64)?
-        return .Some(770u64 + literal_size + lmd_size)
+        if !has_bytes(data, at, 50) { return .None }
+        let literal_size = get_u32le(data, at + 20)?
+        let lmd_size = get_u32le(data, at + 24)?
+        return .Some(770 + literal_size + lmd_size)
     }
     if starts_with(data, at, b"bvx2") {
         // The same sizes, packed into 20-bit fields, and the header's own.
-        if !has_bytes(data, at, 32u64) { return .None }
-        let packed_1 = get_u64le(data, at + 8u64)?
-        let packed_2 = get_u64le(data, at + 16u64)?
-        let header_size = get_u32le(data, at + 24u64)?
-        return .Some(header_size + ((packed_1 >> 20u64) & 0xFFFFFu64) + ((packed_2 >> 40u64) & 0xFFFFFu64))
+        if !has_bytes(data, at, 32) { return .None }
+        let packed_1 = get_u64le(data, at + 8)?
+        let packed_2 = get_u64le(data, at + 16)?
+        let header_size = get_u32le(data, at + 24)?
+        return .Some(header_size + ((packed_1 >> 20) & 0xFFFFF) + ((packed_2 >> 40) & 0xFFFFF))
     }
     .None
 }
 
 pub fn sig_lzfse_parse(data: [u8], off: u64) -> Option<Hit> {
-    let at: u64 = off
+    let at = off
     while !starts_with(data, at, b"bvx$") {
         let block_size = lzfse_block_size(data, at)?
-        if block_size == 0u64 { return .None }
+        if block_size == 0 { return .None }
         at = at + block_size
     }
-    let size: u64 = at + 4u64 - off
+    let size = at + 4 - off
     .Some(Hit {
         name: "lzfse",
         offset: off,

@@ -12,38 +12,38 @@ priv fn pcapng_u32(data: [u8], at: u64, big: bool) -> Option<u64> {
 /// Size of the block at `at`.
 priv fn pcapng_block_size(data: [u8], at: u64, big: bool) -> Option<u64> {
     let block_type = pcapng_u32(data, at, big)?
-    let size = pcapng_u32(data, at + 4u64, big)?
+    let size = pcapng_u32(data, at + 4, big)?
     // The top bit of the type is reserved.
-    if block_type >= 0x80000000u64 || size < 4u64 { return .None }
-    if pcapng_u32(data, at + size - 4u64, big) != .Some(size) { return .None }
+    if block_type >= 0x80000000 || size < 4 { return .None }
+    if pcapng_u32(data, at + size - 4, big) != .Some(size) { return .None }
     .Some(size)
 }
 
 pub fn sig_pcapng_parse(data: [u8], off: u64) -> Option<Hit> {
-    if !has_bytes(data, off, 20u64) || !starts_with(data, off, b"\n\r\r\n") { return .None }
-    let big: bool = match get_u32le(data, off + 8u64) {
-        .Some(0x1A2B3C4Du64) => false,
-        .Some(0x4D3C2B1Au64) => true,
+    if !has_bytes(data, off, 20) || !starts_with(data, off, b"\n\r\r\n") { return .None }
+    let big = match get_u32le(data, off + 8) {
+        .Some(0x1A2B3C4D) => false,
+        .Some(0x4D3C2B1A) => true,
         _ => return .None,
     }
     let section_size = pcapng_block_size(data, off, big)?
-    let next: u64 = off + section_size
-    let block_count: u64 = 1u64
+    let next = off + section_size
+    let block_count = 1u64
     // Upstream compares a position in the file with the size of what follows
     // `off`, so captures in the second half of a file are cut short.
     while next < data.len() - off && pcapng_block_size(data, next, big) is .Some(size) {
         next = next + size
-        block_count = block_count + 1u64
+        block_count = block_count + 1
     }
-    if block_count < 2u64 { return .None }
+    if block_count < 2 { return .None }
 
-    let size: u64 = next - off
+    let size = next - off
     .Some(Hit {
         name: "pcapng",
         offset: off,
         size: size,
         description: "Pcap-NG capture file, total size: ${size} bytes",
         confidence: CONF_HIGH,
-        declined: off == 0u64 && size == data.len(),
+        declined: off == 0 && size == data.len(),
     })
 }

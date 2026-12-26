@@ -1,9 +1,8 @@
 /// CramFS: port of binwalk signatures/cramfs.rs and structures/cramfs.rs.
-/// The registered magic is the endian-agnostic 16-byte signature string
-/// "Compressed ROMFS" found at offset 16 in the 48-byte CramFS superblock.
-/// Rust parses flags, future, fsid/edition, block_count and file_count but
-/// only validates magic, size > 48, image bounds and the CRC (which lowers
-/// confidence rather than rejecting); flags/future/namesize are not checked.
+/// The magic string "Compressed ROMFS" is at +16 of the 48-byte superblock.
+/// Its size is above 48, the image is present and the CRC is checked; a bad CRC
+/// lowers confidence to MEDIUM, a missing file count is not checked. Only
+/// directories, files and links are extracted.
 namespace bloodwalk
 
 @derive(Copy)
@@ -16,91 +15,64 @@ priv struct CramfsHeader {
 
 pub fn sig_cramfs_magics() -> Vec<Magic> { [mk_magic("cramfs", b"Compressed ROMFS")] }
 
+priv fn cramfs_u32(data: [u8], at: u64, big: bool) -> Option<u64> {
+    if big { get_u32be(data, at) } else { get_u32le(data, at) }
+}
+
 /// Port of structures/cramfs.rs parse_cramfs_header.
 priv fn cramfs_parse_header(data: [u8], base: u64) -> Option<CramfsHeader> {
     // 4+4+4+4+8+8+4+4+4+4 = 48 byte superblock structure.
-    if !has_bytes(data, base, 48u64) { return .None }
+    if !has_bytes(data, base, 48) { return .None }
 
-    let magic_le = get_u32le(data, base)?
-    let big_endian: bool = false
-    if magic_le == 0x28cd3d45u64 {
-        big_endian = false
-    } else if magic_le == 0x453dcd28u64 {
-        big_endian = true
-    } else {
-        return .None
+    let magic = get_u32le(data, base)?
+    let big_endian = match magic {
+        0x28cd3d45 => false,
+        0x453dcd28 => true,
+        _ => return .None,
     }
-
-    let size: u64 = 0
-    let checksum: u64 = 0
-    let file_count: u64 = 0
-    if big_endian {
-        let sz = get_u32be(data, base + 4u64)?
-        let crc = get_u32be(data, base + 32u64)?
-        let fc = get_u32be(data, base + 44u64)?
-        size = sz
-        checksum = crc
-        file_count = fc
-    } else {
-        let sz = get_u32le(data, base + 4u64)?
-        let crc = get_u32le(data, base + 32u64)?
-        let fc = get_u32le(data, base + 44u64)?
-        size = sz
-        checksum = crc
-        file_count = fc
-    }
-
-    // Reported image size must be larger than the superblock structure.
-    if size <= 48u64 { return .None }
-
-    .Some(CramfsHeader {
-        size: size,
-        checksum: checksum,
-        file_count: file_count,
-        big_endian: big_endian,
-    })
+    let size = cramfs_u32(data, base + 4, big_endian)?
+    let checksum = cramfs_u32(data, base + 32, big_endian)?
+    let file_count = cramfs_u32(data, base + 44, big_endian)?
+    if size <= 48 { return .None }
+    .Some(CramfsHeader { size, checksum, file_count, big_endian })
 }
 
 /// CRC32 of the CramFS image with the 4-byte checksum field (bytes 32..35)
 /// taken as zero. `size` covers at least the superblock.
 priv fn cramfs_image_crc32(input: std.ReadMap, base: u64, size: u64) -> u64 {
-    let data: [u8] = input.view_of()
-    let zeros: [u8; 4] = [0u8; 4]
-    let head: u32 = crc32_update(0xFFFFFFFFu32, data, base, 32u64)
-    let crc: u32 = crc32_update(head, zeros[0u64..4u64], 0u64, 4u64)
-    let at: u64 = base + 36u64
-    let end: u64 = base + size
+    let data = input.view_of()
+    let zeros = [0u8; 4]
+    let head = crc32_update(0xFFFFFFFF, data, base, 32)
+    let crc = crc32_update(head, zeros, 0, 4)
+    let at = base + 36
+    let end = base + size
     while end - at > RELEASE_STEP {
         crc = crc32_update(crc, data, at, RELEASE_STEP)
         release_pages(input)
         at = at + RELEASE_STEP
     }
-    (crc32_update(crc, data, at, end - at) ^ 0xFFFFFFFFu32).to_u64()
+    (crc32_update(crc, data, at, end - at) ^ 0xFFFFFFFF).to_u64()
 }
 
 pub fn sig_cramfs_parse(input: std.ReadMap, off: u64) -> Option<Hit> {
-    let data: [u8] = input.view_of()
+    let data = input.view_of()
     // Magic string sits 16 bytes into the superblock.
-    if off < 16u64 { return .None }
-    let base: u64 = off - 16u64
+    if off < 16 { return .None }
+    let base = off - 16
 
     let header = cramfs_parse_header(data, base)?
-    let size: u64 = header.size
+    let size = header.size
     if !has_bytes(data, base, size) { return .None }
 
-    let calc_crc: u64 = cramfs_image_crc32(input, base, size)
-    let crc_bad: bool = calc_crc != header.checksum
-    let endian: str = if header.big_endian { "big" } else { "little" }
-    let suffix: str = if crc_bad { " (checksum error)" } else { "" }
-    let confidence: u64 = if crc_bad { CONF_MED } else { CONF_HIGH }
-    let file_count: u64 = header.file_count
-
-    let desc: str = "CramFS filesystem, ${endian} endian, ${file_count} files, total size: ${size} bytes${suffix}"
+    let crc_bad = cramfs_image_crc32(input, base, size) != header.checksum
+    let endian = if header.big_endian { "big" } else { "little" }
+    let suffix = if crc_bad { " (checksum error)" } else { "" }
+    let desc = "CramFS filesystem, ${endian} endian, ${header.file_count} files, total size: ${size} bytes${suffix}"
     .Some(Hit {
         name: "cramfs",
         offset: base,
         size: size,
         description: desc,
-        confidence: confidence,
+        confidence: if crc_bad { CONF_MED } else { CONF_HIGH },
     })
 }

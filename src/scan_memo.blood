@@ -33,8 +33,8 @@ pub fn uses_memo(name: str) -> bool {
 /// is none, and an empty range before the first search.
 @derive(Copy)
 pub struct NextFound {
-    from: u64 = 18446744073709551615u64
-    at: u64 = 0u64
+    from: u64 = 18446744073709551615
+    at: u64 = 0
 }
 
 /// `find(off)`, unless the last search tells. `find` must return the first position
@@ -51,7 +51,7 @@ pub fn find_next(mut last: NextFound, off: u64, find: |u64| -> Option<u64>) -> O
 /// header not yet passed by the scan.
 @derive(Copy)
 pub struct DeadChain {
-    next: u64 = 18446744073709551615u64
+    next: u64 = 18446744073709551615
 }
 
 /// Whether `at` is a header of the chain. `entry_size` is that of a valid header.

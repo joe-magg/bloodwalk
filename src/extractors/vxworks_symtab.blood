@@ -2,33 +2,37 @@
 /// out as serde_json does.
 namespace bloodwalk
 
-priv const EXTVX_FLUSH: u64 = 1048576u64
+priv const EXTVX_FLUSH: u64 = 1048576
 
 pub fn ext_vxworks_symtab(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let data: [u8] = input.view_of()
-    let r: ExtrResult = extr_result(false, 0u64)
+    let data = input.view_of()
+    let r = extr_result(false, 0)
     r.do_not_recurse = true
     // The parser wants the position of the type field of the first entry.
     if off > data.len() { return r }
-    let .Some(hit) = sig_vxworks_symtab_parse(data, off + 8u64) else { return r }
+    let .Some(hit) = sig_vxworks_symtab_parse(data, off + 8) else { return r }
     r.size = .Some(hit.size)
     if !write_file_under(outdir, "symtab.json", std.bytes.of_str("[")) { return r }
 
-    let big: bool = data[off + 9u64] == 0u8
-    let json: str = ""
-    let at: u64 = off
+    let big = data[off + 9] == 0
+    let json = ""
+    let at = off
     while at < off + hit.size {
         let .Some(name) = extvx_u32(data, at, big) else { return r }
-        let .Some(value) = extvx_u32(data, at + 4u64, big) else { return r }
-        let .Some(kind) = extvx_u32(data, at + 8u64, big) else { return r }
-        let symtype: str = if kind == 0x500u64 { "function" } else if kind == 0x700u64 { "initialized data" } else { "uninitialized data" }
+        let .Some(value) = extvx_u32(data, at + 4, big) else { return r }
+        let .Some(kind) = extvx_u32(data, at + 8, big) else { return r }
+        let symtype = match kind {
+            0x500 => "function",
+            0x700 => "initialized data",
+            _ => "uninitialized data",
+        }
         if at > off { json.push(",") }
         json.push("\n  {\n    \"size\": 16,\n    \"name\": ${name},\n    \"value\": ${value},\n    \"symtype\": \"${symtype}\"\n  }")
         if json.len() >= EXTVX_FLUSH {
             if !append_file_under(outdir, "symtab.json", std.bytes.of_str(json)) { return r }
             json = ""
         }
-        at = at + 16u64
+        at = at + 16
     }
     json.push("\n]")
     r.success = append_file_under(outdir, "symtab.json", std.bytes.of_str(json))

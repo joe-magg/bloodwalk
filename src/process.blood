@@ -5,9 +5,8 @@ namespace bloodwalk
 /// None if it could not be started, most likely because it is not installed.
 /// The tool stays in our process group, so that Ctrl-C stops it too.
 pub fn run_tool(argv: Vec<str>, cwd: str) -> Option<std.sys.Exit> needs { std.sys.Process } {
-    let words: Vec<std.bytes.Bytes> = Vec.new<std.bytes.Bytes>()
-    for a in argv.view_of() { words.push(std.bytes.Bytes.from_vec(std.bytes.of_str(a))) }
-    let options: std.sys.SpawnOptions = std.sys.SpawnOptions {
+    let words = [std.bytes.Bytes.from_vec(std.bytes.of_str(a)) for a in argv]
+    let options = std.sys.SpawnOptions {
         stdin: std.sys.StdinMode.Null,
         stdout: std.sys.Stream.Null,
         stderr: std.sys.Stream.Null,
