@@ -1,104 +1,72 @@
 /// MBR: port of binwalk signatures/mbr.rs (+ structures/mbr.rs and the
 /// validation/size dry-run from extractors/mbr.rs).
 ///
-/// Registration in Binwalk magic.rs is `short: true`, `magic_offset: 0x01FE`
-/// (0x55 0xAA at +510 from the start of the file). Binwalk's parser only
-/// accepts `offset == MAGIC_OFFSET`, rewinds `result.offset` to 0, validates
-/// the partition table, and reports the total image size computed from the
-/// farthest in-bounds partition end.
+/// SHORT magic 0x55 0xAA at 0x01FE; Binwalk only accepts a hit at that offset,
+/// rewinds it to 0 and validates the 64-byte partition table. Sizes come from the
+/// farthest partition ending inside the file; at least one partition is needed.
 namespace bloodwalk
 
-pub const SIG_MBR_MAGIC_OFFSET: u64 = 510u64
+pub const SIG_MBR_MAGIC_OFFSET: u64 = 510
+priv const MBR_PARTITION_TABLE_OFFSET: u64 = 446
+priv const MBR_PARTITION_ENTRY_SIZE: u64 = 16
+priv const MBR_PARTITION_COUNT: u64 = 4
+priv const MBR_BLOCK_SIZE: u64 = 512
 
 pub fn sig_mbr_magics() -> Vec<Magic> { [mk_short_magic("mbr", b"\x55\xaa", SIG_MBR_MAGIC_OFFSET)] }
 
-priv fn sig_mbr_partition_name(os_type: u8) -> str {
-    if os_type == 0x07u8 { return "NTFS_IFS_HPFS_exFAT" }
-    if os_type == 0x0bu8 || os_type == 0x0cu8 { return "FAT32" }
-    if os_type == 0x43u8 || os_type == 0x83u8 { return "Linux" }
-    if os_type == 0x4du8 { return "QNX Primary Volume" }
-    if os_type == 0x4eu8 { return "QNX Secondary Volume" }
-    if os_type == 0x81u8 { return "Minix" }
-    if os_type == 0x8eu8 { return "Linux LVM" }
-    if os_type == 0x96u8 { return "ISO-9660" }
-    if os_type == 0xb1u8 || os_type == 0xb2u8 || os_type == 0xb3u8 {
-        return "QNXv6 File System"
+pub fn sig_mbr_partition_name(os_type: u8) -> str {
+    match os_type {
+        0x07 => "NTFS_IFS_HPFS_exFAT",
+        0x0b | 0x0c => "FAT32",
+        0x43 | 0x83 => "Linux",
+        0x4d => "QNX Primary Volume",
+        0x4e => "QNX Secondary Volume",
+        0x81 => "Minix",
+        0x8e => "Linux LVM",
+        0x96 => "ISO-9660",
+        0xb1 | 0xb2 | 0xb3 => "QNXv6 File System",
+        0xee => "EFI GPT Protective",
+        0xef => "EFI System Partition",
+        _ => "Unknown",
     }
-    if os_type == 0xeeu8 { return "EFI GPT Protective" }
-    if os_type == 0xefu8 { return "EFI System Partition" }
-    "Unknown"
 }
 
 pub fn sig_mbr_parse(data: [u8], off: u64) -> Option<Hit> {
-    // Binwalk: signature only matches at MAGIC_OFFSET; rewind to format start.
-    if off != SIG_MBR_MAGIC_OFFSET { return .None }
-    if !starts_with(data, SIG_MBR_MAGIC_OFFSET, b"\x55\xaa") {
-        return .None
-    }
-    let base: u64 = 0u64
-    let remaining: u64 = data.len() - base
+    if off != SIG_MBR_MAGIC_OFFSET || !starts_with(data, SIG_MBR_MAGIC_OFFSET, b"\x55\xaa") { return .None }
+    if !has_bytes(data, MBR_PARTITION_TABLE_OFFSET, MBR_PARTITION_ENTRY_SIZE * MBR_PARTITION_COUNT) { return .None }
 
-    let partition_table_offset: u64 = 446u64
-    let partition_entry_size: u64 = 16u64
-    let partition_count: u64 = 4u64
-    let block_size: u64 = 512u64
-    let min_image_size: u64 = block_size * 2u64
-
-    // structures::mbr::parse_mbr_image requires the whole 64-byte table.
-    if !has_bytes(data, base + partition_table_offset, partition_entry_size * partition_count) {
-        return .None
-    }
-
-    let names: Vec<str> = Vec.new<str>()
-    let image_size: u64 = 0u64
-    let i: u64 = 0u64
-    while i < partition_count {
-        let entry: u64 = base + partition_table_offset + i * partition_entry_size
+    let names = Vec.new<str>()
+    let image_size = 0u64
+    for i in 0..MBR_PARTITION_COUNT {
+        let entry = MBR_PARTITION_TABLE_OFFSET + i * MBR_PARTITION_ENTRY_SIZE
         let status = get_u8(data, entry)?
-        let os_type = get_u8(data, entry + 4u64)?
-        let lba_start = get_u32le(data, entry + 8u64)?
-        let lba_size = get_u32le(data, entry + 12u64)?
+        let os_type = get_u8(data, entry + 4)?
+        let lba_start = get_u32le(data, entry + 8)?
+        let lba_size = get_u32le(data, entry + 12)?
 
-        // OS type of zero or LBA size of 0 can be ignored.
-        if os_type != 0u8 || lba_size != 0u64 {
-            // Only status 0x00 or 0x80 entries are considered valid; others
-            // are silently skipped (not a hard parse error in Binwalk).
-            if status == 0u8 || status == 0x80u8 {
-                let start: u64 = lba_start * block_size
-                let part_size: u64 = lba_size * block_size
-                let end: u64 = start + part_size
-
-                // Out-of-bounds partitions are ignored.
-                if end <= remaining {
-                    if start != 0u64 {
-                        names.push(sig_mbr_partition_name(os_type))
-                    }
-                    if end > image_size {
-                        image_size = end
-                    }
-                }
-            }
-        }
-        i = i + 1u64
+        // OS type zero and LBA size zero can be ignored, as can other statuses.
+        if os_type == 0 && lba_size == 0 { continue }
+        if status != 0 && status != 0x80 { continue }
+        let start = lba_start * MBR_BLOCK_SIZE
+        let end = start + lba_size * MBR_BLOCK_SIZE
+        if end > data.len() { continue }
+        if start != 0 { names.push(sig_mbr_partition_name(os_type)) }
+        if end > image_size { image_size = end }
     }
 
-    // At least one valid partition and image size above the 2-block minimum.
-    if names.len() == 0u64 { return .None }
-    if image_size <= min_image_size { return .None }
+    if names.len() == 0 || image_size <= MBR_BLOCK_SIZE * 2 { return .None }
+    // The extractor's dry-run also requires the size to be inside the file.
+    if data.len() < image_size { return .None }
 
-    // extractor dry-run: reported size must not extend beyond EOF.
-    if remaining < image_size { return .None }
-
-    let description: str = "DOS Master Boot Record"
+    let description = "DOS Master Boot Record"
     for name in names.view_of() {
         description.push(", partition: ")
         description.push(name)
     }
     description.push(", image size: ${image_size} bytes")
-
-    return .Some(Hit {
+    .Some(Hit {
         name: "mbr",
-        offset: base,
+        offset: 0,
         size: image_size,
         description: description,
         confidence: CONF_MED,

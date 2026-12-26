@@ -3,23 +3,6 @@
 /// The parser only accepts an MBR at the start of the file.
 namespace bloodwalk
 
-priv fn ext_mbr_partition_name(os_type: u8) -> str {
-    match os_type {
-        0x07 => "NTFS_IFS_HPFS_exFAT",
-        0x0b | 0x0c => "FAT32",
-        0x43 | 0x83 => "Linux",
-        0x4d => "QNX Primary Volume",
-        0x4e => "QNX Secondary Volume",
-        0x81 => "Minix",
-        0x8e => "Linux LVM",
-        0x96 => "ISO-9660",
-        0xb1 | 0xb2 | 0xb3 => "QNXv6 File System",
-        0xee => "EFI GPT Protective",
-        0xef => "EFI System Partition",
-        _ => "Unknown",
-    }
-}
-
 pub fn ext_mbr(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
     let data = input.view_of()
     if off != 0 { return extr_result(false, 0) }
@@ -36,7 +19,7 @@ pub fn ext_mbr(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { 
         // The same entries that the parser counts.
         if (os_type == 0 && lba_size == 0) || (status != 0 && status != 0x80) { continue }
         if lba_start == 0 || (lba_start + lba_size) * 512 > data.len() { continue }
-        let name = "${ext_mbr_partition_name(os_type)}_partition.${index}"
+        let name = "${sig_mbr_partition_name(os_type)}_partition.${index}"
         if !carve_input(outdir, name, input, lba_start * 512, lba_size * 512) { return fail }
         index = index + 1
     }
