@@ -1,8 +1,7 @@
 /// Terminal output: port of display.rs, except `-L` (signature_list.blood).
 namespace bloodwalk
 
-/// Write to standard output; false if that fails (full disk, closed pipe), in
-/// which case the caller gives up, as Binwalk does.
+/// Write to standard output; false if that fails (full disk, closed pipe).
 pub fn emit(text: str) -> bool needs { std.sys.Stdio } {
     try { std.sys.Stdio.write_out(std.bytes.of_str(text))?; true } catch { std.sys.IoError { .. } => false }
 }
@@ -15,8 +14,8 @@ pub fn hex_upper(v: u64) -> str { std.text.fmt_hex_u64_upper(v, 0) }
 
 /// Used when standard output is not a terminal.
 pub const DEFAULT_TERMINAL_WIDTH: u64 = 200
-pub const COLUMN1_WIDTH: u64 = 35
-pub const COLUMN2_WIDTH: u64 = 35
+/// Of the first two columns of every table.
+pub const COLUMN_WIDTH: u64 = 35
 pub const ANSI_RESET: str = "\x1b[0m"
 pub const ANSI_TITLE: str = "\x1b[1;35m"
 pub const ANSI_HEADER: str = "\x1b[1;94m"
@@ -39,9 +38,9 @@ pub fn pad_to_length(text: str, len: u64) -> str {
     out
 }
 
-/// Port of display.rs `line_delimiter`.
-pub fn line_delimiter_for(width: u64) -> str {
-    repeat_text("-", width)
+/// A row of a table, except for its color.
+pub fn columns(first: str, second: str, third: str) -> str {
+    "${pad_to_length(first, COLUMN_WIDTH)}${pad_to_length(second, COLUMN_WIDTH)}${third}"
 }
 
 /// Port of display.rs `center_text`: `(width / 2) - (text.len() / 2)` spaces
@@ -105,66 +104,34 @@ pub fn line_wrap_for(text: str, prefix_size: u64, width: u64) -> str {
 
 /// Port of display.rs `print_signature`'s uncolored row text.
 pub fn format_hit_line(h: Hit, width: u64) -> str {
-    let decimal_string = "${h.offset}"
-    let hexadecimal_string = "0x${hex_upper(h.offset)}"
-    let description = line_wrap_for(h.description, COLUMN1_WIDTH + COLUMN2_WIDTH, width)
-    "${pad_to_length(decimal_string, COLUMN1_WIDTH)}${pad_to_length(hexadecimal_string, COLUMN2_WIDTH)}${description}"
+    columns("${h.offset}", "0x${hex_upper(h.offset)}", line_wrap_for(h.description, 2 * COLUMN_WIDTH, width))
 }
 
-/// ANSI prefix matching display.rs confidence bands:
-/// >= CONFIDENCE_HIGH green, >= CONFIDENCE_MEDIUM yellow, else red.
 pub fn confidence_ansi(confidence: u64) -> str {
-    if confidence >= CONF_HIGH {
-        ANSI_GREEN.clone()
-    } else if confidence >= CONF_MED {
-        ANSI_YELLOW.clone()
-    } else {
-        ANSI_RED.clone()
-    }
-}
-
-pub fn paint(text: str, ansi: str) -> str {
-    if ansi.len() == 0 { return text.clone() }
-    "${ansi}${text}${ANSI_RESET}"
-}
-
-/// Uncolored/colored extraction status message (display.rs print_extraction).
-pub fn format_extraction_message(name: str, offset: u64, status: HitExtraction) -> str {
-    let off_text = "0x${hex_upper(offset)}"
-    if !status.attempted {
-        return "[#] Extraction of ${name} data at offset ${off_text} declined"
-    }
-    if status.success {
-        return "[+] Extraction of ${name} data at offset ${off_text} completed successfully"
-    }
-    "[-] Extraction of ${name} data at offset ${off_text} failed!"
-}
-
-/// Bold color matching colored crate for extraction status lines.
-pub fn extraction_ansi(status: HitExtraction) -> str {
-    if !status.attempted {
-        ANSI_BOLD_YELLOW.clone()
-    } else if status.success {
-        ANSI_BOLD_GREEN.clone()
-    } else {
-        ANSI_BOLD_RED.clone()
-    }
+    if confidence >= CONF_HIGH { ANSI_GREEN } else if confidence >= CONF_MED { ANSI_YELLOW } else { ANSI_RED }
 }
 
 /// One line of output, in color if wanted.
 pub fn text_line(text: str, ansi: str, color: bool) -> str {
-    "${if color { paint(text, ansi) } else { text.clone() }}\n"
+    if color { "${ansi}${text}${ANSI_RESET}\n" } else { "${text}\n" }
+}
+
+/// What became of the extraction of a hit (display.rs `print_extraction`).
+pub fn extraction_line(name: str, offset: u64, status: HitExtraction, color: bool) -> str {
+    let (mark, outcome, ansi) = if !status.attempted { ("#", "declined", ANSI_BOLD_YELLOW) }
+        else if status.success { ("+", "completed successfully", ANSI_BOLD_GREEN) }
+        else { ("-", "failed!", ANSI_BOLD_RED) }
+    text_line("[${mark}] Extraction of ${name} data at offset 0x${hex_upper(offset)} ${outcome}", ansi, color)
 }
 
 /// The results for one file (display.rs `print_analysis_results`). With
 /// `extracted`, `extractions` has one entry per hit.
 pub fn format_results(file_path: str, hits: [Hit], extractions: [HitExtraction], width: u64, color: bool, extracted: bool) -> str {
-    let delim = text_line(line_delimiter_for(width), ANSI_HEADER, color)
-    let header = "${pad_to_length("DECIMAL", COLUMN1_WIDTH)}${pad_to_length("HEXADECIMAL", COLUMN2_WIDTH)}DESCRIPTION"
+    let delim = text_line(repeat_text("-", width), ANSI_HEADER, color)
     let out = "\n"
     out.push(text_line(center_text_for(file_path, width), ANSI_TITLE, color))
     out.push(delim)
-    out.push(text_line(header, ANSI_HEADER, color))
+    out.push(text_line(columns("DECIMAL", "HEXADECIMAL", "DESCRIPTION"), ANSI_HEADER, color))
     out.push(delim)
     for h in hits { out.push(text_line(format_hit_line(h, width), confidence_ansi(h.confidence), color)) }
     if extracted {
@@ -175,7 +142,7 @@ pub fn format_results(file_path: str, hits: [Hit], extractions: [HitExtraction],
             if !extractions[i].attempted && !hits[i].declined { continue }
             if !delimited { out.push(delim) }
             delimited = true
-            out.push(text_line(format_extraction_message(hits[i].sig.name(), hits[i].offset, extractions[i]), extraction_ansi(extractions[i]), color))
+            out.push(extraction_line(hits[i].sig.name(), hits[i].offset, extractions[i], color))
         }
     }
     out.push(delim)
