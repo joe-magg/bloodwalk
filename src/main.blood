@@ -4,50 +4,47 @@ namespace bloodwalk
 /// Where standard input can be opened like a file.
 priv const STDIN_PATH: str = "/dev/stdin"
 
+/// What Binwalk exits with where it gives up,
+priv const EXIT_FAILURE: u8 = 1
+/// where it does so by panicking,
+priv const EXIT_PANIC: u8 = 101
+/// and where it panics once it has started on the files.
+priv const EXIT_WORKING: u8 = 255
+
+priv fn failure(code: u8, text: str) -> Quit { Quit { code, text: "error: ${text}\n" } }
+
+/// Print, unless `--quiet` is given.
+priv fn say(o: Options, text: str, code: u8) needs { std.sys.Stdio } fails { Quit } {
+    if !o.quiet && !emit(text) { fail failure(code, "failed to write to standard output") }
+}
+
 /// `-E`: calculate the file's entropy, and save the graph (`--png`) or open it in a browser.
-priv fn run_entropy(o: Options, file_name: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Random } {
-    if !o.quiet && !emit("Calculating file entropy...") { return no_output(EXIT_PANIC) }
-    let .Some(data) = read_input(if o.stdin { STDIN_PATH } else { file_name }) else {
-        eemit("error: failed to read ${file_name}\n")
-        return EXIT_PANIC
-    }
+priv fn run_entropy(o: Options, file_name: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Random } fails { Quit } {
+    say(o, "Calculating file entropy...", EXIT_PANIC)?
+    let .Some(data) = read_input(if o.stdin { STDIN_PATH } else { file_name }) else { fail failure(EXIT_PANIC, "failed to read ${file_name}") }
     defer close_input(move data)
     let blocks = entropy_blocks(data)
-    if blocks.len() == 0 {
-        eemit("error: ${file_name} is empty\n")
-        return EXIT_PANIC
+    if blocks.len() == 0 { fail failure(EXIT_PANIC, "${file_name} is empty") }
+    match o.png {
+        .Some(path) => { if !write_user_file(path, graph_png(data.len(), blocks)) { fail failure(EXIT_PANIC, "failed to write entropy graph ${path}") } },
+        .None => open_graph(blocks)?,
     }
-    let shown = match o.png {
-        .Some(path) => {
-            let saved = write_user_file(path, graph_png(data.len(), blocks))
-            if !saved { eemit("error: failed to write entropy graph ${path}\n") }
-            saved
-        }
-        .None => open_graph(blocks),
-    }
-    if !shown { return EXIT_PANIC }
     let log = JsonLog { path: o.log_file.clone() }
     log.add(entropy_json(file_name, blocks))
     log.finish()
-    if !o.quiet && !emit("done.\n") { return no_output(EXIT_PANIC) }
-    0
+    say(o, "done.\n", EXIT_PANIC)?
 }
 
 /// Write the graph to a temporary page and have the desktop open it.
-priv fn open_graph(blocks: [BlockEntropy]) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Random } {
+priv fn open_graph(blocks: [BlockEntropy]) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { Quit } {
     let folder = std.sys.Env.var("TMPDIR") ?? "/tmp"
     let ids = new_ids(1)
-    if ids.len() == 0 { return false }
-    let page = "${folder}/bloodwalk_${ids[0]}.html"
-    if !write_file_under(folder, "bloodwalk_${ids[0]}.html", graph_html(blocks)) {
-        eemit("error: failed to write ${page}\n")
-        return false
+    if ids.len() == 0 { fail failure(EXIT_PANIC, "failed to get random numbers") }
+    let name = "bloodwalk_${ids[0]}.html"
+    if !write_file_under(folder, name, graph_html(blocks)) { fail failure(EXIT_PANIC, "failed to write ${folder}/${name}") }
+    if run_tool(["xdg-open", "${folder}/${name}"], folder) is .None {
+        fail failure(EXIT_PANIC, "failed to run xdg-open, needed to show ${folder}/${name}; use --png to save the graph instead")
     }
-    if run_tool(["xdg-open", page.clone()], folder) is .None {
-        eemit("error: failed to run xdg-open, needed to show ${page}; use --png to save the graph instead\n")
-        return false
-    }
-    true
 }
 
 priv fn new_ids(n: u64) -> Vec<str> needs { std.sys.Random } {
@@ -60,13 +57,6 @@ priv fn new_ids(n: u64) -> Vec<str> needs { std.sys.Random } {
 priv fn should_display(hits: [Hit], statuses: [HitExtraction], first: bool, verbose: bool) -> bool {
     first || verbose || statuses.any({ s => s.attempted }) || hits.any({ h => signature(h.sig).always_display })
 }
-
-/// What upstream exits with where it gives up,
-priv const EXIT_FAILURE: u8 = 1
-/// where it does so by panicking,
-priv const EXIT_PANIC: u8 = 101
-/// and where it panics once it has started on the files.
-priv const EXIT_WORKING: u8 = 255
 
 /// A file to analyze, known by its index in `Progress.files`.
 priv struct FoundFile {
@@ -206,68 +196,58 @@ priv fn Progress.report(mut p: Progress, o: Options, file_path: str, result: Ana
     true
 }
 
-pub fn run(o: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+/// Do what the options ask for.
+pub fn run(o: Options) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { Quit } {
     let timer = std.time.Timer.start()
     let width = detect_terminal_width()
     let color = detect_use_color()
-    if o.list {
-        if !o.quiet && !emit(signature_list_text(width, color)) { return no_output(EXIT_PANIC) }
-        return 0
-    }
-    let file_name = if o.stdin { "stdin" } else { o.file_name.clone() }
-    if file_name.len() == 0 {
+    if o.list { return say(o, signature_list_text(width, color), EXIT_PANIC)? }
+    let given = if o.stdin { Option.Some("stdin") } else { o.file_name.clone() }
+    let file_name = given ?? ""
+    if given is .None {
         let hint = if o.include.len() + o.exclude.len() > 0 { " (--include/--exclude take every argument that follows; put the file first)" } else { "" }
-        eemit("error: No target file name specified! Try --help.${hint}\n")
-        if o.entropy { return EXIT_PANIC }
+        let missing = failure(EXIT_PANIC, "No target file name specified! Try --help.${hint}")
+        if o.entropy { fail missing }
+        eemit(missing.text)
     }
-    if o.entropy { return run_entropy(o, file_name) }
+    if o.entropy { return run_entropy(o, file_name)? }
+    if given == .Some("") { fail failure(EXIT_FAILURE, "the file name is empty") }
 
-    let input_path = if file_name.len() > 0 { display_file_path(file_name) } else { "" }
+    let input_path = if given is .Some(_) { display_file_path(file_name) } else { "" }
     let top_path = input_path.clone()
-    if (o.extract || o.carve) && file_name.len() > 0 {
-        let dir = display_file_path(o.directory)
-        let .Some(base) = init_extraction_directory(dir, input_path) else {
-            eemit("error: failed to initialize extraction directory ${o.directory}: it is not writable, or has something else named like this file\n")
-            return EXIT_FAILURE
+    if (o.extract || o.carve) && given is .Some(_) {
+        let .Some(base) = init_extraction_directory(display_file_path(o.directory), input_path) else {
+            fail failure(EXIT_FAILURE, "failed to initialize extraction directory ${o.directory}: it is not writable, or has something else named like this file")
         }
         top_path = base
     }
-
-    if o.threads == .Some(0) {
-        eemit("error: No available worker threads!\n")
-        return EXIT_PANIC
-    }
+    if o.threads == .Some(0) { fail failure(EXIT_PANIC, "No available worker threads!") }
 
     let state = scan_state_new(o.include.view_of(), o.exclude.view_of(), o.search_all)
     let progress = Progress { files: [FoundFile { path: top_path.clone() }], order: [0], log: JsonLog { path: o.log_file.clone() }, width, color }
     analyze_all(state, o, if o.stdin { STDIN_PATH } else { input_path }, mut progress)
     progress.log.finish()
-    if progress.output_lost { return no_output(EXIT_WORKING) }
+    if progress.output_lost { fail failure(EXIT_WORKING, "failed to write to standard output") }
 
     if (o.extract || o.carve) && std.sys.Env.var("BINWALK_RM_EXTRACTION_SYMLINK") is .Some(_) {
         try { std.sys.Fs.remove(top_path)? } catch { std.sys.IoError { .. } => eemit("error: failed to remove ${top_path}\n") }
     }
-    if !o.quiet {
-        if !emit("${format_stats_line(timer.elapsed_ms(), progress.reported, state.signature_count, state.pattern_count)}\n") { return no_output(EXIT_WORKING) }
-    }
-    0
+    say(o, "${format_stats_line(timer.elapsed_ms(), progress.reported, state.signature_count, state.pattern_count)}\n", EXIT_WORKING)?
 }
 
 pub fn main() -> u8 {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.os.Libc, std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks } {
         // A closed pipe is reported by `emit`. Tools get the default back.
         std.sys.Process.ignore_sigpipe()
-        for a in std.os.args_bytes().view_of() {
-            if !std.path.OsPath.from_bytes(a.view_of()).is_valid_utf8() {
-                eemit("error: invalid UTF-8 was detected in one or more arguments\n")
-                return 2
+        try {
+            for a in std.os.args_bytes() {
+                if !std.path.OsPath.from_bytes(a).is_valid_utf8() { fail failure(2, "invalid UTF-8 was detected in one or more arguments") }
             }
-        }
-        match parse_args(std.os.args()) {
-            .Err("help") => { let _ = emit(HELP); 0 }
-            .Err("version") => { let _ = emit("${VERSION}\n"); 0 }
-            .Err(msg) => { eemit("${msg}\n"); 2 }
-            .Ok(o) => run(o),
-        }
+            run(parse_args(std.os.args())?)?
+            0
+        } catch { Quit { code, text } => {
+            if code == 0 { let _ = emit(text) } else { eemit(text) }
+            code
+        } }
     }
 }
