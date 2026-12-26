@@ -17,11 +17,11 @@ priv fn u64_at(data: [u8], off: u64, little: bool) -> Option<u64> {
 
 /// floor(log2(x)) for x >= 1, matching Rust's usize::ilog2().
 priv fn ilog2_u64(x: u64) -> u64 {
-    let v: u64 = x
-    let n: u64 = 0u64
-    while v > 1u64 {
-        v = v / 2u64
-        n = n + 1u64
+    let v = x
+    let n = 0u64
+    while v > 1 {
+        v = v / 2
+        n = n + 1
     }
     n
 }
@@ -52,38 +52,38 @@ priv struct SquashfsLayout {
     uid_table: u64
 }
 
-priv const SQUASHFS_V4: SquashfsLayout = SquashfsLayout { header_size: 56u64, uid_size: 8u64, modified: 8u64, block_size: 12u64, block_log: 22u64, image_size: 40u64, uid_table: 48u64 }
-priv const SQUASHFS_V3: SquashfsLayout = SquashfsLayout { header_size: 119u64, uid_size: 4u64, modified: 39u64, block_size: 51u64, block_log: 34u64, image_size: 63u64, uid_table: 71u64 }
+priv const SQUASHFS_V4: SquashfsLayout = SquashfsLayout { header_size: 56, uid_size: 8, modified: 8, block_size: 12, block_log: 22, image_size: 40, uid_table: 48 }
+priv const SQUASHFS_V3: SquashfsLayout = SquashfsLayout { header_size: 119, uid_size: 4, modified: 39, block_size: 51, block_log: 34, image_size: 63, uid_table: 71 }
 priv const SQUASHFS_COMPRESSION: [str; 7] = ["unknown", "gzip", "lzma", "lzo", "xz", "lz4", "zstd"]
 
 pub fn sig_squashfs_parse(data: [u8], off: u64) -> Option<Hit> {
-    if !has_bytes(data, off, 121u64) { return .None }
-    let raw_version = get_u16le(data, off + 28u64)?
-    let little: bool = raw_version >= 1u64 && raw_version <= 4u64
-    let version = u16_at(data, off + 28u64, little)?
-    if version == 0u64 || version > 4u64 { return .None }
-    let at: SquashfsLayout = if version == 4u64 { SQUASHFS_V4 } else { SQUASHFS_V3 }
+    if !has_bytes(data, off, 121) { return .None }
+    let raw_version = get_u16le(data, off + 28)?
+    let little = raw_version >= 1 && raw_version <= 4
+    let version = u16_at(data, off + 28, little)?
+    if version == 0 || version > 4 { return .None }
+    let at = if version == 4 { SQUASHFS_V4 } else { SQUASHFS_V3 }
 
-    let inode_count = u32_at(data, off + 4u64, little)?
-    let minor_version = u16_at(data, off + 30u64, little)?
+    let inode_count = u32_at(data, off + 4, little)?
+    let minor_version = u16_at(data, off + 30, little)?
     let modified = u32_at(data, off + at.modified, little)?
     let block_size = u32_at(data, off + at.block_size, little)?
     let block_log = u16_at(data, off + at.block_log, little)?
     // Versions 1 and 2 use the 32-bit *_2 fields at offsets 8 and 12.
-    let image_size = if version < 3u64 { u32_at(data, off + 8u64, little)? } else { u64_at(data, off + at.image_size, little)? }
-    let uid_table = if version < 3u64 { u32_at(data, off + 12u64, little)? } else { u64_at(data, off + at.uid_table, little)? }
+    let image_size = if version < 3 { u32_at(data, off + 8, little)? } else { u64_at(data, off + at.image_size, little)? }
+    let uid_table = if version < 3 { u32_at(data, off + 12, little)? } else { u64_at(data, off + at.uid_table, little)? }
     // Older versions do not say.
-    let compression: u64 = if version == 4u64 { u16_at(data, off + 20u64, little) ?? 0u64 } else { 0u64 }
+    let compression = if version == 4 { u16_at(data, off + 20, little) ?? 0 } else { 0 }
 
-    if image_size <= 120u64 || image_size > data.len() - off { return .None }
-    if block_size == 0u64 || block_log != ilog2_u64(block_size) { return .None }
+    if image_size <= 120 || image_size > data.len() - off { return .None }
+    if block_size == 0 || block_log != ilog2_u64(block_size) { return .None }
     if compression >= SQUASHFS_COMPRESSION.len() { return .None }
 
     // As upstream, compared with the header's size without regard to `off`.
-    let uid_at: u64 = off.wrapping_add(uid_table)
+    let uid_at = off.wrapping_add(uid_table)
     if uid_at <= at.header_size { return .None }
-    let .Some(first_uid) = if at.uid_size == 8u64 { u64_at(data, uid_at, little) } else { u32_at(data, uid_at, little) } else { return .None }
-    if first_uid != 0u64 && (first_uid <= at.header_size || first_uid > image_size) { return .None }
+    let first_uid = if at.uid_size == 8 { u64_at(data, uid_at, little)? } else { u32_at(data, uid_at, little)? }
+    if first_uid != 0 && (first_uid <= at.header_size || first_uid > image_size) { return .None }
 
     .Some(Hit {
         name: "squashfs",
@@ -91,6 +91,6 @@ pub fn sig_squashfs_parse(data: [u8], off: u64) -> Option<Hit> {
         size: image_size,
         description: "SquashFS file system, ${if little { "little" } else { "big" }} endian, version: ${version}.${minor_version}, compression: ${SQUASHFS_COMPRESSION[compression]}, inode count: ${inode_count}, block size: ${block_size}, image size: ${image_size} bytes, created: ${epoch_str(modified)}",
         confidence: CONF_HIGH,
-        prefer: if little { "squashfs_le" } else if version == 4u64 { "squashfs_v4be" } else { "squashfs_be" },
+        prefer: if little { "squashfs_le" } else if version == 4 { "squashfs_v4be" } else { "squashfs_be" },
     })
 }
