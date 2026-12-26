@@ -251,6 +251,7 @@ for i, (key, name) in enumerate(MH01_KEYS):
     put(f"mh01_key_{i:02d}.bin", mh01_make(key, i + 1))
 put("mh01_embedded.bin", b"\xaa" * 13 + mh01_make(MH01_KEYS[0][0], 20))
 put("mh01_iv_trim.bin", mh01_make(MH01_KEYS[1][0], 21, iv_extra=b"\n"))
+put("mh01_iv32_carve.bin", mh01_make(MH01_KEYS[0][0], 22, iv_extra=b""))
 
 # Damaged MH01: bad second magic, invalid IV hex, invalid padding, wrong key, truncated.
 _bad = bytearray(mh01_make(MH01_KEYS[0][0], 30))
@@ -269,9 +270,9 @@ put("mh01_short.bin", b"MH01" + bytes(20))
 # ------------------------------------------------------------------ dlink_tlv
 def dlink_tlv_make(model, board, seed, with_checksum=True, bad_checksum=False,
                    bad_type=False, plaintext=b"TLV firmware payload", bad_padding=False,
-                   wrong_key=False, truncate=0):
-    model_b = model + b"\x00"
-    board_b = board + b"\x00"
+                   wrong_key=False, truncate=0, nul=True):
+    model_b = model + (b"\x00" if nul else b"")
+    board_b = board + (b"\x00" if nul else b"")
     s = salt(seed)
     pw = hmac.new(board, model, hashlib.sha1).hexdigest().encode()
     if wrong_key:
@@ -301,6 +302,8 @@ def dlink_tlv_make(model, board, seed, with_checksum=True, bad_checksum=False,
 put("dlink_tlv_valid.bin", dlink_tlv_make(b"DIR-822", b"DIR822B1", 40))
 put("dlink_tlv_nochecksum.bin", dlink_tlv_make(b"DIR-842", b"DIR842C1", 41, with_checksum=False))
 put("dlink_tlv_embedded.bin", b"\x5a" * 17 + dlink_tlv_make(b"DIR-878", b"DIR878A1", 42))
+_fullnames = dlink_tlv_make(b"M" * 32, b"B" * 32, 51, nul=False)
+put("dlink_tlv_fullnames.bin", _fullnames + bytes(65537 - len(_fullnames)))
 def drop_salted(data):
     i = data.find(b"Salted__")
     if i >= 0:
@@ -309,6 +312,10 @@ def drop_salted(data):
 
 
 put("dlink_tlv_bad_checksum.bin", drop_salted(dlink_tlv_make(b"DIR-822", b"DIR822B1", 43, bad_checksum=True)))
+put("dlink_tlv_bad_utf8_model.bin",
+    drop_salted(dlink_tlv_make(b"\xff\xfe", b"DIR822B1", 55)))
+put("dlink_tlv_bad_utf8_board.bin",
+    drop_salted(dlink_tlv_make(b"DIR-822", b"\x80", 56)))
 put("dlink_tlv_bad_type.bin", drop_salted(dlink_tlv_make(b"DIR-822", b"DIR822B1", 44, bad_type=True)))
 put("dlink_tlv_empty_model.bin", drop_salted(dlink_tlv_make(b"", b"DIR822B1", 45)))
 put("dlink_tlv_empty_board.bin", drop_salted(dlink_tlv_make(b"DIR-822", b"", 46)))
@@ -379,6 +386,19 @@ put("dlke_bad_padding.bin", dlke_make(MH01_KEYS[0][0], b"DLK6E8202001", 94, bad_
 put("dlke_wrong_key.bin", dlke_make(MH01_KEYS[0][0], b"DLK6E8202001", 95, wrong_key=True))
 put("dlke_truncated.bin", dlke_make(MH01_KEYS[0][0], b"DLK6E8202001", 96)[:40])
 put("dlke_short.bin", b"DLK6E8202001" + bytes(40))
+_sig = b"SIGNATURE"
+_h1 = jboot_arm(b"DLK6E8202001", len(_sig))
+_h2 = jboot_arm(b"DLKPAYLOAD01", 0)
+put("dlke_zero_data.bin", _h1 + _sig + _h2)
+_key = MH01_KEYS[0][0].encode()
+_chunks = b""
+for _ci, _pt in enumerate((b"ABC", b"")):
+    _iv = bytes(((_ci * 17 + j * 3) & 0xFF) for j in range(16))
+    _chunks += _iv + cbc_encrypt(_key, _iv, _pt, padded=True)
+put("dlke_empty_chunk.bin",
+    jboot_arm(b"DLK6E8202001", len(_sig)) + _sig
+    + jboot_arm(b"DLKPAYLOAD01", len(_chunks), block_size=0)
+    + _chunks)
 
 
 # ------------------------------------------------------------------ shrs
@@ -425,6 +445,8 @@ def encrpted_make(pt, seed, key=ENCRPTED_KEY, chunk=131072, truncate=0):
 
 
 put("encrpted_img_valid.bin", encrpted_make(b"UBI" + b"single chunk", 110))
+put("encrpted_img_min16.bin",
+    encrpted_make(b"UBI" + b"0123456789abc", 116))
 _big = bytearray()
 for i in range(131072):
     _big.append((i * 37 + 11) & 0xFF)
@@ -507,6 +529,26 @@ def encfw_make(magic, pbf_index, seed, plaintext_magic=ENCIMG_MAGICS[0],
 for i in range(6):
     magic, model = ENCIMG_ENCFW_MAGICS[i % 5]
     put(f"encfw_{model}_k{i}.bin", encfw_make(magic, i, 140 + i))
+
+
+def encfw_sign_make(magic, sign, pbf_index, seed):
+    head = bytearray(0xA0)
+    head[0:len(sign)] = sign
+    if len(sign) < len(head):
+        head[len(sign)] = 0
+    pbf = ENCIMG_PBF[pbf_index]
+    key = encimg_xor(sign, pbf[0x20:0x40])
+    iv = encimg_xor(sign, pbf[0x60:0x70])
+    pt = ENCIMG_MAGICS[0] + bytes((seed + i) & 0xFF for i in range(12))
+    return bytes(head) + cbc_encrypt(key, iv, pt, padded=False)
+
+
+_enfw_magic = ENCIMG_ENCFW_MAGICS[0][0]
+put("encfw_sign20.bin",
+    encfw_sign_make(_enfw_magic, _enfw_magic + b"abcdefghijklmnop", 1, 160))
+put("encfw_sign40.bin",
+    encfw_sign_make(_enfw_magic,
+                    _enfw_magic + bytes((0x41 + i) for i in range(36)), 2, 161))
 put("encfw_embedded.bin", b"\x12" * 9 + encfw_make(ENCIMG_ENCFW_MAGICS[0][0], 0, 150))
 put("encfw_wrong_key.bin", encfw_make(ENCIMG_ENCFW_MAGICS[1][0], 1, 151, bad_padding=True))
 put("encfw_bad_magic.bin", encfw_make(ENCIMG_ENCFW_MAGICS[2][0], 2, 152,
@@ -557,11 +599,17 @@ for i, pw in enumerate(R95_PASSWORDS):
 
 _pt = b"\xd0\x0d\xfe\xed" + b"offset 512 image" * 3
 put("openssl_r95_512.bin", bytes(512) + openssl_encrypt(R95_PASSWORDS[1].encode(), _pt, salt(170), "sha256"))
+put("openssl_r95_min.bin",
+    openssl_encrypt(R95_PASSWORDS[0].encode(), b"\xd0\x0d\xfe\xed", salt(173), "sha256"))
 
 _dap = bytearray(b"DAP-1610 firmware image " * 12)
 assert len(_dap) >= 0x106
 _dap = bytearray(0x120)
 _dap[0x101:0x106] = b"ustar"
 put("openssl_dap1610.bin", openssl_encrypt(DAP1610_PASSWORD.encode(), bytes(_dap), salt(171), "sha256"))
+_dap_min = bytearray(0x106)
+_dap_min[0x101:0x106] = b"ustar"
+put("openssl_dap1610_min.bin",
+    openssl_encrypt(DAP1610_PASSWORD.encode(), bytes(_dap_min), salt(174), "sha256"))
 put("openssl_bad_padding.bin", b"Salted__" + salt(172) + bytes(48))
 put("openssl_short.bin", b"Salted__" + bytes(3))

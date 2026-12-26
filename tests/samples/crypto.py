@@ -30,6 +30,9 @@ put("ossl_valid_zero.bin", ossl(b"", bytes(range(0x80, 0x88))))
 put("ossl_valid_emb.bin", ossl(b"pre", b"\x00ABC\x00\x7e\x7f\x80", b"tail"))
 put("ossl_salt_one_nz.bin", ossl(b"", b"\x00" * 7 + b"\x01"))
 put("ossl_salt_print_nul.bin", ossl(b"", b"\x0a\x7e\x00A\x7a 09"))
+put("ossl_salt_tab.bin", ossl(b"", b"\x09" * 8))
+put("ossl_salt_7f.bin", ossl(b"", b"\x7f" * 8))
+put("ossl_salt_all_print.bin", ossl(b"", b"\x7e" * 8))
 put("ossl_zero_suffix.bin", ossl(b"", bytes(8), b"\x80\x81\x82"))
 put("ossl_min16.bin", SALT + b"\xcf\xfe\xfd\xfc\xfb\xfa\xf9\xf8")
 put("ossl_min12.bin", SALT + b"\xcf\xfe\xfd\xfc")
@@ -114,6 +117,10 @@ put("pem_cert_end_mismatch_ec.pem",
 put("pem_cert_second_end.pem",
     b"-----BEGIN CERTIFICATE-----\nAQID\n-----END PUBLIC KEY-----\n"
     b"-----END CERTIFICATE-----\n")
+put("pem_cert_end_cr_eof.pem",
+    b"-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\r")
+put("pem_cert_unicode_ws_trail.pem",
+    b"-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n\xc2\xa0")
 
 # Base64 acceptance/rejection edge cases.
 b64_cases = [
