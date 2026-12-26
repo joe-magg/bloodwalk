@@ -409,6 +409,9 @@ write("mbr_tiny_size.bin", mbr_image([(0x00, 0x83, 1, 1)], 2048))
 write("mbr_min_size.bin", mbr_image([(0x00, 0x83, 1, 2)], 2048))
 write("mbr_empty.bin", mbr_image([], 2048))
 write("mbr_invalid_status.bin", mbr_image([(0x01, 0x83, 1, 3)], 2048))
+b = mbr_image([(0x00, 0x83, 1, 3)], 2048)
+b[510:512], b[100:102] = bytes(2), b[510:512]
+write("mbr_magic_elsewhere.bin", b)
 write("mbr_embed.bin", b"\x00" * 1024 + mbr_image([(0x00, 0x83, 1, 3)], 2048))
 
 os_groups = [

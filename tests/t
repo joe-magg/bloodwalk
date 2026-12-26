@@ -9,7 +9,7 @@
 Checks, each runnable alone with --only:
     unit     blood test
     scan     identical hits, with and without -a
-    extract  identical -e -M output trees, where there is something to extract
+    extract  identical -e -M output trees, also where there is nothing to extract
     tools    identical calls to external tools (stubs record them)
     fuzz     n random mutations per format; hits and extracted trees must agree
     cost     instructions and peak memory within limits of tests/costs.json;
@@ -148,6 +148,9 @@ class Runner:
         return got if isinstance(got, list) else []
 
     def extractable(self, path, external):
+        # Some parsers write while they decode, and a rejected stream must leave nothing behind.
+        if not external and self.ref_scan(path) == []:
+            return True
         for h in self.ref_hits(path):
             u = self.utility.get(h[2], "None")
             if not h[6] and u != "None" and (not external or u != "Built-in"):
