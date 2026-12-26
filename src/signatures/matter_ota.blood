@@ -32,6 +32,18 @@ priv fn matter_read_le(data: [u8], at: u64, width: u64) -> Option<u64> {
     get_u64le(data, at)
 }
 
+/// Upstream keeps the last TLV seen for each tag in a map; a later element
+/// with the same tag but another type replaces the value, so the field falls
+/// back to its default.
+priv fn matter_reset_tag(mut result: MatterOtaHeader, t: u64) {
+    if t == 0u64 { result.vendor_id = 0u64 }
+    else if t == 1u64 { result.product_id = 0u64 }
+    else if t == 3u64 { result.version = "" }
+    else if t == 4u64 { result.payload_size = 0u64 }
+    else if t == 8u64 { result.image_digest_type = 0u64 }
+    else if t == 9u64 { result.image_digest = "" }
+}
+
 priv fn matter_parse_tlv(data: [u8], mut result: MatterOtaHeader) -> bool {
     let next: u64 = 0u64
     let last: u64 = 0u64
@@ -61,12 +73,14 @@ priv fn matter_parse_tlv(data: [u8], mut result: MatterOtaHeader) -> bool {
             new_offset = field_offset
             if tag is .Some(t) {
                 if t >= MATTER_FIELDS.len() { return false }
+                matter_reset_tag(mut result, t)
             }
         } else if element_type >= 4u8 && element_type <= 7u8 {
             let .Some(v) = matter_read_le(rest, field_offset, width) else { return false }
             new_offset = field_offset + width
             if tag is .Some(t) {
                 if t >= MATTER_FIELDS.len() { return false }
+                matter_reset_tag(mut result, t)
                 match t {
                     0u64 => result.vendor_id = v,
                     1u64 => result.product_id = v,
@@ -83,6 +97,7 @@ priv fn matter_parse_tlv(data: [u8], mut result: MatterOtaHeader) -> bool {
             new_offset = start + len
             if tag is .Some(t) {
                 if t >= MATTER_FIELDS.len() { return false }
+                matter_reset_tag(mut result, t)
                 if t == 3u64 { result.version = s.clone() }
             }
         } else if element_type >= 16u8 && element_type <= 19u8 {
@@ -92,6 +107,7 @@ priv fn matter_parse_tlv(data: [u8], mut result: MatterOtaHeader) -> bool {
             new_offset = start + len
             if tag is .Some(t) {
                 if t >= MATTER_FIELDS.len() { return false }
+                matter_reset_tag(mut result, t)
                 if t == 9u64 { result.image_digest = std.enc.hex_str_in(rest[start..start + len], .Lower) }
             }
         } else {

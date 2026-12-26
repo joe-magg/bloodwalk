@@ -55,9 +55,33 @@ pub fn csman_entries(input: std.ReadMap, off: u64, entry: |u64, [u8]| -> bool fr
     let r = CsmanReader { little: little, limited: size != csman_u32(data, off + 12, little)? }
     if r.limited {
         // Two bytes of zlib header, of which one is checked, and no checksum.
+        // Upstream decodes the raw DEFLATE stream into a buffer with
+        // decompress_to_vec_with_limit, so matches may not reach before the
+        // start of the output; the standard decoder enforces that and the
+        // same maximum size.
         if size < 2 || get_u8(data, start) != .Some(0x78) { return .None }
-        let inf = deflate_pieces(input, start + 2, end, false, { p => csman_read(mut r, p, entry) })
-        if !inf.ok || inf.truncated { return .None }
+        let compressed: [u8] = data[start + 2u64..end]
+        let scratch = std.compress.deflate.InflateScratch.new()
+        let out: Vec<u8> = Vec.new<u8>()
+        let opts = std.compress.deflate.Options { max_out: CSMAN_MAX_OUTPUT, max_blocks: std.u64.MAX, size_hint: 0u64 }
+        let complete: bool = try {
+            let status = std.compress.deflate.inflate_prefix_with_scratch_into(compressed, opts, std.compress.deflate.WINDOW, mut scratch, mut out)?
+            match status {
+                .Complete { .. } => true,
+                _ => false,
+            }
+        } catch {
+            std.compress.deflate.Error.Malformed | std.compress.deflate.Error.Truncated
+            | std.compress.deflate.Error.OutputTooLarge | std.compress.deflate.Error.ChecksumMismatch
+            | std.compress.deflate.Error.BlockLimit | std.compress.deflate.Error.UnsupportedDictionary => false,
+        }
+        if !complete { return .None }
+        let at: u64 = 0u64
+        while at < out.len() {
+            let n: u64 = std.num.min(out.len() - at, CSMAN_PIECE)
+            if !csman_read(mut r, out[at..at + n], entry) { return .None }
+            at = at + n
+        }
     } else {
         let at = start
         let released = off
