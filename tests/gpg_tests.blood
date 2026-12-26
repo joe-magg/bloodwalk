@@ -47,19 +47,15 @@ test "gpg truncated stream, empty output and garbage are rejected" {
 
     // Magic present, no deflate data at all.
     let no_data: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < 4u64 {
+    for i in 0..4u64 {
         no_data.push(full[i])
-        i = i + 1u64
     }
     assert parse_slice("gpg_signed", no_data.view_of(), 2u64).is_none()
 
     // Deflate stream truncated after one payload byte is accepted by miniz.
     let short: Vec<u8> = Vec.new<u8>()
-    let j: u64 = 0u64
-    while j < full.len() - 1u64 {
+    for j in 0..full.len() - 1u64 {
         short.push(full[j])
-        j = j + 1u64
     }
     let .Some(t) = parse_slice("gpg_signed", short.view_of(), 2u64) else { assert false; return }
     assert t.size == 8u64
@@ -67,10 +63,8 @@ test "gpg truncated stream, empty output and garbage are rejected" {
 
     // Truncated before any payload byte was decoded.
     let head: Vec<u8> = Vec.new<u8>()
-    let k: u64 = 0u64
-    while k < full.len() - 2u64 {
+    for k in 0..full.len() - 2u64 {
         head.push(full[k])
-        k = k + 1u64
     }
     assert parse_slice("gpg_signed", head.view_of(), 2u64).is_none()
 
@@ -94,13 +88,10 @@ test "gpg truncated stream, empty output and garbage are rejected" {
 
 test "every prefix truncation of the valid gpg fixture never traps" {
     let full: Vec<u8> = gpg_t_valid()
-    let n: u64 = 0u64
-    while n < full.len() {
+    for n in 0..full.len() {
         let p: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < n {
+        for i in 0..n {
             p.push(full[i])
-            i = i + 1u64
         }
         let r: Option<Hit> = parse_slice("gpg_signed", p.view_of(), 2u64)
         // Prefixes shorter than 10 bytes have produced no output yet; the
@@ -110,7 +101,6 @@ test "every prefix truncation of the valid gpg fixture never traps" {
             let .Some(h) = r else { assert false; return }
             assert h.size == 8u64
         }
-        n = n + 1u64
     }
     // Complete fixture itself succeeds.
     let r: Option<Hit> = parse_slice("gpg_signed", full.view_of(), 2u64)

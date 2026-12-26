@@ -3,8 +3,7 @@ namespace bloodwalk
 
 priv fn tu_zeros(n: u64) -> Vec<u8> {
     let b: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < n { b.push(0u8); i = i + 1u64 }
+    for i in 0..n { b.push(0u8) }
     b
 }
 
@@ -21,18 +20,14 @@ priv fn tu_put_u32le(mut b: Vec<u8>, at: u64, v: u64) {
 }
 
 priv fn tu_put_u64le(mut b: Vec<u8>, at: u64, v: u64) {
-    let i: u64 = 0u64
-    while i < 8u64 {
+    for i in 0..8u64 {
         b[at + i] = ((v >> (i * 8u64)) & 255u64).to_u8()
-        i = i + 1u64
     }
 }
 
 priv fn tu_put_at(mut b: Vec<u8>, at: u64, vals: Vec<u8>) {
-    let i: u64 = 0u64
-    while i < vals.len() {
+    for i in 0..vals.len() {
         b[at + i] = vals[i]
-        i = i + 1u64
     }
 }
 
@@ -222,19 +217,15 @@ test "UEFI capsule truncated prefixes and garbage never trap" {
     let off: u64 = 16u64
     let buf: Vec<u8> = tu_capsule(off, 8u64, 28u64, 36u64)
     let all: [u8] = buf.view_of()
-    let n: u64 = 0u64
-    while n <= all.len() {
+    for n in 0..=all.len() {
         let r: Option<Hit> = sig_uefi_capsule_parse(all[0u64..n], off)
         if n < off + 28u64 { assert r is .None } else { assert r is .Some(_) }
         assert sig_uefi_capsule_parse(all[0u64..n], n + 100u64) is .None
-        n = n + 1u64
     }
 
     let g: Vec<u8> = tu_zeros(96u64)
-    let i: u64 = 0u64
-    while i < 96u64 {
+    for i in 0..96u64 {
         g[i] = ((i * 41u64 + 3u64) & 255u64).to_u8()
-        i = i + 1u64
     }
     assert sig_uefi_capsule_parse(g.view_of(), 0u64) is .None
     assert sig_uefi_capsule_parse(g.view_of(), 8u64) is .None

@@ -3,18 +3,14 @@ namespace bloodwalk
 
 priv fn t_pjl_append_ascii(mut out: Vec<u8>, s: str) {
     let bs: Vec<u8> = std.bytes.of_str(s)
-    let i: u64 = 0u64
-    while i < bs.len() {
+    for i in 0..bs.len() {
         out.push(bs[i])
-        i = i + 1u64
     }
 }
 
 priv fn t_pjl_fill_prefix(mut v: Vec<u8>, n: u64, b: u8) {
-    let i: u64 = 0u64
-    while i < n {
+    for i in 0..n {
         v.push(b)
-        i = i + 1u64
     }
 }
 

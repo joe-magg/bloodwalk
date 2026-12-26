@@ -3,8 +3,7 @@ namespace bloodwalk
 
 priv fn tw_zeros(n: u64) -> Vec<u8> {
     let b: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < n { b.push(0u8); i = i + 1u64 }
+    for i in 0..n { b.push(0u8) }
     b
 }
 
@@ -33,22 +32,18 @@ priv fn tw_image(off: u64, count: u64, base_addr: u64, first_addr: u64,
     let block_bytes: u64 = count * 16u64 + eof_bytes
     let buf: Vec<u8> = tw_zeros(off + 15u64 + block_bytes)
     let p: Vec<u8> = tw_magic()
-    let i: u64 = 0u64
-    while i < 7u64 {
+    for i in 0..7u64 {
         buf[off + i] = p[i]
-        i = i + 1u64
     }
     tw_put_u32le(mut buf, off + 7u64, base_addr)
     tw_put_u32le(mut buf, off + 11u64, 0x2000u64)
     let blocks: u64 = off + 15u64
-    let k: u64 = 0u64
-    while k < count {
+    for k in 0..count {
         let at: u64 = blocks + k * 16u64
         let addr: u64 = if k == 0u64 { first_addr } else { base_addr + k }
         tw_put_u32le(mut buf, at, addr)
         tw_put_u32le(mut buf, at + 4u64, 4u64)
         tw_put_u32le(mut buf, at + 8u64, 0u64)
-        k = k + 1u64
     }
     if with_eof {
         let at: u64 = blocks + count * 16u64
@@ -102,10 +97,8 @@ test "wince rejects too few blocks, address mismatch, missing EOF, garbage" {
 
     // Random garbage.
     let g: Vec<u8> = tw_zeros(256u64)
-    let i: u64 = 0u64
-    while i < 256u64 {
+    for i in 0..256u64 {
         g[i] = ((i * 67u64 + 9u64) & 255u64).to_u8()
-        i = i + 1u64
     }
     assert sig_wince_parse(g.view_of(), 0u64) is .None
     assert sig_wince_parse(g.view_of(), 16u64) is .None

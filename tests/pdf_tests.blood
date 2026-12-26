@@ -3,10 +3,8 @@ namespace bloodwalk
 
 priv fn pdf_fixture(offset: u64) -> Vec<u8> {
     let d: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < offset {
+    for i in 0..offset {
         d.push(0xaau8)
-        i = i + 1u64
     }
     // 16-byte PDF header: %PDF-1.7\n% + padding
     d.push(0x25u8)
@@ -54,10 +52,8 @@ test "pdf rejects truncated and garbage headers" {
     assert sig_pdf_parse(empty.view_of(), 0u64) is .None
     // garbage bytes
     let g: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < 32u64 {
+    for i in 0..32u64 {
         g.push(0x41u8)
-        i = i + 1u64
     }
     assert sig_pdf_parse(g.view_of(), 0u64) is .None
     assert sig_pdf_parse(g.view_of(), 4u64) is .None

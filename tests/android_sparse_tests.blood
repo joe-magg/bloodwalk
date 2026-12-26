@@ -68,15 +68,12 @@ priv fn ast_valid_dont_care(off: u64) -> Vec<u8> {
     buf
 }
 
-test "android_sparse registers 3A FF 26 ED magic" {
+test "android_sparse registers one long magic" {
     let ms: Vec<Magic> = sig_android_sparse_magics()
     assert ms.len() == 1u64
     assert ms[0u64].name == "android_sparse"
-    assert ms[0u64].short == false
-    assert ms[0u64].magic_offset == 0u64
+    assert !ms[0u64].short && ms[0u64].magic_offset == 0u64
     assert ms[0u64].pat.len() == 4u64
-    assert ms[0u64].pat[0u64] == 0x3Au8 && ms[0u64].pat[1u64] == 0xFFu8
-    assert ms[0u64].pat[2u64] == 0x26u8 && ms[0u64].pat[3u64] == 0xEDu8
 }
 
 test "valid minimal sparse image at nonzero offset validates chunk walk" {

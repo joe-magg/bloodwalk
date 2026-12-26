@@ -4,10 +4,8 @@ namespace bloodwalk
 
 priv fn lfs_buf(n: u64) -> Vec<u8> {
     let v: Vec<u8> = Vec.with_capacity<u8>(n)
-    let i: u64 = 0u64
-    while i < n {
+    for i in 0..n {
         v.push(0u8)
-        i = i + 1u64
     }
     v
 }
@@ -27,10 +25,8 @@ priv fn lfs_put_u64be(mut v: Vec<u8>, off: u64, x: u64) {
 /// 112-byte LogFS image at `base`: magic at +0x18, size 4096.
 priv fn lfs_valid(base: u64, size: u64) -> Vec<u8> {
     let v: Vec<u8> = lfs_buf(base + 112u64)
-    let i: u64 = 0u64
-    while i < base {
+    for i in 0..base {
         v[i] = 0x5au8
-        i = i + 1u64
     }
     let m: u64 = base + 0x18u64
     v[m] = 0x7au8
@@ -128,10 +124,8 @@ test "logfs rejects padding, magic, offset and truncation" {
 
 test "logfs garbage returns none" {
     let g: Vec<u8> = lfs_buf(256u64)
-    let i: u64 = 0u64
-    while i < 256u64 {
+    for i in 0..256u64 {
         g[i] = ((i * 31u64 + 7u64) % 256u64).to_u8()
-        i = i + 1u64
     }
     assert sig_logfs_parse(g.view_of(), 0x18u64) is .None
     assert sig_logfs_parse(g.view_of(), 0u64) is .None

@@ -25,11 +25,9 @@ test "dlke truncation, versions and huge sizes" {
     let full: Vec<u8> = dlke_t_arm(0u64, 2u64, 0u64, 0x4842u64)
     let second: Vec<u8> = dlke_t_arm(0u64, 4u64, 0u64, 0x4842u64)
     for b in second.view_of() { full.push(b) }
-    let n: u64 = 0u64
-    while n <= full.len() {
+    for n in 0..=full.len() {
         let r: Option<Hit> = sig_dlke_parse(full.view_of()[0..n], 0u64)
         if n < 160u64 { assert r.is_none() } else { assert r.is_some() }
-        n = n + 1u64
     }
     let .Some(h) = sig_dlke_parse(full.view_of(), 0u64) else { assert false; return }
     assert h.size == 160u64

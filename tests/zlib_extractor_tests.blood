@@ -69,8 +69,7 @@ test "ext_zlib verifies Adler-32, ignores the header and rejects truncation" {
         // Truncation loop: every prefix must fail or parse, never trap.
         let full: Vec<u8> = extz_fixture()
         let n: u64 = full.len()
-        let i: u64 = 0u64
-        while i <= n {
+        for i in 0..=n {
             let cut: Vec<u8> = full.slice(0u64, i)
             let r: ExtrResult = extract_bytes("zlib", cut.view_of(), 3u64, "/out")
             if i < n {
@@ -78,7 +77,6 @@ test "ext_zlib verifies Adler-32, ignores the header and rejects truncation" {
             } else {
                 assert r.success && r.size == .Some(13u64)
             }
-            i = i + 1u64
         }
     }
 }

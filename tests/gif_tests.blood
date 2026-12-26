@@ -3,10 +3,8 @@ namespace bloodwalk
 
 priv fn gif_fixture(offset: u64) -> Vec<u8> {
     let d: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < offset {
+    for i in 0..offset {
         d.push(0xaau8)
-        i = i + 1u64
     }
     // GIF89a header
     d.push(0x47u8)
@@ -65,10 +63,8 @@ priv fn gif_gct_fixture() -> Vec<u8> {
     d.push(0x81u8)
     d.push(0x00u8)
     d.push(0x00u8)
-    let i: u64 = 0u64
-    while i < 12u64 {
+    for i in 0..12u64 {
         d.push(0x00u8)
-        i = i + 1u64
     }
     // image descriptor with local table flags=0x80 => 3 * 2^1 = 6 bytes
     d.push(0x2cu8)
@@ -81,10 +77,8 @@ priv fn gif_gct_fixture() -> Vec<u8> {
     d.push(0x14u8)
     d.push(0x00u8)
     d.push(0x80u8)
-    let j: u64 = 0u64
-    while j < 6u64 {
+    for j in 0..6u64 {
         d.push(0x00u8)
-        j = j + 1u64
     }
     // LZW min code size + single-byte sub-block + terminator
     d.push(0x02u8)
@@ -137,10 +131,8 @@ test "gif rejects truncated and garbage data" {
     let empty: Vec<u8> = Vec.new<u8>()
     assert sig_gif_parse(empty.view_of(), 0u64) is .None
     let g: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < 64u64 {
+    for i in 0..64u64 {
         g.push(0x41u8)
-        i = i + 1u64
     }
     assert sig_gif_parse(g.view_of(), 0u64) is .None
     assert sig_gif_parse(g.view_of(), 8u64) is .None

@@ -111,8 +111,7 @@ test "dxbc prefix truncations never trap" {
     let n: u64 = 0u64
     while n <= full.len() {
         let p: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < n { p.push(full[i]); i = i + 1u64 }
+        for i in 0..n { p.push(full[i]) }
         let r: Option<Hit> = parse_slice("dxbc", p.view_of(), 0u64)
         if n == full.len() {
             assert r is .Some(_)

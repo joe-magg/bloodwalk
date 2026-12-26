@@ -11,24 +11,19 @@ priv fn xtriff_u32le(mut v: Vec<u8>, x: u64) {
 
 priv fn xtriff_ascii(mut v: Vec<u8>, s: str) {
     let bs: Vec<u8> = std.bytes.of_str(s)
-    let i: u64 = 0u64
-    while i < bs.len() {
+    for i in 0..bs.len() {
         v.push(bs[i])
-        i = i + 1u64
     }
 }
 
 priv fn xtriff_build(prefix: u64, typ: str, file_size: u64, payload_len: u64) -> Vec<u8> {
     let v: Vec<u8> = Vec.new<u8>()
-    let p: u64 = 0u64
-    while p < prefix { v.push(0x77u8); p = p + 1u64 }
+    for p in 0..prefix { v.push(0x77u8) }
     xtriff_ascii(mut v, "RIFF")
     xtriff_u32le(mut v, file_size)
     xtriff_ascii(mut v, typ)
-    let j: u64 = 0u64
-    while j < payload_len {
+    for j in 0..payload_len {
         v.push((0x30u64 + (j % 10u64)).to_u8())
-        j = j + 1u64
     }
     v
 }
@@ -86,8 +81,7 @@ test "ext_riff rejects bad magic, bad UTF-8, short headers and garbage" {
         assert !extract_bytes("riff", tiny.view_of()[0u64..11u64], 0u64, "/out").success
         assert !extract_bytes("riff", tiny.view_of(), 18446744073709551615u64, "/out").success
         let junk: Vec<u8> = Vec.new<u8>()
-        let k: u64 = 0u64
-        while k < 32u64 { junk.push(0x41u8); k = k + 1u64 }
+        for k in 0..32u64 { junk.push(0x41u8) }
         assert !extract_bytes("riff", junk.view_of(), 0u64, "/out").success
     }
 }

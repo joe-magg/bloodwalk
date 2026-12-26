@@ -63,13 +63,10 @@ test "openssl needs all 16 header bytes and the exact magic" {
     assert full.len() == 16u64
     assert sig_openssl_parse(full.view_of(), 0u64) is .Some(_)
 
-    let n: u64 = 0u64
-    while n < 16u64 {
+    for n in 0..16u64 {
         let p: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < n { p.push(full[i]); i = i + 1u64 }
+        for i in 0..n { p.push(full[i]) }
         assert sig_openssl_parse(p.view_of(), 0u64) is .None
-        n = n + 1u64
     }
 
     let badmagic: Vec<u8> = openssl_t_build([], salt, [])
@@ -90,8 +87,7 @@ test "openssl prefix truncations never trap" {
     let n: u64 = 0u64
     while n <= full.len() {
         let p: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < n { p.push(full[i]); i = i + 1u64 }
+        for i in 0..n { p.push(full[i]) }
         let r: Option<Hit> = sig_openssl_parse(p.view_of(), 1u64)
         if n < 17u64 {
             assert r is .None

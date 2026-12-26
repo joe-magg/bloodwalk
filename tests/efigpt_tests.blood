@@ -6,8 +6,7 @@ namespace bloodwalk
 
 priv fn tg_zeros(n: u64) -> Vec<u8> {
     let b: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < n { b.push(0u8); i = i + 1u64 }
+    for i in 0..n { b.push(0u8) }
     b
 }
 
@@ -19,18 +18,14 @@ priv fn tg_put_u32le(mut b: Vec<u8>, at: u64, v: u64) {
 }
 
 priv fn tg_put_u64le(mut b: Vec<u8>, at: u64, v: u64) {
-    let i: u64 = 0u64
-    while i < 8u64 {
+    for i in 0..8u64 {
         b[at + i] = ((v >> (i * 8u64)) & 255u64).to_u8()
-        i = i + 1u64
     }
 }
 
 priv fn tg_put_at(mut b: Vec<u8>, at: u64, vals: Vec<u8>) {
-    let i: u64 = 0u64
-    while i < vals.len() {
+    for i in 0..vals.len() {
         b[at + i] = vals[i]
-        i = i + 1u64
     }
 }
 
@@ -107,11 +102,9 @@ test "GPT size clamps to available_data measured from magic offset" {
     // Trim to base + 2048: parser succeeds but Rust clamps size to
     // len - magic_offset = base + 2048 - (base + 510) = 1538.
     let small: Vec<u8> = tg_zeros(base + 2048u64)
-    let i: u64 = 0u64
-    while i < small.len() {
+    for i in 0..small.len() {
         let .Some(b) = get_u8(full, i) else { break }
         small[i] = b
-        i = i + 1u64
     }
     match sig_efigpt_parse(small.view_of(), off) {
         .Some(h) => {
@@ -238,22 +231,18 @@ test "GPT truncated prefixes and garbage never trap" {
     let off: u64 = base + 510u64
     let buf: Vec<u8> = tg_valid(base)
     let all: [u8] = buf.view_of()
-    let n: u64 = 0u64
-    while n <= all.len() {
+    for n in 0..=all.len() {
         let r: Option<Hit> = sig_efigpt_parse(all[0u64..n], off)
         // Header+entry array need base+604 and base+1152 bytes; before that
         // the parse must reject. Later truncations may still be valid hits
         // (size clamped), but must never trap.
         if n < base + 1152u64 { assert r is .None }
         assert sig_efigpt_parse(all[0u64..n], n + 100u64) is .None
-        n = n + 1u64
     }
 
     let g: Vec<u8> = tg_zeros(1200u64)
-    let i: u64 = 0u64
-    while i < 1200u64 {
+    for i in 0..1200u64 {
         g[i] = ((i * 29u64 + 17u64) & 255u64).to_u8()
-        i = i + 1u64
     }
     assert sig_efigpt_parse(g.view_of(), 510u64) is .None
     assert sig_efigpt_parse(g.view_of(), 0u64) is .None

@@ -32,11 +32,9 @@ priv fn dms_t_make(p1: u64, p2: u64, image_size: u64) -> Vec<u8> {
 
 test "dms header validation, truncation and size edges" {
     let full: Vec<u8> = dms_t_make(0x4D47u64, 0x3C31303Eu64, 0xFFFFFFFFu64)
-    let n: u64 = 0u64
-    while n <= full.len() {
+    for n in 0..=full.len() {
         let r: Option<Hit> = sig_dms_parse(full.view_of()[0..n], 4u64)
         if n < 256u64 { assert r.is_none() } else { assert r.is_some() }
-        n = n + 1u64
     }
     let .Some(h) = sig_dms_parse(full.view_of(), 4u64) else { assert false; return }
     assert h.offset == 0u64

@@ -21,10 +21,8 @@ priv fn xtgif_body() -> Vec<u8> {
 
 priv fn xtgif_prefixed(prefix: u64, body: [u8]) -> Vec<u8> {
     let v: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < prefix { v.push(0xAAu8); i = i + 1u64 }
-    let j: u64 = 0u64
-    while j < body.len() { v.push(body[j]); j = j + 1u64 }
+    for i in 0..prefix { v.push(0xAAu8) }
+    for j in 0..body.len() { v.push(body[j]) }
     v
 }
 
@@ -38,10 +36,8 @@ test "ext_gif writes image.gif with exact source slice" {
         assert r.size == .Some(29u64)
         let data: Vec<u8> = std.sys.Fs.read("/out_gifw/image.gif")?
         assert data.len() == 29u64
-        let i: u64 = 0u64
-        while i < 29u64 {
+        for i in 0..29u64 {
             assert data[i] == buf[4u64 + i]
-            i = i + 1u64
         }
     }
 }
@@ -53,14 +49,12 @@ test "ext_gif handles global/local color tables and rejects bad input" {
         d.push(0x38u8); d.push(0x37u8); d.push(0x61u8)
         d.push(0x0au8); d.push(0x00u8); d.push(0x14u8); d.push(0x00u8)
         d.push(0x81u8); d.push(0x00u8); d.push(0x00u8)
-        let g: u64 = 0u64
-        while g < 12u64 { d.push(0u8); g = g + 1u64 }
+        for g in 0..12u64 { d.push(0u8) }
         d.push(0x2cu8)
         d.push(0x00u8); d.push(0x00u8); d.push(0x00u8); d.push(0x00u8)
         d.push(0x0au8); d.push(0x00u8); d.push(0x14u8); d.push(0x00u8)
         d.push(0x80u8)
-        let l: u64 = 0u64
-        while l < 6u64 { d.push(0u8); l = l + 1u64 }
+        for l in 0..6u64 { d.push(0u8) }
         d.push(0x02u8); d.push(0x01u8); d.push(0x00u8); d.push(0x00u8)
         d.push(0x3bu8)
         let r: ExtrResult = extract_bytes("gif", d.view_of(), 0u64, "/out_gifg")
@@ -69,14 +63,12 @@ test "ext_gif handles global/local color tables and rejects bad input" {
 
         // Cut before trailer.
         let cut: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < d.len() - 1u64 { cut.push(d[i]); i = i + 1u64 }
+        for i in 0..d.len() - 1u64 { cut.push(d[i]) }
         let bad: ExtrResult = extract_bytes("gif", cut.view_of(), 0u64, "/out_gifg")
         assert !bad.success
 
         let junk: Vec<u8> = Vec.new<u8>()
-        let k: u64 = 0u64
-        while k < 32u64 { junk.push(0x41u8); k = k + 1u64 }
+        for k in 0..32u64 { junk.push(0x41u8) }
         let jr: ExtrResult = extract_bytes("gif", junk.view_of(), 0u64, "/out_gifj")
         assert !jr.success
         let exists: bool = std.sys.Fs.exists("/out_gifj/image.gif")?

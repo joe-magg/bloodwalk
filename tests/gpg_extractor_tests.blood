@@ -32,12 +32,10 @@ test "ext_gpg extracts truncated output and rejects empty, garbage and bad offse
     provide { std.sys.MemFs } {
         let full: Vec<u8> = extgpg_fixture()
         // Running out before any decoded byte fails.
-        let i: u64 = 0u64
-        while i <= 9u64 {
+        for i in 0..=9u64 {
             let sub: Vec<u8> = full.slice(0u64, i)
             let r: ExtrResult = extract_bytes("gpg_signed", sub.view_of(), 2u64, "/out")
             assert !r.success
-            i = i + 1u64
         }
         assert !(std.sys.Fs.exists("/out/decompressed.bin")?)
 

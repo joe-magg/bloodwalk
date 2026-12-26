@@ -3,10 +3,8 @@ namespace bloodwalk
 
 priv fn xtsvg_prefixed(prefix: u64, body: [u8]) -> Vec<u8> {
     let v: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < prefix { v.push(0xAAu8); i = i + 1u64 }
-    let j: u64 = 0u64
-    while j < body.len() { v.push(body[j]); j = j + 1u64 }
+    for i in 0..prefix { v.push(0xAAu8) }
+    for j in 0..body.len() { v.push(body[j]) }
     v
 }
 
@@ -24,10 +22,8 @@ test "ext_svg writes image.svg with exact source slice" {
         assert r.size == .Some(body.len())
         let data: Vec<u8> = std.sys.Fs.read("/out_svgw/image.svg")?
         assert data.len() == body.len()
-        let i: u64 = 0u64
-        while i < body.len() {
+        for i in 0..body.len() {
             assert data[i] == buf[4u64 + i]
-            i = i + 1u64
         }
     }
 }
@@ -54,8 +50,7 @@ test "ext_svg requires head xmlns tag and matching close tag" {
         assert !exists
 
         let junk: Vec<u8> = Vec.new<u8>()
-        let k: u64 = 0u64
-        while k < 32u64 { junk.push(0x41u8); k = k + 1u64 }
+        for k in 0..32u64 { junk.push(0x41u8) }
         let r4: ExtrResult = extract_bytes("svg", junk.view_of(), 0u64, "/out_svgf")
         assert !r4.success
     }

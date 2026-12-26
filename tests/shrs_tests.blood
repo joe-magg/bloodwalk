@@ -12,11 +12,9 @@ priv fn shrs_t_buf(data_size: u64) -> Vec<u8> {
 
 test "shrs truncation, confidence and size edges" {
     let full: Vec<u8> = shrs_t_buf(32u64)
-    let n: u64 = 0u64
-    while n <= full.len() {
+    for n in 0..=full.len() {
         let r: Option<Hit> = sig_shrs_parse(full.view_of()[0..n], 0u64)
         if n < 28u64 { assert r.is_none() } else { assert r.is_some() }
-        n = n + 1u64
     }
     let .Some(h) = sig_shrs_parse(full.view_of(), 0u64) else { assert false; return }
     assert h.size == 0x6DCu64 + 32u64

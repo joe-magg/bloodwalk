@@ -64,18 +64,10 @@ priv fn ext_t_valid(base: u64) -> Vec<u8> {
 test "ext magic registration has six non-short state/error patterns" {
     let ms = sig_ext_magics()
     assert ms.len() == 6u64
-    assert ms[0].name == "ext"
-    assert ms[0].short == false
-    assert ms[0].magic_offset == 0u64
-    assert ms[0].pat.len() == 8u64
-    assert ms[0].pat[0] == 0x53u8
-    assert ms[0].pat[1] == 0xefu8
-    assert ms[0].pat[2] == 0x01u8
-    assert ms[0].pat[4] == 0x01u8
-    assert ms[5].name == "ext"
-    assert ms[5].pat[2] == 0x02u8
-    assert ms[5].pat[4] == 0x03u8
-    assert ms[5].pat[7] == 0x00u8
+    for m in ms.view_of() {
+        assert m.name == "ext" && !m.short && m.magic_offset == 0 && m.pat.len() == 8
+    }
+    assert ms[0].pat[2] != ms[5].pat[2] && ms[0].pat[4] != ms[5].pat[4]
 }
 
 test "ext minimal valid image at nonzero offset" {

@@ -11,20 +11,14 @@ priv fn bzext_repetitive() -> Vec<u8> { bzext_from_hex("425a683931415926535905cd
 
 priv fn bzext_wrapped(prefix_len: u64, body: [u8], suffix_len: u64) -> Vec<u8> {
     let v: Vec<u8> = Vec.new<u8>()
-    let i: u64 = 0u64
-    while i < prefix_len {
+    for i in 0..prefix_len {
         v.push(0xAAu8)
-        i = i + 1u64
     }
-    let j: u64 = 0u64
-    while j < body.len() {
+    for j in 0..body.len() {
         v.push(body[j])
-        j = j + 1u64
     }
-    let k: u64 = 0u64
-    while k < suffix_len {
+    for k in 0..suffix_len {
         v.push(0xBBu8)
-        k = k + 1u64
     }
     v
 }
@@ -74,13 +68,11 @@ test "ext_bzip2 round-trips larger RLE stream" {
 test "ext_bzip2 rejects truncated, corrupt, garbage and bad offsets without writing" {
     provide { std.sys.MemFs } {
         let s: Vec<u8> = bzext_hello()
-        let n: u64 = 0u64
-        while n < s.len() {
+        for n in 0..s.len() {
             let cut: Vec<u8> = s.slice(0u64, n)
             let r: ExtrResult = extract_bytes("bzip2", cut.view_of(), 0u64, "/out")
             assert !r.success
             assert r.size is .None
-            n = n + 1u64
         }
 
         let bad_crc: Vec<u8> = s.clone()

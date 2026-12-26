@@ -55,8 +55,7 @@ test "Android boot image rejects bad magic, truncation and huge offsets" {
     assert sig_android_bootimg_parse(wrong.view_of(), 4u64) is .None
     // One byte short of the 24-byte header.
     let short: Vec<u8> = Vec.new<u8>()
-    let j: u64 = 0u64
-    while j < 4u64 + 23u64 { short.push(ok[j]); j = j + 1u64 }
+    for j in 0..4u64 + 23u64 { short.push(ok[j]) }
     assert sig_android_bootimg_parse(short.view_of(), 4u64) is .None
     assert sig_android_bootimg_parse(ok.view_of(), 1000u64) is .None
     assert sig_android_bootimg_parse(ok.view_of(), 0xFFFFFFFFFFFFFFFFu64) is .None
@@ -71,8 +70,7 @@ test "Android boot image prefix loop never traps" {
     let n: u64 = 0u64
     while n <= full.len() {
         let sub: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < n { sub.push(full[i]); i = i + 1u64 }
+        for i in 0..n { sub.push(full[i]) }
         match sig_android_bootimg_parse(sub.view_of(), start) {
             .Some(h) => {
                 assert n == full.len()

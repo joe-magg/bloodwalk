@@ -130,8 +130,7 @@ test "deb trims Unicode whitespace like Rust str::trim" {
     let v2: Vec<u8> = deb_t_valid(base)
     v2[base + 120u64] = 0x0bu8
     v2[base + 121u64] = 0x32u8; v2[base + 122u64] = 0x30u8
-    let z: u64 = 123u64
-    while z < 130u64 { v2[base + z] = 0x20u8; z = z + 1u64 }
+    for z in 123..130u64 { v2[base + z] = 0x20u8 }
     assert sig_deb_parse(v2.view_of(), base) is .Some(_)
     let v3: Vec<u8> = deb_t_valid(base)
     v3[base + 120u64] = 0xe3u8; v3[base + 121u64] = 0x80u8; v3[base + 122u64] = 0x80u8

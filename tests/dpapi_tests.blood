@@ -11,13 +11,10 @@ test "dpapi magic never produces a hit" {
     assert sig_dpapi_parse(buf.view_of(), 0u64) is .None
     assert sig_dpapi_parse(buf.view_of(), 2u64) is .None
 
-    let n: u64 = 0u64
-    while n <= buf.len() {
+    for n in 0..=buf.len() {
         let p: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < n { p.push(buf[i]); i = i + 1u64 }
+        for i in 0..n { p.push(buf[i]) }
         assert sig_dpapi_parse(p.view_of(), 0u64) is .None
-        n = n + 1u64
     }
     let empty: Vec<u8> = Vec.new<u8>()
     assert sig_dpapi_parse(empty.view_of(), 0u64) is .None

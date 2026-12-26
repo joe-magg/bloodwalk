@@ -26,13 +26,10 @@ test "md5 big and little endian magics parse at offsets" {
 
 test "md5 rejects truncations, corruption and huge offsets without trapping" {
     let pat: [u8] = sig_md5_magics()[0].pat.view_of()
-    let n: u64 = 0u64
-    while n < 16u64 {
+    for n in 0..16u64 {
         let p: Vec<u8> = Vec.new<u8>()
-        let i: u64 = 0u64
-        while i < n { p.push(pat[i]); i = i + 1u64 }
+        for i in 0..n { p.push(pat[i]) }
         assert sig_md5_parse(p.view_of(), 0u64) is .None
-        n = n + 1u64
     }
     let bad: Vec<u8> = pat.to_vec()
     bad[15] = bad[15] ^ 1u8
