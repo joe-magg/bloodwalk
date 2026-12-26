@@ -257,7 +257,7 @@ def no_room(tool, compress, padding):
             return p.returncode, re.findall(r"^\[.\] .*|^\d+ +0x\w+", p.stdout, re.M), {k: v for k, v in H.tree(os.path.join(d, "extractions")).items() if not k.endswith("x.bin")}
     mine = once_limited(tool)
     if compress is bz2.compress:
-        # Deviation: upstream calls this a success, leaving part of the file.
+        # Deviation: Binwalk calls this a success, leaving part of the file.
         return ("ok", []) if "[-] Extraction of bzip2 data at offset 0x0 failed!" in mine[1] and list(mine[2]) == ["x.bin.extracted"] else ("FAIL", [f"  {mine}"])
     for _ in range(8):
         ref = once_limited(H.REF)
@@ -267,7 +267,7 @@ def no_room(tool, compress, padding):
 
 
 def dense_bzip2(tool):
-    """Deviation: upstream gives up on bzip2 data that expands so much that a step of its
+    """Deviation: Binwalk gives up on bzip2 data that expands so much that a step of its
     decoder needs no more input. What the data came from tells what is right."""
     data = b"".join(bytes([i]) * 3000000 for i in range(3)) + random.Random(1).randbytes(50000)
     with tempfile.TemporaryDirectory(prefix="bwt-") as d:
@@ -282,7 +282,7 @@ def dense_bzip2(tool):
 
 
 def missing_tool(tool):
-    """A tool that is not installed is named, as upstream does."""
+    """A tool that is not installed is named, as Binwalk does."""
     with tempfile.TemporaryDirectory(prefix="bwt-") as d:
         # Also where there is more behind the data, which could be tried next.
         longer = os.path.join(d, "longer.bin")

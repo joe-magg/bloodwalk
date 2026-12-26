@@ -113,7 +113,7 @@ def cpu_seconds(pid):
 def run(argv, cwd, timeout):
     """Completed process, or None if it hangs: it used `timeout` seconds of CPU
     time itself, so that a busy machine does not count, or four times that went
-    by. Kills the whole process group either way: upstream can exit while a tool
+    by. Kills the whole process group either way: Binwalk can exit while a tool
     it started still runs."""
     p = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.PIPE, start_new_session=True)
@@ -186,7 +186,7 @@ def tree(root):
 
 def logged_extractions(path, root):
     """What the log says about extracting the first file: which hits, by what
-    extractor and with what result. (Upstream's later entries are not valid JSON.)"""
+    extractor and with what result. (Binwalk's later entries are not valid JSON.)"""
     try:
         with open(path) as f:
             first = json.JSONDecoder().raw_decode(f.read().lstrip("[\n"))[0]["Analysis"]
@@ -242,12 +242,12 @@ def compare(kind, path, sha, ask, mine, again=None):
     give it only where external tools, some of which fail at random on damaged
     input, take part in the result."""
     if mine in (HANG, CRASH):
-        # An external tool that hangs on damaged input stops upstream just the same.
+        # An external tool that hangs on damaged input stops Binwalk just the same.
         if again and mine == HANG and ask() == HANG:
             return "no-ref", []
         return "FAIL", [f"  bloodwalk: {mine}" + (f" ({last.why})" if mine == CRASH else "")]
     if isinstance(mine, dict) and any(body == HUGE for _, _, body in mine.values()):
-        return "no-ref", []  # upstream may exit while its tool is still writing it
+        return "no-ref", []  # Binwalk may exit while its tool is still writing it
     ref = oracle(kind, path, sha, ask) if sha else ask()
     if ref in (HANG, CRASH):
         return "no-ref", []
