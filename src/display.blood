@@ -13,7 +13,7 @@ priv fn no_output(code: u8) -> u8 needs { std.sys.Stdio } {
 }
 
 pub fn eemit(text: str) needs { std.sys.Stdio } {
-    let _ = try { std.sys.Stdio.write_err_bytes(std.bytes.of_str(text))? } catch { std.sys.IoError { .. } => {} }
+    let _ = try { std.sys.Stdio.write_err_bytes(std.bytes.of_str(text))?; true } catch { std.sys.IoError { .. } => false }
 }
 
 pub fn hex_upper(v: u64) -> str { std.text.fmt_hex_u64_upper(v, 0) }
