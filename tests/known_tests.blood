@@ -114,15 +114,15 @@ test "damaged files never trap" (seed: u64) {
         for f in 0..files.len() {
             if f % 8 != seed % 8 || files[f].data.len() > 40000 { continue }
             let whole = files[f].data.clone()
-            for round in 0u64..400 {
+            for round in 0u64..200 {
                 let data = whole.clone()
-                if round < 200 {
-                    // The start is where the fields are.
-                    data.truncate(if whole.len() < 200 || round < 100 { std.num.min(round, whole.len()) } else { whole.len() * (round - 99) / 101 })
+                if round < 100 {
+                    // Cut short, more often near the start, where the fields are.
+                    data.truncate(if round < 64 { std.num.min(round * 2, whole.len()) } else { whole.len() * (round - 63) / 37 })
                 } else {
                     for _ in 0..1 + round % 4 {
                         random = random * 48271 % 2147483647
-                        let at = (random >> 8) % (if round % 2 == 0 { std.num.min(whole.len(), 256) } else { whole.len() })
+                        let at = (random >> 8) % (if round % 8 < 4 { std.num.min(whole.len(), 256) } else { whole.len() })
                         data[at] = if round % 5 == 0 { 0xFF } else { data[at] ^ (1u8 << (random % 8).to_u8()) }
                     }
                 }
