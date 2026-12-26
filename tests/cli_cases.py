@@ -2,9 +2,9 @@
 import bz2, gzip, io, json, lzma, os, random, re, shutil, struct, subprocess, tarfile, tempfile, zlib
 import harness as H
 
-C = os.path.join(H.SAMPLES, "corpus")
-GZ, ZIP, TAR, ELF, PNG = (os.path.join(C, n) for n in ("gzip.gz", "zipdeflate.zip", "tarball.tar", "elf_sysbin.bin", "png.png"))
-MIXED = os.path.join(H.SAMPLES, "crafted", "gz_trail.bin")  # something, then something unknown
+C = H.generated("corpus")
+GZ, ZIP, TAR, ELF, PNG, MIXED = (os.path.join(C, n) for n in ("gzip.gz", "zipdeflate.zip", "tarball.tar", "elf_ls.bin", "png.png", "gzip_and_text.bin"))
+FIRMWARE = os.path.join(H.SAMPLES, "firmware")
 
 # Arguments whose output, files and exit code must be the same.
 SAME = [
@@ -270,8 +270,7 @@ def missing_tool(tool):
 
 def threads(tool):
     """Output and extracted files must not depend on the number of threads."""
-    fw = sorted(os.listdir(os.path.join(H.SAMPLES, "firmware")))[0]
-    args = ["-eM", os.path.join(H.SAMPLES, "firmware", fw)]
+    args = ["-eM", os.path.join(FIRMWARE, min(os.listdir(FIRMWARE)))]
     runs = [once(tool, ["-t", n, *args], {})[:3] for n in ("1", "3", "16", "16")]
     return ("ok", []) if all(r == runs[0] for r in runs) else ("FAIL", ["  results depend on --threads"])
 
@@ -305,4 +304,5 @@ def cases(tool):
         yield f"no room to extract {name}, more behind it", lambda c=compress: no_room(tool, c, b"Copyright 2020 Somebody")
     yield "bzip2 data that expands a lot", lambda: dense_bzip2(tool)
     yield "missing tool", lambda: missing_tool(tool)
-    yield "any number of threads", lambda: threads(tool)
+    if os.path.isdir(FIRMWARE):
+        yield "any number of threads", lambda: threads(tool)

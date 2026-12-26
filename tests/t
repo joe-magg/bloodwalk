@@ -46,7 +46,7 @@ def assign(formats):
     roots = [(H.SAMPLES, ".")] + [(H.generated(g), f"generated/{g}") for g in sorted(groups)]
     for root, prefix in roots:
         for d, dirs, names in os.walk(root, followlinks=True):
-            dirs[:] = [x for x in dirs if not x.startswith("_") and (d, x) != (H.SAMPLES, "generated")]
+            dirs[:] = [x for x in dirs if not x.startswith("_") and (d, x) not in ((H.SAMPLES, "generated"), (H.SAMPLES, "corpus"))]
             for n in names:
                 p = os.path.join(d, n)
                 if os.path.getsize(p):
@@ -80,7 +80,7 @@ def affected():
             owners = {f for f, spec in FORMATS.items() if any(s.startswith(f"generated/{g}/") for s in spec["samples"])}
         elif c in ("src/cli.blood", "src/json.blood", "src/entropy.blood", "src/signature_list.blood", "tests/cli_cases.py") or "display" in c:
             owners = {"cli"}
-        elif c.endswith(".md") or c.startswith(("tests/bench", "dependencies/")) or c in ("LICENSE-binwalk", "tests/fetch", "tests/downloads.txt", "tests/gen_corpus.py", "tests/t", "tests/harness.py", "tests/cost.py", "tests/formats.toml", "tests/costs.json", ".gitignore", "env.sh", "LICENSE", "Dockerfile", ".dockerignore", "build_docker.sh"):
+        elif c.endswith(".md") or c.startswith(("tests/bench", "dependencies/")) or c in ("LICENSE-binwalk", "tests/fetch", "tests/downloads.txt", "tests/t", "tests/harness.py", "tests/cost.py", "tests/formats.toml", "tests/costs.json", ".gitignore", "env.sh", "LICENSE", "Dockerfile", ".dockerignore", "build_docker.sh"):
             continue
         if not owners:
             print(f"{c} is shared: testing everything")
@@ -272,8 +272,6 @@ def main():
         sys.exit(f"{BLOOD}: no Blood compiler ($BLOOD names it; see README.md)")
     if not os.path.isdir(H.SAMPLES):
         sys.exit(f"{H.SAMPLES}: no such directory; set $BW_SAMPLES to a directory for samples (see README.md)")
-    if "cli" in names and not os.path.isdir(os.path.join(H.SAMPLES, "corpus")):
-        sys.exit("the cli tests need samples from tests/gen_corpus.py")
     b = subprocess.run([BLOOD, "build", "--release", "bloodwalk.main", "-o", BIN], cwd=ROOT, capture_output=True, text=True)
     if b.returncode:
         sys.exit(b.stdout + b.stderr)
@@ -303,7 +301,7 @@ def main():
                 live = [p for p in paths if os.path.getsize(p) <= 1 << 22 and r.ref_hits(p)]
                 cases += [Case(f, "fuzz", f"mutation {i}", lambda f=f, l=live, i=i: r.fuzz(f, l, i)) for i in range(a.n if live else 0)]
             if "cost" in checks and paths:
-                if f not in ("firmware", "unknown", "extraction"):
+                if f not in ("firmware", "extraction"):
                     costs.append(Case(f, "cost", "many candidates", lambda f=f, p=paths: r.cost(f, ["-q", r.soup(f, p)], limits, seen)))
                 bigs = FORMATS[f].get("perf", [])
                 for big in [b for b in bigs if not os.path.exists(os.path.join(PERF, b))]:
