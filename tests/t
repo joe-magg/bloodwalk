@@ -244,7 +244,8 @@ def main():
     ap.add_argument("--accept-costs", action="store_true")
     ap.add_argument("-n", type=int, default=20, help="fuzz mutations per format")
     ap.add_argument("--seed", type=int, default=random.randrange(1 << 20))
-    ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    # Half the CPUs: bloodwalk, Binwalk and 7-Zip all start several threads themselves.
+    ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     ap.add_argument("--lines", type=int, default=6)
     a = ap.parse_args()
     start = time.time()
