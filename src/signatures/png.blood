@@ -18,6 +18,7 @@ pub fn sig_png_parse(data: [u8], off: u64) -> Option<Found> {
                 size: size,
                 description: "PNG image, total size: ${size} bytes",
                 confidence: CONF_HIGH,
+                parts: [Part { name: "image.png", offset: off, size }],
                 declined: off == 0,
             })
         }

@@ -112,7 +112,7 @@ priv fn matter_parse_tlv(data: [u8], mut result: MatterOtaHeader) -> bool {
 }
 
 /// Parse a Matter OTA header at the start of `data`.
-pub fn matter_parse_header(data: [u8]) -> Option<MatterOtaHeader> {
+priv fn matter_parse_header(data: [u8]) -> Option<MatterOtaHeader> {
     if !has_bytes(data, 0, MATTER_FIXED_HEADER) { return .None }
     let total_size = get_u64le(data, 4)?
     let header_size = get_u32le(data, 12)?
@@ -141,5 +141,7 @@ pub fn sig_matter_ota_parse(data: [u8], off: u64) -> Option<Found> {
         size: h.header_size,
         description: "Matter OTA firmware, total size: ${h.total_size} bytes, tlv header size: ${h.header_size} bytes, vendor id: 0x${std.text.fmt_hex_u64(h.vendor_id, 0)}, product id: 0x${std.text.fmt_hex_u64(h.product_id, 0)}, version: ${h.version}, payload size: ${h.payload_size} bytes, digest type: ${h.image_digest_type}, payload digest: ${h.image_digest}",
         confidence: CONF_HIGH,
+        parts: [Part { name: "matter_payload.bin", offset: off + MATTER_FIXED_HEADER + h.header_size, size: h.payload_size }],
+        extractor_size: .Some(h.total_size),
     })
 }

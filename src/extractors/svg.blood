@@ -1,6 +1,0 @@
-/// Port of binwalk extractors/svg.rs: carves what `sig_svg_parse` measured.
-namespace bloodwalk
-
-pub fn ext_svg(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    carve_hit(sig_svg_parse(input, off), "image.svg", input, outdir, true)
-}

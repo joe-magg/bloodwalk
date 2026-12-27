@@ -110,19 +110,26 @@ If a program can extract the format, add it to `enum Tool` and `external_tool` i
 `CARVED` stands for the file with the extracted data. The program runs in the
 output directory.
 
+If extracting only means saving pieces of the input, the parser lists them, and the
+signature has `extractor: .Parts`:
+
+```blood
+    parts: [Part { name: "foobar.bin", offset: off + 16, size: size - 16 }],
+```
+
 Otherwise write one in `src/extractors/foobar.blood`:
 
 ```blood
 namespace bloodwalk
 
 pub fn ext_foobar(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let .Some(hit) = sig_foobar_parse(input.view_of(), off) else { return extr_result(false, 0) }
-    let ok = carve_input(outdir, "foobar.bin", input, off + FOOBAR_HEADER_SIZE, hit.size - FOOBAR_HEADER_SIZE)
-    extr_result(ok, hit.size)
+    let .Some(size) = get_u32le(input.view_of(), off + 4) else { return extr_result(false, 0) }
+    let ok = write_file_under(outdir, "foobar.bin", foobar_decoded(input, off, size))
+    extr_result(ok, size)
 }
 ```
 
 and add it to `enum BuiltIn` and `extract_built_in` in `src/extract.blood`. The signature
 then has `extractor: .BuiltIn(.Foobar)`.
-Write files only with `carve_input` and the functions in `src/chroot.blood`: they
+Write files only with the functions in `src/chroot.blood`: they
 keep file names from the input inside `outdir`.

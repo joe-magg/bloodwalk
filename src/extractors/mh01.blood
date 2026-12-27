@@ -1,14 +1,8 @@
 /// MH01 extractor: port of binwalk extractors/mh01.rs. Decrypts the image if a key is
-/// known, and otherwise saves its parts.
+/// known, and otherwise saves the parts that the parser found.
 namespace bloodwalk
 
-pub fn ext_mh01(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let data = input.view_of()
-    let .Some(h) = sig_mh01_header(data, off) else { return extr_result(false, 0) }
-    let ok = if plan_mh01(data, off) is .Some(plan) { plan.write(input, outdir) } else {
-        carve_input(outdir, "iv.bin", input, off + h.iv_offset, h.iv_size)
-            && carve_input(outdir, "signature.bin", input, off + h.signature_offset, h.signature_size)
-            && carve_input(outdir, "encrypted.bin", input, off + h.encrypted_data_offset, h.encrypted_data_size)
-    }
-    extr_result(ok, h.total_size)
+pub fn ext_mh01(input: std.ReadMap, hit: Hit, outdir: str) -> ExtrResult needs { std.sys.Fs } {
+    let plan = plan_mh01(input.view_of(), hit.offset)
+    extr_result(if plan is .Some(p) { p.write(input, outdir) } else { save_parts(hit.parts, input, outdir) }, hit.size)
 }

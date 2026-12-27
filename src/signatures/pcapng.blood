@@ -41,6 +41,7 @@ pub fn sig_pcapng_parse(data: [u8], off: u64) -> Option<Found> {
         size: size,
         description: "Pcap-NG capture file, total size: ${size} bytes",
         confidence: CONF_HIGH,
+        parts: [Part { name: "capture.pcapng", offset: off, size }],
         declined: off == 0 && size == data.len(),
     })
 }

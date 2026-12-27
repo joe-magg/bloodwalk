@@ -53,5 +53,10 @@ pub fn sig_mh01_parse(data: [u8], off: u64) -> Option<Found> {
         size: header.total_size,
         description: "D-Link MH01 firmware image, signed, encrypted with ${crypt_desc}, IV: ${header.iv}, total size: ${header.total_size} bytes",
         confidence: CONF_HIGH,
+        parts: [
+            Part { name: "iv.bin", offset: off + header.iv_offset, size: header.iv_size },
+            Part { name: "signature.bin", offset: off + header.signature_offset, size: header.signature_size },
+            Part { name: "encrypted.bin", offset: crypt_start, size: header.encrypted_data_size },
+        ],
     })
 }

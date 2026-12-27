@@ -1,6 +1,0 @@
-/// Port of binwalk extractors/png.rs: carves what `sig_png_parse` measured.
-namespace bloodwalk
-
-pub fn ext_png(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    carve_hit(sig_png_parse(input.view_of(), off), "image.png", input, outdir, false)
-}

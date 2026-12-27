@@ -103,7 +103,7 @@ priv const LOOK_AHEAD: u64 = 16777216
 
 /// `scan_input` with something else in place of `parse_sig`, except for the parsers
 /// that remember something.
-pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |Sig, u64| -> Option<Found> from { parse }) -> Vec<Hit> {
+pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |Sig, u64| -> Option<Found> from {}) -> Vec<Hit> {
     let data = input.view_of()
     let memo = scan_memo_new()
     let hits = Vec.new<Hit>()
@@ -119,7 +119,7 @@ pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |Sig, u64| -> O
         if parse(m.sig, m.at) is .Some(found) {
             if found.confidence >= CONF_HIGH { next_valid = found.offset + found.size }
             done = .Some(m.sig)
-            hits.push(Hit.of(m.sig, found.clone()))
+            hits.push(Hit.of(m.sig, found))
         }
     }
 
@@ -154,11 +154,10 @@ pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |Sig, u64| -> O
                 if !state.wanted.patterns[p] { continue }
                 let sig = MAGIC_SIGS[p]
                 let magic_at = i - MAGICS.lens[p].to_u64()
-                let result = match signature(sig).parse {
+                let .Some(hit) = match signature(sig).parse {
                     .Memo(parse_with) => parse_with(input, magic_at, mut memo).clone(),
-                    _ => parse(sig, magic_at).clone(),
-                }
-                let .Some(hit) = result else { continue }
+                    _ => parse(sig, magic_at),
+                } else { continue }
                 // Deviation: upstream's sum wraps around for a header that claims nearly
                 // 2^64 bytes, and it then misses everything after that header.
                 if hit.offset > available || hit.size > available - hit.offset { continue }
@@ -181,10 +180,10 @@ pub fn scan_parsing(state: ScanState, input: std.ReadMap, parse: |Sig, u64| -> O
 /// Drop hits that share an offset with, or fall inside, a hit already kept.
 /// Deviation: upstream orders equal offsets by a random UUID, so its choice
 /// between equal-confidence hits at one offset is arbitrary; ours is stable.
-priv fn resolve_conflicts(sorted: Vec<Hit>, available: u64) -> Vec<Hit> {
+priv fn resolve_conflicts(move sorted: Vec<Hit>, available: u64) -> Vec<Hit> {
     let out = Vec.new<Hit>()
     let next_valid = 0u64
-    for h in sorted.view_of() {
+    for h in move sorted {
         let n = out.len()
         if n > 0 && out[n - 1].offset == h.offset {
             if h.confidence <= out[n - 1].confidence { continue }
@@ -194,7 +193,7 @@ priv fn resolve_conflicts(sorted: Vec<Hit>, available: u64) -> Vec<Hit> {
         }
         if h.offset > available || h.size > available - h.offset { continue }
         if h.confidence >= CONF_MED { next_valid = h.offset + h.size }
-        out.push(h.clone())
+        out.push(h)
     }
     out
 }

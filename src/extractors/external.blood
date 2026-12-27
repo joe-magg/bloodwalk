@@ -12,7 +12,6 @@ pub struct ExternalTool {
     args: Vec<str>
     /// Accepted exit codes; 0 is always accepted.
     exit_codes: Vec<u64> = Vec.new<u64>()
-    do_not_recurse: bool = false
 }
 
 /// The password is two quotes, as upstream's. Without one, 7z would wait for it.
@@ -43,7 +42,7 @@ pub fn external_tool(tool: Tool) -> ExternalTool {
         .Dmg2img => ExternalTool { command: "dmg2img", extension: "dmg", args: ["-i", CARVED, "-o", "mbr.img"], exit_codes: [1] },
         .Dumpifs => ExternalTool { command: "dumpifs", extension: "ifs", args: ["-x", CARVED] },
         .Jefferson => ExternalTool { command: "jefferson", extension: "img", args: ["-f", "-d", "jffs2-root", CARVED], exit_codes: [1, 2] },
-        .VmlinuxToElf => ExternalTool { command: "vmlinux-to-elf", extension: "bin", args: [CARVED, "linux_kernel.elf"], do_not_recurse: true },
+        .VmlinuxToElf => ExternalTool { command: "vmlinux-to-elf", extension: "bin", args: [CARVED, "linux_kernel.elf"] },
         .Lz4 => ExternalTool { command: "lz4", extension: "lz4", args: ["-f", "-d", CARVED, "decompressed.bin"] },
         .Lzfse => ExternalTool { command: "lzfse", extension: "bin", args: ["-decode", "-i", CARVED, "-o", "decompressed.bin"] },
         .Lzop => ExternalTool { command: "lzop", extension: "lzo", args: ["-p", "-N", "-d", CARVED] },
@@ -51,7 +50,7 @@ pub fn external_tool(tool: Tool) -> ExternalTool {
         .SrecCat => ExternalTool { command: "srec_cat", extension: "hex", args: ["-output", "s-record.bin", "-binary", CARVED] },
         .UbiImages => ExternalTool { command: "ubireader_extract_images", extension: "img", args: [CARVED] },
         .UbiFiles => ExternalTool { command: "ubireader_extract_files", extension: "ubifs", args: [CARVED] },
-        .UefiFirmwareParser => ExternalTool { command: "uefi-firmware-parser", extension: "img", args: ["-o.", "-q", "-e", CARVED], do_not_recurse: true },
+        .UefiFirmwareParser => ExternalTool { command: "uefi-firmware-parser", extension: "img", args: ["-o.", "-q", "-e", CARVED] },
         .Unyaffs => ExternalTool { command: "unyaffs", extension: "img", args: [CARVED, "yaffs-root"] },
         .Zstd => ExternalTool { command: "zstd", extension: "zst", args: ["-k", "-f", "-d", CARVED] },
     }

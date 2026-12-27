@@ -36,6 +36,7 @@ pub fn sig_svg_parse(input: std.ReadMap, off: u64) -> Option<Found> {
                 size: size,
                 description: "SVG image, total size: ${size} bytes",
                 confidence: CONF_MED,
+                parts: [Part { name: "image.svg", offset: off, size }],
                 declined: off == 0,
             })
         }

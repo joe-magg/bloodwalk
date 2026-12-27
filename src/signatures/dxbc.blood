@@ -6,13 +6,13 @@ namespace bloodwalk
 priv const DXBC_HEADER_SIZE: u64 = 32
 priv const DXBC_MAX_CHUNKS: u64 = 32
 
-pub struct DxbcHeader {
+priv struct DxbcHeader {
     size: u64
     chunk_ids: Vec<[u8; 4]>
 }
 
 /// Parse a DXBC header at the start of `data`.
-pub fn dxbc_parse_header(data: [u8]) -> Option<DxbcHeader> {
+priv fn dxbc_parse_header(data: [u8]) -> Option<DxbcHeader> {
     if !has_bytes(data, 0, DXBC_HEADER_SIZE) { return .None }
     if get_u32le(data, 20)? != 1 { return .None }
     let total_size = get_u32le(data, 24)?
@@ -39,5 +39,8 @@ pub fn sig_dxbc_parse(data: [u8], off: u64) -> Option<Found> {
         size: header.size,
         description: "DirectX shader bytecode, ${shader_model}",
         confidence: CONF_HIGH,
+        parts: [Part { name: "shader.dxbc", offset: off, size: header.size }],
+        // The scan does not take a size of 0 at its word.
+        extractor_size: .Some(header.size),
     })
 }
