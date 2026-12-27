@@ -20,9 +20,9 @@ tests. `tests/t -h` explains the checks. It needs:
 
 `env.sh` sets these up from a toolchain directory next to the repository.
 
-`tests/bench BLOODWALK BINWALK` compares how long the two take for five things people do,
-in about half a minute. Whether a change made bloodwalk slower is for the cost checks of
-`tests/t` to tell.
+`tests/bench BLOODWALK BINWALK` measures wall time on five representative workloads, in less
+than a minute. Performance regressions are caught by the cost checks of `tests/t`, which count
+instructions.
 
 A damaged file can make a program ask for all the memory there is, so `tests/t` limits
 itself and every program it runs. Run anything else on such files as
