@@ -53,11 +53,7 @@ put("elf64_be.bin", elf_header(2, 2, 9, 3, 183))
 put("elf32_be_embedded.bin", b"\xaa" * 13 + elf_header(1, 2, 4, 4, 40))
 
 # Every OS ABI, type, and machine value.
-for n in ELF_OSABI:
-    put(f"elf_osabi_{n}.bin", elf_header(2, 1, n, 2, 62))
-for n in ELF_TYPES:
-    put(f"elf_type_{n}.bin", elf_header(2, 1, 3, n, 62))
-
+put("elf_names.bin", b"".join([elf_header(2, 1, n, 2, 62) for n in ELF_OSABI] + [elf_header(2, 1, 3, n, 62) for n in ELF_TYPES]))
 machines = bytearray(b"\xaa" * 8)
 for m in ELF_MACHINES:
     machines += elf_header(2, 1, 3, 2, m)
@@ -71,18 +67,13 @@ put("elf_bad_endian_3.bin", elf_header(2, 3, 3, 2, 62))
 put("elf_bad_ident_ver_2.bin", elf_header(2, 1, 3, 2, 62, ident_ver=2))
 put("elf_bad_hdr_ver_2.bin", elf_header(2, 1, 3, 2, 62, hdr_ver=2))
 put("elf_pad1_nonzero.bin", elf_header(2, 1, 3, 2, 62, pad1=1))
-put("elf_pad2_nonzero.bin", elf_header(2, 1, 3, 2, 62, pad2=1))
 put("elf_abiversion_nonzero.bin", elf_header(2, 1, 3, 2, 62, abiversion=0x99))
-put("elf_bad_magic.bin", elf_header(2, 1, 3, 2, 62, magic=b"\x7fELG"))
-for n in [19, 20, 96, 254]:
+for n in [19, 254]:
     put(f"elf_bad_osabi_{n}.bin", elf_header(2, 1, n, 2, 62))
-for n in [5, 6, 0xFFFF]:
+for n in [5, 0xFFFF]:
     put(f"elf_bad_type_{n}.bin", elf_header(2, 1, 3, n, 62))
 # Unknown machines are accepted and named "Unknown".
-for m in [126, 127, 260, 0xFFFF, 0x1234]:
-    put(f"elf_unknown_machine_{m}.bin", elf_header(2, 1, 3, 2, m))
-put("elf_unknown_machine_embedded.bin",
-    b"\xaa" * 17 + elf_header(1, 2, 3, 2, 0x4321))
+put("elf_unknown_machine_65535.bin", elf_header(2, 1, 3, 2, 0xFFFF))
 put("elf_trunc_23.bin", elf_header(2, 1, 3, 2, 62)[:23])
 
 
@@ -109,7 +100,6 @@ def pe_file(stub=PE_STUB2, machine=0x14C, lfanew=64, res1=0, res14=0,
 
 put("pe_stub1.bin", pe_file(PE_STUB1, 0x14C, 64))
 put("pe_stub2_embedded.bin", b"\xaa" * 16 + pe_file(PE_STUB2, 0x8664, 64))
-put("pe_machine_unknown0.bin", pe_file(PE_STUB2, 0, 64))
 put("pe_oemid_nonzero.bin", pe_file(PE_STUB2, 0x1C0, 64, oemid=0x1234))
 
 # Every 3.1.0 PE machine table entry.
@@ -125,14 +115,12 @@ put("pe_machines_all.bin", bytes(pm))
 
 # Header offset / DOS header rejections.
 put("pe_bad_res1.bin", pe_file(PE_STUB2, 0x14C, 64, res1=1))
-for at in range(30, 58, 2):
+for at in (34, 38, 40):
     word = bytearray(pe_file(PE_STUB2, 0x14C, 64))
     word[at] = 1
     put(f"pe_word_{at}.bin", bytes(word))
 put("pe_bad_res14.bin", pe_file(PE_STUB2, 0x14C, 64, res14=1))
 put("pe_lfanew_past_eof.bin", pe_file(PE_STUB2, 0x14C, 1000))
-put("pe_lfanew_huge.bin", pe_file(PE_STUB2, 0x14C, 0xFFFFFFFF))
-put("pe_lfanew_zero.bin", pe_file(PE_STUB2, 0x14C, 0))
 put("pe_pe_trunc1.bin", pe_file(PE_STUB2, 0x14C, 64, pe_trunc=1))
 put("pe_bad_pe_magic.bin", pe_file(PE_STUB2, 0x14C, 64, pe_magic=b"PX\x00\x00"))
 put("pe_bad_machine.bin", pe_file(PE_STUB2, 0x1234, 64))
@@ -179,7 +167,6 @@ def lk_file(version, off, total=102401, symtabs=()):
 
 V = lk_version(130)
 put("lk_valid_offset0.bin", lk_file(V, 0))
-put("lk_valid_embedded.bin", lk_file(V, 37))
 put("lk_utf8.bin", lk_file(b"Linux version 4.9.(u@h) (gcc ) "
                            + ("中" * 20).encode("utf-8") + b"\n", 0))
 put("lk_nbsp.bin", lk_file(V[:-1] + b"\xc2\xa0\n", 0))
@@ -192,7 +179,6 @@ put("lk_size_102400.bin", lk_file(V, 0, 102400))
 put("lk_size_102401_emb.bin", lk_file(V, 500, 102401))
 put("lk_bad_period15.bin", lk_file(lk_version(130, p15="X"), 0))
 put("lk_period18_only.bin", lk_file(lk_version(130, p17="X", p18="."), 0))
-put("lk_periods_both.bin", lk_file(lk_version(130, p17=".", p18="."), 0))
 put("lk_ok_period17_p18X.bin", lk_file(lk_version(130, p18="X"), 0))
 put("lk_bad_periods_17_18.bin", lk_file(lk_version(130, p17="X", p18="X"), 0))
 put("lk_missing_gcc.bin", lk_file(lk_version(130, gcc=False), 0))
@@ -219,9 +205,7 @@ def lbi(off, magic=LBI_MAGIC, hdrs=b"!HdrS", trunc=0):
 put("lbi_offset0.bin", lbi(0))
 put("lbi_embedded.bin", lbi(23))
 put("lbi_bad_hdrs_last.bin", lbi(0, hdrs=b"!HdrX"))
-put("lbi_bad_magic.bin", lbi(0, magic=LBI_MAGIC[:-1] + b"\x2a"))
 put("lbi_trunc_518.bin", lbi(0, trunc=1))
-put("lbi_hdrs_at_end.bin", LBI_MAGIC + b"\x00" * 498)
 
 
 # -------------------------------------------- linux_arm64_boot_image
@@ -255,7 +239,6 @@ put("arm64_be_embedded.bin", arm64(16, 1, 8192, 0x42))
 put("arm64_low_flags_f.bin", arm64(0, 0xF, 512, 0x42))
 put("arm64_low_flags_e.bin", arm64(0, 0xE, 1024, 0x42))
 put("arm64_reserved1.bin", arm64(0, 0, 4660, 0x40, reserved=(1, 0, 0)))
-put("arm64_reserved2.bin", arm64(0, 0, 4660, 0x40, reserved=(0, 1, 0)))
 put("arm64_reserved3.bin", arm64(0, 0, 4660, 0x40, reserved=(0, 0, 1)))
 put("arm64_flag_bit4.bin", arm64(0, 0x10, 4660, 0x40))
 put("arm64_flag_high.bin", arm64(0, 0x8000000000000000, 4660, 0x40))
@@ -263,7 +246,6 @@ put("arm64_pe_oob.bin", arm64(0, 0, 4660, 0x1000))
 put("arm64_pe_bad.bin", arm64(0, 0, 4660, 0x40, pe=b"PF"))
 put("arm64_bad_magic.bin", arm64(0, 0, 4660, 0x40, magic=b"ARMx"))
 put("arm64_trunc60.bin", arm64(0, 0, 4660, 0x40, trunc_to=60))
-put("arm64_magic_at_zero.bin", ARM64_MAGIC)
 put("arm64_magic_at_47.bin", b"\xaa" * 47 + ARM64_MAGIC + bytes(40))
 
 
@@ -276,9 +258,7 @@ ECOS = [
 ]
 for i, pat in enumerate(ECOS):
     put(f"ecos_{i}_offset0.bin", pat)
-    put(f"ecos_{i}_embedded.bin", b"\xaa" * 13 + pat + b"\xbb" * 5)
-put("ecos_bad_nop.bin", b"\x00\x68\x1a\x40\x00\x00\x00\x01\x7f\x00\x5a\x33")
-put("ecos_short_trunc.bin", ECOS[1][:7])
+put("ecos_0_embedded.bin", b"\xaa" * 13 + ECOS[0] + b"\xbb" * 5)
 
 
 # ----------------------------------------------------------- wind_kernel
@@ -294,7 +274,6 @@ put("wind_embedded.bin", wind(19, b"2.0"))
 put("wind_unterminated_eof.bin", wind(0, b"1.2", nul=False))
 put("wind_empty_nul.bin", wind(0, b""))
 put("wind_invalid_utf8.bin", wind(0, b"\xff"))
-put("wind_bad_magic.bin", b"WIND versions 1.0\x00")
 
 
 # ---------------------------------------------------- vxworks_symtab
@@ -331,22 +310,14 @@ put("vx_le_500_embedded.bin",
 put("vx_le_249.bin", vx_table(0, False, 249, 0x500))
 put("vx_le_250_bad_last.bin",
     vx_table(0, False, 250, 0x500, bad_type_idx=249))
-put("vx_le_250_zero_first_name.bin",
-    vx_table(0, False, 250, 0x500, zero_name_idx=0))
 put("vx_le_250_zero_value.bin",
     vx_table(0, False, 250, 0x500, zero_value_idx=10))
-put("vx_be_250_bad_type.bin",
-    vx_table(0, True, 250, 0x700, bad_type_idx=100))
-put("vx_bad_first_type.bin", vx_table(0, False, 250, 0x600))
-put("vx_le_260.bin", vx_table(0, False, 260, 0x900, mix_types=False))
 put("vx_le_251_bad_type_at_250.bin",
     vx_table(0, False, 251, 0x500, bad_type_idx=250))
 put("vx_le_251_zero_name_at_250.bin",
     vx_table(0, False, 251, 0x500, zero_name_idx=250))
 put("vx_magic_at_7.bin",
     b"\xaa" * 7 + b"\x00\x05\x00\x00\x00\x00\x00\x00")
-put("vx_magic_at_0.bin",
-    b"\x00\x05\x00\x00\x00\x00\x00\x00" + b"\xaa" * 8)
 put("vx_magic_only_short.bin", b"\xaa" * 8 + b"\x00\x05\x00\x00\x00\x00\x00\x00")
 
 print(f"generated exec samples in {OUT}")

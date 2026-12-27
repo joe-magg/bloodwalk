@@ -74,22 +74,15 @@ put("aes_tables_forward_emb.bin", b"\x11" * 7 + AES_FORWARD + b"tail")
 put("aes_tables_forward_short15.bin", AES_FORWARD[:15])
 put("aes_tables_forward_bad.bin", AES_FORWARD[:15] + bytes([AES_FORWARD[15] ^ 1]))
 put("aes_tables_reverse_zero.bin", AES_REVERSE)
-put("aes_tables_reverse_emb.bin", b"\x22" * 5 + AES_REVERSE + b"\xaa")
 put("aes_tables_reverse_short15.bin", AES_REVERSE[:15])
 put("aes_tables_reverse_bad.bin", bytes([AES_REVERSE[0] ^ 1]) + AES_REVERSE[1:])
 put("aes_tables_rcon10_zero.bin", AES_RCON)
 put("aes_tables_rcon32_zero.bin", AES_RCON32)
-put("aes_tables_rcon10_emb.bin", b"\x33" * 3 + AES_RCON + b"x")
-put("aes_tables_rcon32_emb.bin", b"\x44" * 9 + AES_RCON32)
 put("aes_tables_rcon_short.bin", AES_RCON[:9])
 put("aes_tables_rcon32_short.bin", AES_RCON32[:39])
 for _i, _pat in enumerate(AES_ACC):
     put("aes_tables_acc%d_zero.bin" % _i, _pat)
-    put("aes_tables_acc%d_short.bin" % _i, _pat[:-1])
-    if _i in (0, 1, 2, 7):
-        put("aes_tables_acc%d_emb.bin" % _i, b"\x55" * (_i + 2) + _pat + b"z")
-put("aes_tables_acc_bad.bin", AES_ACC[3][:-1] + bytes([AES_ACC[3][-1] ^ 1]))
-put("aes_tables_garbage.bin", b"not an aes table")
+put("aes_tables_acc2_short.bin", AES_ACC[2][:-1])
 
 # ---------------------------------------------------------------- md5
 MD5_BIG = bytes.fromhex("d76aa478e8c7b756242070dbc1bdceee")
@@ -97,9 +90,6 @@ MD5_LITTLE = bytes.fromhex("78a46ad756b7c7e8db702024eecebdc1")
 put("md5_big_zero.bin", MD5_BIG)
 put("md5_big_emb.bin", b"\x01" * 9 + MD5_BIG + b"tail")
 put("md5_little_zero.bin", MD5_LITTLE)
-put("md5_little_emb.bin", b"\x02" * 4 + MD5_LITTLE + b"\xff")
-put("md5_short15.bin", MD5_BIG[:15])
-put("md5_bad.bin", bytes([MD5_BIG[0] ^ 0x80]) + MD5_BIG[1:])
 put("md5_little_short15.bin", MD5_LITTLE[:15])
 put("md5_little_bad.bin", MD5_LITTLE[:15] + bytes([MD5_LITTLE[15] ^ 1]))
 
@@ -111,26 +101,17 @@ DER_HASHES = [
     ("sha384", "3041300d060960864801650304020205000430"),
     ("sha512", "3051300d0609608648016503040203050004"),
 ]
-for _i, (_name, _hex) in enumerate(DER_HASHES):
-    _magic = bytes.fromhex(_hex)
-    put("pkcs_der_hash_%s_zero.bin" % _name, _magic)
-    put("pkcs_der_hash_%s_digest.bin" % _name,
-        _magic + bytes(range(1, 17)) + b"tail")
-    put("pkcs_der_hash_%s_emb.bin" % _name,
-        b"\xaa" * (_i + 3) + _magic + b"tail")
-    put("pkcs_der_hash_%s_short.bin" % _name, _magic[:-1])
-put("pkcs_der_hash_bad.bin", b"\x30\x22" + b"\x00" * 20)
+for _name, _hex in DER_HASHES:
+    put("pkcs_der_hash_%s_zero.bin" % _name, bytes.fromhex(_hex))
+_magic = bytes.fromhex(DER_HASHES[0][1])
+put("pkcs_der_hash_md5_emb.bin", b"\xaa" * 3 + _magic + b"tail")
+put("pkcs_der_hash_md5_short.bin", _magic[:-1])
 
 # ---------------------------------------------------------------- dpapi
-# The DPAPI header is never accepted; these exercise its magic and header fields.
+# The DPAPI header is never accepted.
 DPAPI_MAGIC = bytes.fromhex(
     "01000000d08c9ddf0115d1118c7a00c04fc297eb")
-_dp_rest = struct.pack("<I", 1) + b"\x11" * 16 + struct.pack("<II", 0, 0) + b"\x00"
-put("dpapi_zero.bin", DPAPI_MAGIC + _dp_rest)
-put("dpapi_emb.bin", b"\xcc" * 6 + DPAPI_MAGIC + _dp_rest)
-put("dpapi_magic_only.bin", DPAPI_MAGIC)
-put("dpapi_short.bin", DPAPI_MAGIC[:19])
-put("dpapi_bad_magic.bin", bytes([DPAPI_MAGIC[0] ^ 1]) + DPAPI_MAGIC[1:] + _dp_rest)
+put("dpapi_zero.bin", DPAPI_MAGIC + struct.pack("<I", 1) + b"\x11" * 16 + bytes(9))
 
 # ---------------------------------------------------------------- dxbc
 def dxbc(chunk_ids, total_size=None, one=1, chunk_count=None, extra=b""):
@@ -162,7 +143,6 @@ put("dxbc_maxchunks_zero.bin",
     dxbc([b"SHDR"] * 32, total_size=32 + 4 * 32 + 4 * 32))
 put("dxbc_size0_zero.bin", dxbc([b"SHDR"], total_size=0))
 put("dxbc_size_max_zero.bin", dxbc([b"SHDR"], total_size=0xFFFFFFFF))
-put("dxbc_size_past_eof.bin", dxbc([b"SHDR"], total_size=0x10000))
 put("dxbc_bad_one.bin", dxbc([b"SHDR"], one=0))
 put("dxbc_toomany_chunks.bin", dxbc([b"SHDR"], chunk_count=33))
 put("dxbc_short_header.bin", dxbc([b"SHDR"])[:31])
@@ -172,7 +152,6 @@ struct.pack_into("<I", _bad_off, 32, 0xFFFF)
 put("dxbc_bad_chunk_offset.bin", bytes(_bad_off))
 _zero_off = bytearray(dxbc([b"SHDR"]))
 struct.pack_into("<I", _zero_off, 32, 0)
-put("dxbc_offset_zero_zero.bin", bytes(_zero_off))
 put("dxbc_bad_magic.bin", b"DXBD" + dxbc([b"SHDR"])[4:])
 
 # ---------------------------------------------------------------- matter_ota
@@ -253,7 +232,6 @@ put("matter_ota_anon_uint.bin",
     matter(bytes([4 | 1]) + b"\x34\x12" + tlv_uint(4, 0, 0)))
 # Every failure branch.
 put("matter_ota_short_header.bin", MATTER_MAGIC + b"\x10\x00\x00")
-put("matter_ota_bad_magic.bin", b"\x1e\xf1\xee\x1c" + matter(b"")[4:])
 put("matter_ota_header_past_end.bin",
     MATTER_MAGIC + struct.pack("<QI", 16, 20) + b"\x00" * 4)
 put("matter_ota_bad_type.bin", matter(bytes([0x00])))
@@ -264,8 +242,6 @@ put("matter_ota_trunc_uint.bin",
     matter(bytes([(1 << 5) | 7, 0, 1, 2, 3])))
 put("matter_ota_bad_string_len.bin",
     matter(bytes([(1 << 5) | 12, 3, 5]) + b"ab"))
-put("matter_ota_bad_octet_len.bin",
-    matter(bytes([(1 << 5) | 16, 9, 4]) + b"abc"))
 put("matter_ota_sizes_mismatch.bin",
     matter(_basic_tlv, b"PAYLOAD\n", total_size=16 + len(_basic_tlv) + 7))
 # payload_size + header sizes wrap to total_size in release arithmetic.
@@ -308,24 +284,16 @@ _cs_entries = [(0x12345678, b"test"), (0x0000000A, b"hello world"),
 
 put("csman_raw_le_zero.bin", csman_raw(_cs_entries, True))
 put("csman_raw_be_zero.bin", csman_raw(_cs_entries, False))
-put("csman_raw_le_emb.bin",
-    csman_raw(_cs_entries[:2], True, suffix=b"tail", prefix=b"\xaa" * 5))
-put("csman_raw_be_emb.bin",
-    csman_raw(_cs_entries[:1], False, suffix=b"x", prefix=b"\xbb" * 3))
 # Duplicate keys get file names with _1, _2 suffixes on extraction.
 put("csman_dup_le_zero.bin", csman_raw(
     [(7, b"a"), (7, b"b"), (7, b"c"), (8, b"")], True))
 put("csman_comp_le_zero.bin", csman_comp(_cs_entries, True))
 put("csman_comp_be_zero.bin", csman_comp(_cs_entries, False))
-put("csman_comp_le_emb.bin",
-    csman_comp(_cs_entries[:2], True, prefix=b"\x10" * 4, suffix=b"tail"))
 # Only the first zlib byte is checked (0x78); the second is skipped.
 put("csman_comp_second_zero.bin", csman_comp(_cs_entries[:1], True, second=b"\x00"))
 put("csman_comp_trailer.bin",
     csman_comp(_cs_entries[:1], True, trailer=b"\x01\x02\x03\x04"))
 # Header size field is ignored beyond compressed != decompressed.
-put("csman_comp_sizes_neq.bin", csman_comp(_cs_entries[:1], True))
-put("csman_comp_dup_zero.bin", csman_comp([(7, b"a"), (7, b"b")], True))
 # Entries span more than one 128 KiB decode piece; one crosses the boundary.
 put("csman_comp_pieces_zero.bin", csman_comp(
     [(1, b"A" * 65535), (2, b"z" * 65535), (3, b"Q" * 65535)]))

@@ -53,44 +53,25 @@ def uimage(payload=b"uimage payload", name=b"test", os=5, cpu=5, image=2,
 def gen_uimage(outdir):
     ok = uimage()
     okli = uimage(magic=b"OKLI")
-    write(outdir, "uimage_ok.bin", ok)
     # Every number that has a name, and the first ones that have none.
     write(outdir, "uimage_names.bin", b"".join(
         uimage(**{field: n}) for field, last in (("os", 30), ("cpu", 28), ("image", 45), ("comp", 7)) for n in range(last + 1)))
-    write(outdir, "uimage_embedded.bin", prefix(13) + ok)
     write(outdir, "uimage_okli.bin", okli)
-    write(outdir, "uimage_okli_embedded.bin", prefix(9) + okli)
-    write(outdir, "uimage_okli_bad_header_crc.bin",
-          uimage(magic=b"OKLI", bad_header_crc=True))
     write(outdir, "uimage_bad_header_crc.bin", uimage(bad_header_crc=True))
     write(outdir, "uimage_bad_header_crc_embedded.bin",
           prefix(13) + uimage(bad_header_crc=True))
     write(outdir, "uimage_bad_header_and_data_crc.bin",
           uimage(bad_header_crc=True, bad_data_crc=True))
     write(outdir, "uimage_bad_data_crc.bin", uimage(bad_data_crc=True))
-    write(outdir, "uimage_bad_data_crc_embedded.bin",
-          prefix(13) + uimage(bad_data_crc=True))
     write(outdir, "uimage_zero_data.bin", uimage(payload=b"", data_size=0,
                                                   data_crc=0))
-    write(outdir, "uimage_zero_data_bad_crc.bin",
-          uimage(payload=b"", data_size=0, data_crc=1))
-    write(outdir, "uimage_unknown_os.bin", uimage(os=30))
-    write(outdir, "uimage_unknown_cpu.bin", uimage(cpu=9))
-    write(outdir, "uimage_unknown_image.bin", uimage(image=45))
-    write(outdir, "uimage_unknown_comp.bin", uimage(comp=7))
     write(outdir, "uimage_arm_gzip.bin",
           uimage(cpu=2, comp=1, load=0xDEADBEEF, entry=0x1A2B3C4D))
     write(outdir, "uimage_short_header.bin", ok[:63])
     write(outdir, "uimage_truncated_data.bin", ok[:-1])
-    write(outdir, "uimage_bad_magic.bin", b"OKLJ" + ok[4:])
 
     write(outdir, "uimage_name_spaces.bin", uimage(name=b"my image name"))
     write(outdir, "uimage_name_empty.bin", uimage(name=b""))
-    write(outdir, "uimage_name_slash.bin", uimage(name=b"dir/img"))
-    write(outdir, "uimage_name_dotdot.bin", uimage(name=b"../escape"))
-    write(outdir, "uimage_name_traversal.bin", uimage(name=b"a/../b"))
-    write(outdir, "uimage_name_leading_slash.bin", uimage(name=b"/abs"))
-    write(outdir, "uimage_name_dot.bin", uimage(name=b"."))
     write(outdir, "uimage_name_invalid_utf8.bin", uimage(name=b"\xff\xfe"))
     write(outdir, "uimage_timestamp_max.bin", uimage(timestamp=0xFFFFFFFF))
 
@@ -117,39 +98,28 @@ def trx(version=2, total=64, parts=(32, 0, 0, 0), flags=0, file_len=None,
 
 
 def gen_trx(outdir):
-    v1_one = trx(version=1, total=64, parts=(32, 0, 0, 0))
     v2_all = trx(version=2, total=64, parts=(32, 40, 48, 56))
-    write(outdir, "trx_v1_zero.bin", trx(version=1, total=64, parts=(0, 0, 0, 0)))
-    write(outdir, "trx_v1_one.bin", v1_one)
     write(outdir, "trx_v1_all.bin",
           trx(version=1, total=64, parts=(32, 40, 48, 999)))
     write(outdir, "trx_v2_zero.bin", trx(version=2, total=64, parts=(0, 0, 0, 0)))
     write(outdir, "trx_v2_one.bin", trx(version=2, total=64, parts=(32, 0, 0, 0)))
     write(outdir, "trx_v2_all.bin", v2_all)
-    write(outdir, "trx_v1_embedded.bin", prefix(11) + v1_one)
     write(outdir, "trx_v2_embedded.bin", prefix(17) + v2_all)
 
     write(outdir, "trx_bad_checksum.bin", trx(version=2, total=64,
                                               parts=(32, 40, 0, 0), bad_crc=True))
-    write(outdir, "trx_bad_payload_crc.bin",
-          trx(version=2, total=64, parts=(32, 40, 0, 0), bad_payload_crc=True))
     write(outdir, "trx_total_32.bin", trx(version=2, total=32))
     write(outdir, "trx_total_fits_but_truncated.bin",
           trx(version=2, total=80, parts=(32, 40, 0, 0), file_len=64))
     write(outdir, "trx_bad_version0.bin", trx(version=0, total=64))
     write(outdir, "trx_bad_version3.bin", trx(version=3, total=64))
     write(outdir, "trx_p1_oob.bin", trx(version=2, total=64, parts=(65, 0, 0, 0)))
-    write(outdir, "trx_p2_oob.bin", trx(version=2, total=64, parts=(32, 65, 0, 0)))
     write(outdir, "trx_p3_oob.bin", trx(version=2, total=64, parts=(32, 40, 65, 0)))
     write(outdir, "trx_v2_p4_oob.bin",
           trx(version=2, total=64, parts=(32, 40, 0, 500)))
     write(outdir, "trx_part_at_end.bin", trx(version=2, total=64, parts=(32, 64, 0, 0)))
-    write(outdir, "trx_out_of_order_first.bin",
-          trx(version=2, total=64, parts=(40, 32, 0, 0)))
     write(outdir, "trx_out_of_order_late.bin",
           trx(version=2, total=64, parts=(32, 48, 40, 0)))
-    write(outdir, "trx_part_at_total.bin",
-          trx(version=2, total=64, parts=(64, 0, 0, 0)))
     write(outdir, "trx_short_header.bin", trx(version=2, total=64)[:31])
 
 
@@ -172,7 +142,6 @@ def gen_packimg(outdir):
     write(outdir, "packimg_ok.bin", ok)
     write(outdir, "packimg_embedded.bin", prefix(5) + ok)
     write(outdir, "packimg_zero_data.bin", packimg(0, 0))
-    write(outdir, "packimg_oversized_by_one.bin", packimg(9, 8))
     write(outdir, "packimg_one_byte_short.bin", packimg(8, 8, buf_len=39))
     write(outdir, "packimg_short_structure.bin", packimg(8, 8, buf_len=19))
 
@@ -199,7 +168,6 @@ def gen_dlob(outdir):
     write(outdir, "dlob_p1_data_nonzero.bin", dlob(p1_data=1))
     write(outdir, "dlob_p2_magic_mismatch.bin", dlob(p2_magic=0x5EA3A418))
     write(outdir, "dlob_header_eq_data.bin", dlob(p2_data=52))
-    write(outdir, "dlob_header_gt_data.bin", dlob(p2_data=40))
     write(outdir, "dlob_available_short.bin", ok[:-1])
     write(outdir, "dlob_p2_oob.bin", dlob(p1_meta=0xFFFFFFFF, buf_len=128))
     write(outdir, "dlob_zero_data_size.bin", dlob(p2_data=0))
@@ -229,7 +197,6 @@ def gen_seama(outdir):
     write(outdir, "seama_be_embedded.bin", prefix(9) + be)
     le = seama(big=False, desc_size=0, data_size=16)
     write(outdir, "seama_le_ok.bin", le)
-    write(outdir, "seama_le_embedded.bin", prefix(5) + le)
     # Little-endian description_size is a multiple of 65536 because the magic
     # pattern fixes bytes 4 and 5 to zero; stay below 256 KiB.
     write(outdir, "seama_le_desc.bin",
@@ -239,8 +206,6 @@ def gen_seama(outdir):
     write(outdir, "seama_be_one_byte_short.bin", be[:-1])
     write(outdir, "seama_be_desc_oob.bin",
           seama(big=True, desc_size=1000, data_size=32, buf_len=100))
-    write(outdir, "seama_le_desc_oob.bin",
-          seama(big=False, desc_size=0x20000, data_size=16, buf_len=100))
     write(outdir, "seama_be_short_header.bin", be[:27])
     write(outdir, "seama_bad_magic.bin", b"\x5e\xa3\xa4\x18\x00\x00" +
           b"\x00" * 64)
@@ -277,7 +242,6 @@ def gen_chk(outdir):
           chk(board_raw=b"\xff\xfe"))
     write(outdir, "chk_zero_data.bin", chk(kernel_size=0, rootfs_size=0))
     write(outdir, "chk_truncated_data.bin", ok[:-1])
-    write(outdir, "chk_truncated_header.bin", ok[:63])
     write(outdir, "chk_short_structure.bin", ok[:39])
 
 

@@ -34,6 +34,7 @@ itself and every program it runs. Run anything else on such files as
 | `*_tests.blood` | unit tests of shared code |
 | `t`, `harness.py`, `limits.py` | the comparison with Binwalk |
 | `formats.toml` | which samples belong to which format |
+| `good_tests.txt` | tests that caught a mistake, and which: never remove these |
 | `samples/` | scripts that generate samples |
 | `cli_cases.py` | command lines, output and logs |
 | `cost.py`, `costs.json` | limits on instructions and memory |

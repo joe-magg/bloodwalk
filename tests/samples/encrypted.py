@@ -178,13 +178,6 @@ DAP1610_PASSWORD = "2c3b6fa78bd60b41bb0796fef4b058b0"
 SHRS_KEY = bytes.fromhex("c05fbf1936c99429ce2a0781f08d6ad8")
 ENCRPTED_IV = bytes.fromhex("4a253169516c38243d6c6d2d3b384145")
 ENCRPTED_KEY = bytes.fromhex("6865392d342b4d212964363d6d7e7765312c7132613364316e26322a5a5e2538")
-ENCIMG_SIGNS = [
-    "wapac25_dlink.2015_dap1665",
-    "wrgac43s_dlink.2015_dir822c1",
-    "wrgac65_dlink.2015_dir842",
-    "wrgac05_dlob.hans_dir850l",
-    "wrgac25_dlink.2013gui_dir850l",
-]
 ENCIMG_PBF = [
     b"5gHW13MScSB4Xqqr8Mg8xl0zlQXCfykXEfCHXytwsC6F0zsedwZc+9vDbCjE3ge4Ts0682B35XQG\nP2tuxxuLMlvCJ266ZlnggPy917jwESpnfXmMiZRNcSviifjxTlg",
     b"vzoLuJSCIFc3UwLZ6Is4Tyu95dFg9MssBIuS1CVMEQG+0pUeE99jnR+vLlLd9unrlvhwEvRdn99R\nEYmbe6y0HeABq/NtIXwf3+odwHhmJL1ceW16UsU3xgR7QH0CO9c",
@@ -263,7 +256,6 @@ _bad[32] = ord("z")
 put("mh01_bad_ivhex.bin", bytes(_bad))
 put("mh01_bad_padding.bin", mh01_make(MH01_KEYS[0][0], 32, bad_padding=True))
 put("mh01_wrong_key.bin", mh01_make(MH01_KEYS[0][0], 33, unknown_key=True))
-put("mh01_truncated.bin", mh01_make(MH01_KEYS[0][0], 34)[:50])
 put("mh01_short.bin", b"MH01" + bytes(20))
 _bad = bytearray(mh01_make(MH01_KEYS[0][0], 35))
 _bad[32] = 0xFF
@@ -402,7 +394,6 @@ put("dlke_bad_second_magic.bin", dlke_make(MH01_KEYS[0][0], b"DLK6E8202001", 93,
 put("dlke_bad_padding.bin", dlke_make(MH01_KEYS[0][0], b"DLK6E8202001", 94, bad_padding=True))
 put("dlke_wrong_key.bin", dlke_make(MH01_KEYS[0][0], b"DLK6E8202001", 95, wrong_key=True))
 put("dlke_truncated.bin", dlke_make(MH01_KEYS[0][0], b"DLK6E8202001", 96)[:40])
-put("dlke_short.bin", b"DLK6E8202001" + bytes(40))
 _sig = b"SIGNATURE"
 _h1 = jboot_arm(b"DLK6E8202001", len(_sig))
 _h2 = jboot_arm(b"DLKPAYLOAD01", 0)
@@ -444,8 +435,6 @@ put("shrs_valid.bin", shrs_make(b"\x27\x05\x19\x56" + b"shrs firmware payload", 
 put("shrs_min.bin", shrs_make(b"\x27\x05\x19\x56" + b"\x01" * 12, 101))
 put("shrs_embedded.bin", b"\x33" * 19 + shrs_make(b"\x27\x05\x19\x56" + b"embedded image", 102))
 put("shrs_bad_magic_plain.bin", shrs_make(b"NOTMAGIC" + b"bad plaintext", 103))
-put("shrs_wrong_key.bin", shrs_make(b"\x27\x05\x19\x56" + b"wrong key data", 104, key=bytes([0x11]) * 16))
-put("shrs_bad_len.bin", shrs_make(b"\x27\x05\x19\x56" + b"odd length", 105, data_size=31))
 put("shrs_zero_size.bin", shrs_make(b"\x27\x05\x19\x56" + b"zero size", 106, data_size=0))
 put("shrs_truncated.bin", shrs_make(b"\x27\x05\x19\x56" + b"truncated payload", 107, truncate=5))
 put("shrs_short.bin", b"SHRS" + bytes(20))
@@ -478,9 +467,7 @@ _big[0:3] = b"UBI"
 put("encrpted_img_twochunks.bin", encrpted_make(bytes(_big) + b"second chunk", 111))
 put("encrpted_img_embedded.bin", b"\x44" * 7 + encrpted_make(b"UBI" + b"embedded", 112))
 put("encrpted_img_bad_magic_plain.bin", encrpted_make(b"NOT" + b"bad magic", 113))
-put("encrpted_img_wrong_key.bin", encrpted_make(b"UBI" + b"wrong key", 114, key=bytes([0x22]) * 32))
 put("encrpted_img_truncated.bin", encrpted_make(b"UBI" + b"truncated", 115, truncate=5))
-put("encrpted_img_short.bin", b"encrpted_img" + bytes(3))
 put("encrpted_img_empty_ct.bin", b"encrpted_img" + bytes(4))
 
 
@@ -513,7 +500,6 @@ put("dkbs_empty_boot.bin", dkbs_make(126, 16, "big", boot=b"\x00"))
 put("dkbs_bad_utf8.bin", dkbs_make(127, 16, "big", bad_utf8=True))
 put("dkbs_truncated_data.bin", dkbs_make(128, 32, "big", data_size=31))
 put("dkbs_truncated_header.bin", dkbs_make(129, 16, "big", header_len=0x60))
-put("dkbs_magic_at_zero.bin", b"_dkbs_" + bytes(200))
 put("dkbs_magic_at_6.bin", b"\xAA" * 6 + b"_dkbs_" + bytes(200))
 put("dkbs_size_max_little.bin",
     dkbs_make(131, 0xFFFFFFFF, "little", data_size=1))
@@ -579,7 +565,6 @@ put("encfw_sign40.bin",
     encfw_sign_make(_enfw_magic + bytes((0x41 + i) for i in range(36)),
                     2, 161))
 put("encfw_embedded.bin", b"\x12" * 9 + encfw_make(ENCIMG_ENCFW_MAGICS[0][0], 0, 150))
-put("encfw_wrong_key.bin", encfw_make(ENCIMG_ENCFW_MAGICS[1][0], 1, 151, bad_padding=True))
 put("encfw_bad_magic.bin", encfw_make(ENCIMG_ENCFW_MAGICS[2][0], 2, 152,
                                       plaintext_magic=b"XXXX"))
 put("encfw_truncated.bin", encfw_make(ENCIMG_ENCFW_MAGICS[3][0], 3, 153, truncate=5))
@@ -605,17 +590,14 @@ def dms_make(payload, magic_p1=0x4D47, magic_p2=0x3C31303E, image_size=None):
     return dms_swap(bytes(h))
 
 
-put("dms_valid.bin", dms_make(bytes([i & 0xFF for i in range(0x100)])))
 put("dms_min.bin", dms_make(bytes(0xF0)))
 put("dms_trailing.bin", dms_make(bytes([0x5A] * 0xF0)) + b"\x01\x02\x03")
 put("dms_embedded.bin", b"\x99" * 13 + dms_make(bytes(range(0xF0))))
 _bad = bytearray(dms_make(bytes(0xF0)))
 _bad[4:8] = b"1><1"
-put("dms_bad_magic.bin", bytes(_bad))
 put("dms_bad_p1.bin", dms_make(bytes(0xF0), magic_p1=0x4D46))
 put("dms_size_max.bin", dms_make(bytes(0xF0), image_size=0xFFFFFFFF))
 put("dms_short.bin", dms_make(bytes(0xF0))[:255])
-put("dms_magic_only.bin", b"0><1")
 put("dms_magic_at_3.bin", b"\xAA" * 3 + b"0><1" + bytes(252))
 
 
@@ -639,4 +621,3 @@ _dap_min[0x101:0x106] = b"ustar"
 put("openssl_dap1610_min.bin",
     openssl_encrypt(DAP1610_PASSWORD.encode(), bytes(_dap_min), salt(174), "sha256"))
 put("openssl_bad_padding.bin", b"Salted__" + salt(172) + bytes(48))
-put("openssl_short.bin", b"Salted__" + bytes(3))

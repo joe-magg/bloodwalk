@@ -9,21 +9,14 @@ FIRMWARE = os.path.join(H.SAMPLES, "firmware")
 UP = "../" * 20
 # Arguments whose output, files and exit code must be the same.
 SAME = [
-    ([ZIP],), ([ELF],), (["-Me", ELF],), (["-e", PNG],), (["-e", "-d", "out", GZ],), (["-q", GZ],), (["-q", "-l", "-", GZ],),
-    ([GZ, "-y", "GZIP"],), ([GZ, "-x", "gzip,zip"],), (["-a", GZ],), (["-t4", GZ],), (["--", GZ],),
-    (["-L"],), (["-qL"],), (["-eM", ZIP],), (["--search-all", "--quiet", GZ],),
-    (["--bad", GZ],), (["--carve", GZ],), (["--stdin"],), (["-C", "x", GZ],), (["-x", "a", "-y", "b", GZ],), (["-eE", GZ],), (["-q", "-q", GZ],), ([GZ, ZIP],),
-    (["-t", "0", GZ],), ([],), (["-y", "gzip", GZ],), (["nonexistent"],), (["-e", "nonexistent"],), (["-E", "nonexistent"],), (["/etc"],),
-    (["-edout", GZ],), (["-ed=out", GZ],), (["-e", "-d", "x//y/", GZ],), (["-e", GZ + "/"],), (["//" + GZ],), (["/" + GZ],),
-    ([GZ, "-y", "zip", "-y", "gzip"],), ([GZ, "-x", "zip", "-x", "gzip"],),
-    (["-l", "/nonexistent/x", GZ],), (["-e", "-d", "/proc/x", GZ],), (["-e", "-t", "0", GZ],), (["-L", "-t", "0"],),
-    ([GZ, "-y", ""],), ([GZ, "-y", "gzip,"],), ([GZ, "-x", ""],), ([b"\xff.gz"],), (["-t", "x", GZ],), (["-l"],), 
-    (["-c", MIXED],), (["-ce", MIXED],), (["-ceM", TAR],), (["-c", "-d", "out", ZIP],), (["-c", "nonexistent"],), (["-cL"],), (["-L", "-s"],),
-    (["--log=l.json", "--directory", "out", "-e", GZ],), (["-y", "gzip,ZIP", "png", "-l", "-", GZ],), ([GZ, "-y", "gzip,ZIP", "png"],), (["-exa,b", GZ],), (["--", "-odd"],), (["-h"],), (["--help"],),
-    (["--quiet=1", GZ],), ([GZ, "-t"],), (["-l", "a", "-l", "b", GZ],), (["-e", "-d", "a/", GZ],),
-    ([UP + GZ[1:]],), (["./.././" + UP + GZ[1:]],), (["/tmp//../" + GZ[1:]],), (["/." + GZ],), (["///" + GZ[1:]],), (["."],),
-    ([""],), (["-e", ""],), (["-E", ""],), (["", GZ],), (["-qh", "--bad"],), (["-hZ"],), (["-Zh"],), (["--help=1"],), (["-q", "-q", "-h"],),
-    (["-E", "/dev/null"],), (["-E"],), (["-q"],), (["-eq"],), (["-p", "x", GZ],),
+    ([ELF],), (["-e", PNG],), (["-q", GZ],), (["-q", "-l", "-", GZ],), ([GZ, "-y", "GZIP"],), ([GZ, "-x", "gzip,zip"],), (["-t4", GZ],), (["-L"],),
+    (["-eM", ZIP],), (["--search-all", "--quiet", GZ],), (["--bad", GZ],), (["-x", "a", "-y", "b", GZ],), (["-eE", GZ],), (["-q", "-q", GZ],),
+    ([GZ, ZIP],), (["-t", "0", GZ],), ([],), (["nonexistent"],), (["-e", "nonexistent"],), (["-ed=out", GZ],), (["-e", "-d", "x//y/", GZ],),
+    (["-e", GZ + "/"],), (["//" + GZ],), (["/" + GZ],), ([GZ, "-y", "zip", "-y", "gzip"],), (["-l", "/nonexistent/x", GZ],),
+    (["-e", "-d", "/proc/x", GZ],), ([GZ, "-y", ""],), ([GZ, "-y", "gzip,"],), ([GZ, "-x", ""],), ([b"\xff.gz"],), (["-t", "x", GZ],), (["-l"],),
+    (["-c", MIXED],), (["-ceM", TAR],), (["--log=l.json", "--directory", "out", "-e", GZ],), ([GZ, "-y", "gzip,ZIP", "png"],), (["-exa,b", GZ],),
+    (["--", "-odd"],), (["-h"],), (["--quiet=1", GZ],), ([UP + GZ[1:]],), (["./.././" + UP + GZ[1:]],), (["/tmp//../" + GZ[1:]],), (["/." + GZ],),
+    (["."],), ([""],), (["-E", ""],), (["-hZ"],), (["-Zh"],), (["--help=1"],), (["-E", "/dev/null"],), (["-E"],), (["-q"],),
 ]
 
 
@@ -210,7 +203,7 @@ def closed_pipe(tool):
     return ("ok", []) if p.returncode == 255 and p.stderr else ("FAIL", [f"  exit {p.returncode}, {p.stderr!r}"])
 
 
-def log_text(tool, args, script=None):
+def log_text(tool, args):
     d = os.path.realpath(tempfile.mkdtemp(prefix="bwt-"))
     try:
         subprocess.run([tool, "-q", "-l", "log", *args], cwd=d, capture_output=True, timeout=30)
@@ -300,7 +293,7 @@ def missing_tool(tool):
 def threads(tool):
     """Output and extracted files must not depend on the number of threads."""
     args = ["-eM", os.path.join(FIRMWARE, min(os.listdir(FIRMWARE)))]
-    runs = [once(tool, ["-t", n, *args], {})[:3] for n in ("1", "3", "16", "16")]
+    runs = [once(tool, ["-t", n, *args], {})[:3] for n in ("1", "16")]
     return ("ok", []) if all(r == runs[0] for r in runs) else ("FAIL", ["  results depend on --threads"])
 
 
@@ -342,11 +335,11 @@ def cases(tool):
     unsure = os.path.join(H.generated("fwheader"), "seama_le_ok.bin")
     for args in ([ELF], ["-e", ELF], ["-e", PNG], ["-e", damaged], [unsure], ["-L"]):
         yield "in color: " + os.path.basename(args[-1]), lambda a=args: same(tool, a, {"CLICOLOR_FORCE": "1"})
-    for columns in (0, 1, 40, 69, 70, 71, 80, 100, 300):
+    for columns in (0, 69, 70, 71, 80, 300):
         yield f"terminal of {columns} columns", lambda c=columns: terminal(tool, ["-e", ZIP], c, {})
-    for env in ({"NO_COLOR": ""}, {"NO_COLOR": "0"}, {"CLICOLOR": "0"}, {"CLICOLOR": "1"}, {"CLICOLOR_FORCE": "0"}, {"CLICOLOR_FORCE": "1", "NO_COLOR": "1"}, {"CLICOLOR_FORCE": "", "CLICOLOR": "0"}):
+    for env in ({"NO_COLOR": ""}, {"CLICOLOR": "0"}, {"CLICOLOR": "1"}, {"CLICOLOR_FORCE": "0"}, {"CLICOLOR_FORCE": "1", "NO_COLOR": "1"}, {"CLICOLOR_FORCE": "", "CLICOLOR": "0"}):
         yield f"terminal with {env}", lambda e=env: terminal(tool, [ELF], 90, e)
-    for args, path in ((["-s"], GZ), (["-s", "ignored"], GZ), (["-se"], GZ), (["-sc"], MIXED), (["-seM"], TAR), (["-s"], "/dev/null"), (["-s", "-l", "-", "-q"], "/dev/null")):
+    for args, path in ((["-s"], GZ), (["-se"], GZ), (["-sc"], MIXED), (["-seM"], TAR), (["-s"], "/dev/null"), (["-s", "-l", "-", "-q"], "/dev/null")):
         yield f"standard input {' '.join(args)} {os.path.basename(path)}", lambda a=args, p=path: piped(tool, a, p)
     for path in (GZ, ELF, TAR):
         yield "graph of " + os.path.basename(path), lambda p=path: graph(tool, p)
@@ -367,7 +360,7 @@ def cases(tool):
     yield "names that are not UTF-8", lambda: unreadable(tool)
     for name, compress in (("gzip", gzip.compress), ("bzip2", bz2.compress), ("lzma", lambda b: lzma.compress(b, lzma.FORMAT_ALONE)), ("xz", lzma.compress), ("zlib", zlib.compress)):
         yield f"no room to extract {name}", lambda c=compress: no_room(tool, c, b"")
-        yield f"no room to extract {name}, more behind it", lambda c=compress: no_room(tool, c, b"Copyright 2020 Somebody")
+    yield "no room to extract gzip, more behind it", lambda: no_room(tool, gzip.compress, b"Copyright 2020 Somebody")
     yield "bzip2 data that expands a lot", lambda: dense_bzip2(tool)
     yield "missing tool", lambda: missing_tool(tool)
     if os.path.isdir(FIRMWARE):

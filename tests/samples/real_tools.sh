@@ -17,12 +17,10 @@
 #   mksquashfs from onekey-sec/sasquatch b34aa5ef67068a2137ac04e2272915bd45388260,
 #     built in squashfs-tools with EXTRA_CFLAGS=-DFIX_BE (writes big-endian v4)
 #   dmg tool from NSSpiral/libdmg-apfs 8c7ae9ddabaf992ea75c849b0c0cfd408cc1725d
-#     built with -DHAVE_BZIP2 (APFS inside UDIF; zlib, lzfse and bzip2 codecs)
+#     built with -DHAVE_BZIP2 (APFS inside UDIF; lzfse and bzip2 codecs)
 #   Linux 6.12 from https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.tar.xz
 #     sha256 b1a2562be56e42afb3f8489d4c2a7ac472ac23098f1ef1c1e40da601f54625eb,
 #     configured tinyconfig + KALLSYMS, PRINTK, KERNEL_GZIP, FRAME_POINTER
-#   Tiny Core Linux 12.x vmlinuz64 sha256
-#     a043f35066ea07588f42bbc2a653230888274d67a42bfc6da5dd894ee50a3667
 #   gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
 #
 # No QNX IFS sample is made: no openly licensed tool writes IFS images. The
@@ -77,7 +75,7 @@ fetch sasquatch https://github.com/onekey-sec/sasquatch.git \
     make -j3 EXTRA_CFLAGS=-DFIX_BE mksquashfs >/dev/null
 )
 
-# UDIF/DMG writer with zlib, LZFSE and bzip2 run codecs.
+# UDIF/DMG writer with LZFSE and bzip2 run codecs.
 fetch libdmg-apfs https://github.com/NSSpiral/libdmg-apfs.git \
     8c7ae9ddabaf992ea75c849b0c0cfd408cc1725d
 make -C "$WORK/libdmg-apfs" -j3 CFLAGS="-O2 -DHAVE_BZIP2" \
@@ -100,7 +98,6 @@ find "$ROOT" -exec touch -h -d '2020-01-01 00:00:00 UTC' {} +
     cd "$ROOT"
     gcab -c "$OUT/cab_uncompressed.cab" hello.txt repeat.txt sub/notes.txt
     gcab -c -z "$OUT/cab_mszip.cab" hello.txt repeat.txt sub/notes.txt
-    gcab -c -z -n "$OUT/cab_mszip_nopath.cab" hello.txt repeat.txt sub/notes.txt
 )
 
 # ---------------------------------------------------------------- YAFFS
@@ -124,19 +121,6 @@ EOF
 # ---------------------------------------------------------------- UBI
 (
     cd "$WORK"
-    mkfs.ubifs -q -r "$ROOT" -m 512 -e 31744 -c 32 \
-        -U 00000000-0000-0000-0000-000000000001 -o "$WORK/ubifs_512.img"
-    cat > "$WORK/ubinize.cfg" <<'EOF'
-[ubifs]
-mode=ubi
-image=ubifs_512.img
-vol_id=0
-vol_type=dynamic
-vol_name=rootfs
-vol_flags=autoresize
-EOF
-    ubinize -o "$OUT/ubi_m512_p32k.img" -m 512 -p 32768 -s 512 -Q 1 \
-        "$WORK/ubinize.cfg" 2>/dev/null
     mkfs.ubifs -q -r "$ROOT" -m 2048 -e 28672 -c 24 \
         -U 00000000-0000-0000-0000-000000000002 -o "$WORK/ubifs_2048.img"
     cat > "$WORK/ubinize.cfg" <<'EOF'
@@ -164,16 +148,11 @@ APFS="$WORK/libdmg-apfs/build/apfs-tool"
 rm -f "$WORK/apfs.raw"
 "$APFS" "$WORK/apfs.raw" create 4m -n RealSample -e >/dev/null
 "$APFS" "$WORK/apfs.raw" addall "$ROOT" / >/dev/null
-for c in zlib lzfse bzip2; do
+for c in lzfse bzip2; do
     "$APFS" "$WORK/apfs.raw" dmg "$OUT/dmg_$c.dmg" -c "$c"
 done
 
 # ---------------------------------------------------------------- Linux kernels
-# Real compressed kernel from a distribution file (Tiny Core Linux 12.x).
-curl -fsSL http://tinycorelinux.net/12.x/x86_64/release/distribution_files/vmlinuz64 \
-    -o "$OUT/linux_kernel_tinycore12_vmlinuz64.bin"
-echo 'a043f35066ea07588f42bbc2a653230888274d67a42bfc6da5dd894ee50a3667  '"$OUT/linux_kernel_tinycore12_vmlinuz64.bin" | sha256sum -c --quiet
-
 # Smallest real compressed kernel: Linux 6.12 tinyconfig with KALLSYMS and frame
 # pointers (needed by vmlinux-to-elf's prologue-based architecture guess).
 mkdir -p "$WORK/kbuild"

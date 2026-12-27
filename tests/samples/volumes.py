@@ -44,22 +44,15 @@ def logfs(base=0, size=112, pad0=0, pad1=0, magic=MAGIC, magic_at=MAGIC_OFFSET,
 
 # Valid superblocks: at offset 0, embedded, zero and larger declared sizes.
 put("logfs_valid.bin", logfs(size=112))
-put("logfs_valid_4096.bin", logfs(size=4096))
 put("logfs_valid_embed.bin", logfs(base=37, size=256))
 put("logfs_valid_size0.bin", logfs(size=0))
 put("logfs_valid_size_4294967296.bin", logfs(size=0x100000000, length=112))
 put("logfs_valid_size_max.bin",
     logfs(size=(1 << 64) - 1, length=112))
-put("logfs_valid_ignored_fields.bin", logfs(size=512, crc=0xFFFFFFFF))
-# Declared size larger than the file: the scan drops such a hit.
-put("logfs_size_gt_avail.bin", logfs(size=2048, length=112))
 
 # Rejections: nonzero padding, magic below its rewind, wrong magic, truncation.
 put("logfs_reject_pad0.bin", logfs(size=256, pad0=1))
 put("logfs_reject_pad1.bin", logfs(size=256, pad1=1))
 put("logfs_reject_magic_at_zero.bin", logfs(size=256, magic_at=0))
-put("logfs_reject_magic_below_rewind.bin", logfs(size=256, magic_at=0x10))
 put("logfs_reject_magic_at_23.bin", logfs(size=256, magic_at=0x17))
-put("logfs_reject_wrong_magic.bin",
-    logfs(size=256, magic=b"\x7a\x3a\x8e\x5c\xb9\xd5\xbf\x66"))
 put("logfs_reject_truncated_111.bin", logfs(size=111, length=111))

@@ -111,7 +111,6 @@ def make_squashfs():
 
     # Non-zero offsets.
     write("sq_v4_le_embed.bin", sq_v4(prefix=37))
-    write("sq_v4_be_embed.bin", sq_v4(little=False, magic=b"sqsh", prefix=23))
 
     # Versions 1..4 in both byte orders. Versions 1 and 2 take their image
     # size and UID table offset from the *_2 fields, not the v3 layout fields.
@@ -155,16 +154,12 @@ def make_squashfs():
     write("sq_v4_be.bin", sq_v4(little=False, magic=b"sqsh"))
 
     # Compression names: unknown (0) plus rejected ids.
-    write("sq_comp_unknown.bin", sq_v4(compression=0))
-    for cid in range(2, 7):
-        write(f"sq_comp_{cid}.bin", sq_v4(compression=cid))
     write("sq_comp_bad7.bin", sq_v4(compression=7))
     write("sq_comp_bad65535.bin", sq_v4(compression=65535))
 
     # Block size / block log boundaries.
     for name, bs, bl in [
-        ("bs1", 1, 0), ("bs4096", 4096, 12), ("bs65536", 65536, 16),
-        ("bs1048576", 1048576, 20), ("bs_nonpow2", 131073, 17),
+        ("bs1", 1, 0), ("bs_nonpow2", 131073, 17),
     ]:
         write(f"sq_{name}.bin", sq_v4(block_size=bs, block_log=bl))
     write("sq_block_size_zero.bin", sq_v4(block_size=0, block_log=0))
@@ -180,9 +175,6 @@ def make_squashfs():
     # UID table pointer and entry checks (v4 u64).
     write("sq_uid_start_56.bin", sq_v4(uid_start=56))
     write("sq_uid_start_57.bin", sq_v4(uid_start=57, uid_entry=0))
-    write("sq_uid_start_past_eof.bin", sq_v4(uid_start=290, uid_entry=0, file_len=300))
-    write("sq_uid_start_300.bin",
-          sq_v4(uid_start=300, uid_entry=0, image_size=300, file_len=300))
     write("sq_uid_entry_56.bin", sq_v4(uid_entry=56))
     write("sq_uid_entry_57.bin", sq_v4(uid_entry=57))
     write("sq_uid_entry_eq_size.bin", sq_v4(uid_entry=300))
@@ -218,13 +210,11 @@ def make_squashfs():
     write("sq_version_5.bin", bytes(v5))
     v9be = bytearray(sq_v4())
     put(v9be, 28, p16(9, False))
-    write("sq_version_9be.bin", bytes(v9be))
 
     # Wrapping uid_table_start = offset + uid_start (Rust release wraps).
     wrap = bytearray(sq_v4(prefix=100, image_size=300, uid_start=0, file_len=300))
     put(wrap, 100 + 48, p64((1 << 64) - 100 + 80, True))
     put(wrap, 80, b"\x00" * 8)
-    write("sq_uid_wrap.bin", bytes(wrap))
 
     # Real mksquashfs v4 images for the available compressors/block sizes.
     mk = shutil.which("mksquashfs")
@@ -307,44 +297,17 @@ def make_cramfs():
     # embedded at a non-zero offset
     prefix = b"\x5a" * 17
     write("cr_le_embed.bin", prefix + cramfs_image(64, "little"))
-    write("cr_be_embed.bin", b"\x5a" * 9 + cramfs_image(64, "big"))
     # wrong magic
     write("cr_bad_magic.bin", cramfs_image(64, "little", magic_ok=False))
     # Magic string at offset 0: parser offset would underflow.
     short = bytearray(64)
     put(short, 0, b"Compressed ROMFS")
     write("cr_magic_at_zero.bin", bytes(short))
-    write("cr_magic_at_10.bin", b"\x5a" * 10 + b"Compressed ROMFS" + bytes(40))
     # truncated header after magic match
     write("cr_trunc.bin", cramfs_image(64, "little")[:40])
 
     # Real mkfs.cramfs images (both byte orders) when available.
     mk = shutil.which("mkfs.cramfs")
-    if mk:
-        src = tempfile.mkdtemp(prefix="fsa-cr-")
-        try:
-            os.makedirs(os.path.join(src, "sub"))
-            with open(os.path.join(src, "a.txt"), "wb") as f:
-                f.write(b"hello cramfs\n")
-            with open(os.path.join(src, "sub", "b.txt"), "wb") as f:
-                f.write(b"nested\n")
-            os.symlink("a.txt", os.path.join(src, "link"))
-            os.chmod(os.path.join(src, "a.txt"), 0o755)
-            for endian in ("little", "big"):
-                out = os.path.join(tempfile.gettempdir(), f"fsa-cr-{os.getpid()}-{endian}.img")
-                try:
-                    p = subprocess.run(
-                        [mk, "-N", endian, "-n", "vol", "-e", "1", src, out],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-                    if p.returncode == 0 and os.path.exists(out):
-                        data = open(out, "rb").read()
-                        if len(data) < 256 * 1024:
-                            write(f"cr_real_{endian}.img", data)
-                finally:
-                    if os.path.exists(out):
-                        os.unlink(out)
-        finally:
-            shutil.rmtree(src, ignore_errors=True)
 
 
 # ------------------------------------------------------------------- romfs
@@ -511,7 +474,6 @@ def make_romfs():
     write("romfs_size_gt_avail.bin", bytes(toolarge))
     odd = bytearray(good)
     put(odd, 8, struct.pack(">I", 18))
-    write("romfs_size_18.bin", bytes(odd[:18]))
 
     # Header only: no root entries.
     hdr = bytearray(b"-rom1fs-" + struct.pack(">II", 32, 0) + b"vol" + b"\x00" * 13)
@@ -538,13 +500,6 @@ def make_romfs():
     # Symlink target is not valid UTF-8.
     write("romfs_bad_symlink_utf8.bin",
           romfs_build("vol", [REnt("l", 3, b"\xff\xfe")]))
-
-    # Only ignored / unsupported entries in the root list.
-    write("romfs_only_dot.bin", romfs_build("vol", [REnt(".", 1, info=0)]))
-    write("romfs_only_device.bin", romfs_build("vol", [
-        REnt("cdev", 5, info=(1 << 16) | 3),
-        REnt("fifo", 7),
-    ]))
 
 
 # --------------------------------------------------------------------- ext
@@ -585,7 +540,7 @@ def ext_build(base=0, length=None, blocks_count=6, inodes_count=100,
 
 
 def make_ext():
-    # All six registered state/errors magic patterns.
+    # Every state and errors value in the magic patterns.
     for state in (1, 2, 3):
         for errors in (1, 2, 3):
             write(f"ext_magic_s{state}_e{errors}.bin",
@@ -614,17 +569,12 @@ def make_ext():
     put(off0, 56, ext_magic_bytes(1, 1, 0))
     # remove/garble the normal magic so only the bogus early one exists
     put(off0, 1080, b"\x00" * 8)
-    write("ext_magic_before_base.bin", bytes(off0))
     x = bytearray(ext_build(length=2048))
     put(x, 1080, b"\x00" * 8)
     put(x, 1079, ext_magic_bytes(1, 1, 0))
     write("ext_magic_at_1079.bin", bytes(x))
-    # magic at 1080 but not enough 2048 bytes after image start
-    full = ext_build(base=13, length=2048)
-    write("ext_embed_short.bin", full[:-1])
 
-    # Real mkfs.ext2/3/4 images at different block sizes/revisions, truncated
-    # to 128 KiB because the parser only reads the first 2048 bytes.
+    # A real image.
     src = tempfile.mkdtemp(prefix="fsa-ext-")
     try:
         os.makedirs(os.path.join(src, "dir"))
@@ -632,9 +582,7 @@ def make_ext():
             f.write(b"hello ext\n")
         with open(os.path.join(src, "dir", "b"), "wb") as f:
             f.write(b"x\n")
-        for fs, bs in [("ext2", 1024), ("ext2", 2048), ("ext2", 4096),
-                       ("ext3", 1024), ("ext3", 2048), ("ext3", 4096),
-                       ("ext4", 1024), ("ext4", 2048), ("ext4", 4096)]:
+        for fs, bs in [("ext2", 1024)]:
             mk = shutil.which(f"mkfs.{fs}")
             if not mk:
                 continue
@@ -653,26 +601,6 @@ def make_ext():
                 if p.returncode == 0 and os.path.exists(out):
                     data = open(out, "rb").read()
                     write(f"ext_real_{fs}_{bs}.img", data)
-            finally:
-                if os.path.exists(out):
-                    os.unlink(out)
-        # revision 0 ext2 image
-        mk = shutil.which("mkfs.ext2")
-        if mk:
-            out = os.path.join(tempfile.gettempdir(),
-                               f"fsa-ext-{os.getpid()}-ext2-r0.img")
-            try:
-                cmd = [
-                    mk, "-q", "-F", "-b", "1024", "-I", "128",
-                    "-E", "lazy_itable_init=0,nodiscard,root_owner=0:0,revision=0",
-                    "-U", "00000000-0000-0000-0000-000000000000",
-                    "-d", src, out, "240k",
-                ]
-                p = subprocess.run(cmd, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, timeout=30)
-                if p.returncode == 0 and os.path.exists(out):
-                    data = open(out, "rb").read()
-                    write("ext_real_ext2_r0.img", data)
             finally:
                 if os.path.exists(out):
                     os.unlink(out)

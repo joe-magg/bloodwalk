@@ -1,0 +1,204 @@
+# Tests that caught a mistake, or a break made on purpose that no other test noticed.
+# Do not remove them. Samples have their names in formats.toml.
+
+# Unit tests that noticed the most breaks, and those of what Binwalk cannot show
+    -eM extracts what is in the extracted files, but not a file that is one image
+    damaged files never trap
+    known files give the results of Binwalk
+    parse_saving keeps the output of valid streams and nothing of others
+    run_external carves the hit, honors exit codes and removes the carved file
+    tools get no input, none of our open files, and our process group
+
+# Command lines that once behaved differently from Binwalk, or lost output (cli_cases.py)
+    --help=1
+    -hZ
+    an empty file name
+    bzip2 data that expands a lot
+    closed pipe
+    in color: ... (declined, failed, unsure)
+    known.txt
+    missing tool
+    names that are not UTF-8
+    no room to extract ...
+    progress of an interrupted run
+    very many hits
+
+# Damaged or hostile input that a decoder or parser must survive
+    crafted/bzip2.bin__mut15.bin
+    crafted/bzip2.bz2__mut10.bin
+    crafted/bzip2.bz2__mut2.bin
+    crafted/bzip2.bz2__mut4.bin
+    crafted/bzip2.bz2__mut5.bin
+    crafted/bzip2.bz2__mut9.bin
+    hostile/bomb.lzma
+    hostile/cyc8.romfs
+    hostile/dag.romfs
+    hostile/over512.lzma
+
+# A break at a limit of a decoder went unnoticed without it (aa2312b)
+    generated/decoder_limits/bzip2_selector_too_large.bz2
+    generated/decoder_limits/gpg_7_unused_bits.bin
+    generated/decoder_limits/gpg_full_last_byte.bin
+    generated/decoder_limits/lzma_match_at_start.lzma
+    generated/decoder_limits/lzma_match_before_start.bin
+    generated/decoder_limits/lzma_only_end_marker.bin
+    generated/decoder_limits/xz_chunk_of_5_bytes.xz
+    generated/decoder_limits/xz_filter_past_header.xz
+    generated/decoder_limits/xz_x86_call_at_end.xz
+
+# A break in a decoder or the scan went unnoticed without it (6fb271f)
+    generated/deflate_params/l9-randomised.bz2
+    generated/extraction/kernel_with_partitions.bin
+    generated/lzma_params/lzma-one_byte
+    generated/lzma_params/xz-arm
+    generated/lzma_params/xz-arm64
+    generated/lzma_params/xz-armthumb
+    generated/lzma_params/xz-ia64
+    generated/lzma_params/xz-one_byte
+    generated/lzma_params/xz-powerpc
+    generated/lzma_params/xz-riscv
+    generated/lzma_params/xz-sparc
+    generated/lzma_params/xz-x86
+
+# Differed from Binwalk, or covers a corner found in the audit of its format (6379d56)
+    generated/archive/zip_flags_ftest.zip
+    generated/archive/zip_flags_ftest_embed.zip
+    generated/constants/aes_tables_rcon32_short.bin
+    generated/constants/aes_tables_reverse_short15.bin
+    generated/constants/md5_little_bad.bin
+    generated/constants/md5_little_short15.bin
+    generated/crypto/ossl_salt_7f.bin
+    generated/crypto/ossl_salt_all_print.bin
+    generated/crypto/ossl_salt_tab.bin
+    generated/crypto/pem_cert_end_cr_eof.pem
+    generated/crypto/pem_cert_unicode_ws_trail.pem
+    generated/deflate/gzip_crc_flag.gz
+    generated/deflate/gzip_extra_overrun.gz
+    generated/deflate/gzip_os_14_invalid.bin
+    generated/encrypted/dlink_tlv_bad_utf8_board.bin
+    generated/encrypted/dlink_tlv_bad_utf8_model.bin
+    generated/encrypted/dlink_tlv_fullnames.bin
+    generated/encrypted/dlke_empty_chunk.bin
+    generated/encrypted/dlke_zero_data.bin
+    generated/encrypted/encfw_sign20.bin
+    generated/encrypted/encfw_sign40.bin
+    generated/encrypted/encrpted_img_min16.bin
+    generated/encrypted/mh01_iv32_carve.bin
+    generated/encrypted/openssl_dap1610_min.bin
+    generated/encrypted/openssl_r95_min.bin
+    generated/packages/arj_extra_equals_file.bin
+    generated/packages/arj_invalid_utf8_after_nul.bin
+    generated/packages/dahua_zip_comment_overrun.bin
+    generated/packages/qcow_v3_zero_storage.bin
+
+# A break in a table of names or a limit went unnoticed without it (391f70c)
+    generated/deflate/gzip_os_all.bin
+    generated/disk/mbr_second_magic.bin
+    generated/fwheader/uimage_names.bin
+    generated/media/pcapng_reserved_bit_alone.bin
+
+# A case that only a unit test had (763d093)
+    generated/compmisc/lzop_uncomp_0.lzo
+    generated/compmisc/lzop_uncomp_1.lzo
+    generated/disk/mbr_half_empty.bin
+
+# A wrong color went unnoticed without it (c9e74c4)
+    generated/extraction/rar_second_damaged.rar
+    generated/fwheader/seama_le_ok.bin
+
+# Files with such names were lost, and the extraction deleted (f01069f)
+    generated/archive/zip_name_not_utf8.zip
+
+# Streams decoded ahead for nothing left files behind unnoticed (d47de54)
+    generated/extraction/xz_then_zip_of_xz.bin
+
+# Covers a corner found in the audit of its format (385c392)
+    generated/constants/csman_comp_far_distance.bin
+    generated/constants/matter_ota_dup_mixed_zero.bin
+
+# Without it, dropping the check for whole AES blocks stopped the program unnoticed (282bc38)
+    generated/encrypted/encfw_uneven.bin
+
+# The only sample that notices a certain break (December 2026)
+    firmware/openwrt-23.05.5-bcm53xx-generic-netgear_r8000-squashfs.chk
+    generated/archive/7z_bad_start_crc.bin
+    generated/archive/cab_flags4_bad_offset.bin
+    generated/archive/deb_plus.deb
+    generated/archive/rar_bad_version2.bin
+    generated/archive/tar_bad_checksum.bin
+    generated/archive/tar_bad_next_magic.tar
+    generated/archive/zip_comp97.zip
+    generated/archive/zip_no_eocd_uncompressed.bin
+    generated/archive/zip_zero_entries.zip
+    generated/boot/linux_arm_zimage_nop_diff.bin
+    generated/boot/uboot_single_digit.bin
+    generated/compmisc/dmg_reject_xml_len_over.dmg
+    generated/compmisc/lzfse_valid_chain.bin
+    generated/constants/aes_tables_rcon32_zero.bin
+    generated/constants/csman_dup_le_zero.bin
+    generated/constants/dxbc_bad_one.bin
+    generated/constants/dxbc_shex_zero.bin
+    generated/constants/dxbc_unknown_zero.bin
+    generated/constants/matter_ota_bad_tag.bin
+    generated/constants/matter_ota_sizes_mismatch.bin
+    generated/constants/pkcs_der_hash_sha1_zero.bin
+    generated/crypto/copy_len10.bin
+    generated/crypto/copy_len9_lower.bin
+    generated/crypto/luks_v2_4032.bin
+    generated/crypto/luks_v2_eq_len.bin
+    generated/crypto/luks_v2_ok.bin
+    generated/crypto/pem_priv_enc_ownend.pem
+    generated/crypto/pjl_bad_utf8.bin
+    generated/crypto/rsa_1024_badterm.bin
+    generated/crypto/rsa_2048_alt_f9.bin
+    generated/deflate/bzip2_randomised_last_byte.bz2
+    generated/deflate/gzip_all_fields.gz
+    generated/deflate/zlib_bad_adler.z
+    generated/deflate/zlib_large.z
+    generated/deflate/zlib_truncated_deflate.z
+    generated/disk/apfs_features_3.bin
+    generated/disk/gpt_size_clamped.bin
+    generated/encrypted/dkbs_little.bin
+    generated/encrypted/dlink_tlv_zero_data.bin
+    generated/encrypted/dms_bad_p1.bin
+    generated/encrypted/mh01_bad_iv_utf8.bin
+    generated/encrypted/mh01_bad_magic2.bin
+    generated/exec/elf_machines_all.bin
+    generated/exec/lk_size_102400.bin
+    generated/exec/pe_machines_all.bin
+    generated/fsa/cr_be_64.bin
+    generated/fsa/ext_first_data_2.bin
+    generated/fsa/ext_log2.bin
+    generated/fsb/jffs2_bad_second_crc.bin
+    generated/fsb/jffs2_gap_20000_ok.bin
+    generated/fsb/ubi_offset_at_eof.bin
+    generated/fsb/ubifs_bad_group_type.bin
+    generated/fsb/yaffs_minlen_33792_reject.bin
+    generated/fwheader/dlob_header_eq_data.bin
+    generated/fwheader/uimage_truncated_data.bin
+    generated/images/bmp_offset_at_eof.bmp
+    generated/images/bmp_reject_offset_past_eof.bmp
+    generated/images/bmp_reject_size_zero.bmp
+    generated/lzma_params/xz-044
+    generated/lzma_params/xz-wrong_data
+    generated/lzma_xz/arcadyan_small.bin
+    generated/lzma_xz/lzma_known_size_256.bin
+    generated/lzma_xz/xz_dict40.xz
+    generated/lzma_xz/xz_filter_riscv.xz
+    generated/lzma_xz/xz_flip_block.bin
+    generated/lzma_xz/xz_joined_two.xz
+    generated/media/pcapng_four_byte_following.bin
+    generated/media/pdf_reject_bad_minor.bin
+    generated/media/pdf_version_0.bin
+    generated/packages/arj_bad_version17.bin
+    generated/packages/arj_valid_os0.bin
+    generated/platform/srec/reject_cr_before_later_footer.bin
+    generated/platform/srec/reject_missing_newline.bin
+    generated/platform/wince/reject_address_mismatch.bin
+    generated/platform/wince/reject_five_blocks.bin
+    generated/vendor/tplink_reserved4.bin
+    generated/vendor/tplink_rtos_bad_magic2.bin
+    upstream/csman_decompression_bomb.bin
+    vendor/avm-fritzbox-7360v2-06.88-kernel.bin
+    vendor/mikrotik-routeros-7.16.1-mipsbe.bin
+    vendor/tasmota-tasmota32-16.1.0.bin
