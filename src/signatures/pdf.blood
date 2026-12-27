@@ -2,9 +2,7 @@
 /// line ends may come before the '%' of the next comment, within 16 bytes.
 namespace bloodwalk
 
-pub fn sig_pdf_magics() -> Vec<Magic> { [mk_magic("pdf", b"%PDF-1.")] }
-
-pub fn sig_pdf_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_pdf_parse(data: [u8], off: u64) -> Option<Found> {
     if !has_bytes(data, off, 16) { return .None }
     let version_minor = data[off + 7]
     if version_minor < 0x30 || version_minor > 0x39 { return .None }
@@ -12,8 +10,7 @@ pub fn sig_pdf_parse(data: [u8], off: u64) -> Option<Hit> {
     for byte in data[off + 8..off + 16] {
         if byte == 0x0A || byte == 0x0D { continue }
         if byte != 0x25 { return .None }
-        return .Some(Hit {
-            name: "pdf",
+        return .Some(Found {
             offset: off,
             size: 0,
             description: "PDF document, version 1.${version_minor - 0x30}",

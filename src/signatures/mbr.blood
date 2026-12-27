@@ -12,8 +12,6 @@ priv const MBR_PARTITION_ENTRY_SIZE: u64 = 16
 priv const MBR_PARTITION_COUNT: u64 = 4
 priv const MBR_BLOCK_SIZE: u64 = 512
 
-pub fn sig_mbr_magics() -> Vec<Magic> { [mk_short_magic("mbr", b"\x55\xaa", SIG_MBR_MAGIC_OFFSET)] }
-
 pub fn sig_mbr_partition_name(os_type: u8) -> str {
     match os_type {
         0x07 => "NTFS_IFS_HPFS_exFAT",
@@ -31,7 +29,7 @@ pub fn sig_mbr_partition_name(os_type: u8) -> str {
     }
 }
 
-pub fn sig_mbr_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_mbr_parse(data: [u8], off: u64) -> Option<Found> {
     if off != SIG_MBR_MAGIC_OFFSET || !starts_with(data, SIG_MBR_MAGIC_OFFSET, b"\x55\xaa") { return .None }
     if !has_bytes(data, MBR_PARTITION_TABLE_OFFSET, MBR_PARTITION_ENTRY_SIZE * MBR_PARTITION_COUNT) { return .None }
 
@@ -64,8 +62,7 @@ pub fn sig_mbr_parse(data: [u8], off: u64) -> Option<Hit> {
         description.push(name)
     }
     description.push(", image size: ${image_size} bytes")
-    .Some(Hit {
-        name: "mbr",
+    .Some(Found {
         offset: 0,
         size: image_size,
         description: description,

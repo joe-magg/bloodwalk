@@ -1,6 +1,6 @@
-/// Aho-Corasick multi-pattern byte search for the scan engine: `ac_build` makes
-/// an automaton from a list of patterns, `ac_advance` runs it. Patterns are
-/// identified by their position in that list.
+/// Aho-Corasick multi-pattern byte search for the scan engine: `ac_build` makes an
+/// automaton from a list of patterns, `ac_filter` picks some of them, and `ac_advance`
+/// searches. Patterns are identified by their position in that list.
 namespace bloodwalk
 
 priv const AC_DEEP: u8 = 0
@@ -23,25 +23,44 @@ priv struct AcNode {
 /// and those of one byte follow; see `AcNode`.
 ///
 /// The first `n_rows` states (see `ac_row_len`) also have a full row in `rows`, with the
-/// following state for every byte. Few places in a file get any further, and rows
-/// for all states would take longer to fill than most files to scan.
+/// following state for every byte. Few places in a file get any further.
 ///
-/// `out[state]` lists the patterns ending there, longest first (own patterns, then those
-/// of the failure state), which is the order the Rust `aho-corasick` crate reports them.
+/// The arrays have a fixed length so that all of this can be a constant. If the patterns
+/// outgrow one, the compiler says that its index is out of bounds.
 ///
 /// Following the states is slow, because each step waits for the one before it.
 /// So where no pattern is under way (`kind` is AC_SHALLOW: at most one byte
-/// matched), the search skips to the next two bytes that start a pattern, whose
-/// bits are set in `pairs`; `mids` does the same for bytes two and three.
-pub struct AcState {
-    nodes: Vec<AcNode>
-    rows: Vec<u16>
+/// matched), the search skips to the next bytes that `AcFilter` lets through.
+pub struct Automaton {
+    nodes: [AcNode; 2048]
+    kind: [u8; 2048]
+    rows: [u16; 40960]
     n_rows: u64
-    kind: Vec<u8>
+    /// The patterns that end at state `s` are `ending[ending_from[s]..ending_from[s + 1]]`,
+    /// longest first (its own, then those of the failure state), which is the order in
+    /// which the Rust `aho-corasick` crate reports them.
+    ending: [u16; 512]
+    ending_from: [u16; 2049]
+    n_patterns: u64
+    /// The length and the first three bytes of each pattern.
+    lens: [u16; 320]
+    starts: [[u8; 3]; 320]
+}
+
+/// The patterns that a search is for. Others are found as well, but rarely, as only places
+/// where one of these may start are looked at: `pairs` has a bit for each two bytes that
+/// one starts with, and `mids` for each two that can be its second and third.
+pub struct AcFilter {
+    patterns: Vec<bool>
     pairs: [u8; 8192]
     mids: [u8; 8192]
-    out: Vec<Vec<u64>>
-    pat_len: Vec<u64>
+}
+
+/// The automaton while it is built.
+priv struct AcBuilder {
+    nodes: Vec<AcNode> = Vec.new<AcNode>()
+    /// The patterns that end at each state.
+    out: Vec<Vec<u16>> = Vec.new<Vec<u16>>()
 }
 
 /// The state that `b` leads to from `state` in the tree, or 0.
@@ -68,25 +87,24 @@ priv fn ac_after(nodes: [AcNode], rows: [u16], state: u64, b: u8) -> u64 {
     rows[s * 256 + b.to_u64()].to_u64()
 }
 
-priv fn AcState.add(mut ac: AcState, parent: u64, b: u8) -> u64 {
+priv fn AcBuilder.add(mut ac: AcBuilder, parent: u64, b: u8) -> u64 {
     let s = ac.nodes.len()
     ac.nodes.push(AcNode { child: 0, sibling: if s == 0 { 0 } else { ac.nodes[parent].child }, fail: 0, byte: b })
-    ac.kind.push(AC_DEEP)
     ac.out.push([])
     if s != 0 { ac.nodes[parent].child = s.to_u16() }
     s
 }
 
-/// How far into a pattern states have rows: two bytes, or a run of equal bytes that it
-/// starts with and one more, as files are full of runs of zeros.
+/// How far into a pattern states have rows: one byte, or the run of equal bytes that it
+/// starts with, as files are full of runs of zeros.
 priv fn ac_row_len(pat: [u8]) -> u64 {
     let n = 1u64
     while n < pat.len() && pat[n] == pat[0] { n = n + 1 }
-    n + 1
+    n
 }
 
 /// Enter the first `n` bytes of a pattern into the tree. Returns their state.
-priv fn AcState.enter(mut ac: AcState, pat: [u8], n: u64) -> u64 {
+priv fn AcBuilder.enter(mut ac: AcBuilder, pat: [u8], n: u64) -> u64 {
     let s = 0u64
     for b in pat[..std.num.min(n, pat.len())] {
         let c = ac_below(ac.nodes, s, b)
@@ -100,65 +118,74 @@ priv fn ac_set(mut bits: [u8; 8192], first: u64, second: u64) {
     bits[at >> 3] = bits[at >> 3] | (1u64 << (at & 7)).to_u8()
 }
 
-/// Build the automaton. An empty pattern never matches.
-pub fn ac_build(magics: [Magic]) -> AcState {
-    let ac = AcState { nodes: [], rows: [], n_rows: 0, kind: [], pairs: [0u8; 8192], mids: [0u8; 8192], out: [], pat_len: [m.pat.len() for m in magics] }
-    ac.add(0, 0)
-    for m in magics { ac.enter(m.pat, 1) }
-    let n_first = ac.nodes.len()
-    for m in magics { ac.enter(m.pat, ac_row_len(m.pat)) }
-    ac.n_rows = ac.nodes.len()
-    for i in 0..magics.len() {
-        let s = ac.enter(magics[i].pat, magics[i].pat.len())
-        if s != 0 { ac.out[s].push(i) }
+/// Build the automaton. Patterns have at least two bytes.
+pub fn ac_build(patterns: [Vec<u8>]) -> Automaton {
+    let b = AcBuilder {}
+    b.add(0, 0)
+    for p in patterns { b.enter(p, 1) }
+    let n_first = b.nodes.len()
+    for p in patterns { b.enter(p, ac_row_len(p)) }
+    let ac = Automaton {
+        nodes: [AcNode { child: 0, sibling: 0, fail: 0, byte: 0 }; 2048], kind: [AC_DEEP; 2048],
+        rows: [0u16; 40960], n_rows: b.nodes.len(), ending: [0u16; 512], ending_from: [0u16; 2049],
+        n_patterns: patterns.len(), lens: [0u16; 320], starts: [[0u8; 3]; 320],
+    }
+    for i in 0..patterns.len() {
+        let p = patterns[i]
+        b.out[b.enter(p, p.len())].push(i.to_u16())
+        ac.lens[i] = p.len().to_u16()
+        ac.starts[i] = [p[0], p[1], if p.len() > 2 { p[2] } else { 0 }]
     }
 
-    ac.rows = Vec.filled<u16>(ac.n_rows * 256, 0)
-    for s in 1..n_first { ac.rows[ac.nodes[s].byte.to_u64()] = s.to_u16() }
+    for s in 1..n_first { ac.rows[b.nodes[s].byte.to_u64()] = s.to_u16() }
     // Level by level, as failure states are always nearer to the root.
     let queue = [s for s in 1..n_first]
     let done = 0u64
     while done < queue.len() {
         let s = queue[done]
         done = done + 1
-        let fail = ac.nodes[s].fail.to_u64()
-        // Has a row if this state does: it is shorter, and also a run and one more byte.
-        if s < ac.n_rows { for b in 0..256 { ac.rows[s * 256 + b] = ac.rows[fail * 256 + b] } }
-        for i in 0..ac.out[fail].len() { ac.out[s].push(ac.out[fail][i]) }
-        let c = ac.nodes[s].child.to_u64()
+        let fail = b.nodes[s].fail.to_u64()
+        // Has a row if this state does: it is shorter, and also a run.
+        if s < ac.n_rows { for x in 0..256 { ac.rows[s * 256 + x] = ac.rows[fail * 256 + x] } }
+        for i in 0..b.out[fail].len() { b.out[s].push(b.out[fail][i]) }
+        let c = b.nodes[s].child.to_u64()
         while c != 0 {
-            ac.nodes[c].fail = ac_after(ac.nodes, ac.rows, fail, ac.nodes[c].byte).to_u16()
-            if s < ac.n_rows { ac.rows[s * 256 + ac.nodes[c].byte.to_u64()] = c.to_u16() }
+            b.nodes[c].fail = ac_after(b.nodes, ac.rows[..ac.n_rows * 256], fail, b.nodes[c].byte).to_u16()
+            if s < ac.n_rows { ac.rows[s * 256 + b.nodes[c].byte.to_u64()] = c.to_u16() }
             queue.push(c)
-            c = ac.nodes[c].sibling.to_u64()
+            c = b.nodes[c].sibling.to_u64()
         }
     }
 
-    ac.kind[0] = AC_SHALLOW
-    for first in 1..n_first {
-        ac.kind[first] = AC_SHALLOW
-        let b = ac.nodes[first].byte.to_u64()
-        // A one-byte pattern may be followed by anything, and so may one of two bytes.
-        // (None of one byte exist now.)
-        if ac.out[first].len() > 0 {
-            for next in 0..256 { ac_set(mut ac.pairs, b, next) }
-            ac.mids = [255u8; 8192]
+    let at = 0u64
+    for s in 0..b.nodes.len() {
+        ac.nodes[s] = b.nodes[s]
+        ac.kind[s] = if b.out[s].len() > 0 { AC_ACCEPT } else if s < n_first { AC_SHALLOW } else { AC_DEEP }
+        for i in b.out[s] {
+            ac.ending[at] = i
+            at = at + 1
         }
-        let second = ac.nodes[first].child.to_u64()
-        while second != 0 {
-            let b2 = ac.nodes[second].byte.to_u64()
-            ac_set(mut ac.pairs, b, b2)
-            if ac.out[second].len() > 0 { for next in 0..256 { ac_set(mut ac.mids, b2, next) } }
-            let third = ac.nodes[second].child.to_u64()
-            while third != 0 {
-                ac_set(mut ac.mids, b2, ac.nodes[third].byte.to_u64())
-                third = ac.nodes[third].sibling.to_u64()
-            }
-            second = ac.nodes[second].sibling.to_u64()
-        }
+        ac.ending_from[s + 1] = at.to_u16()
     }
-    for s in 0..ac.out.len() { if ac.out[s].len() > 0 { ac.kind[s] = AC_ACCEPT } }
     ac
+}
+
+/// The patterns that end where the search has reached `state`.
+pub fn ac_ending(ac: Automaton, state: u64) -> [u16] {
+    ac.ending[ac.ending_from[state].to_u64()..ac.ending_from[state + 1].to_u64()]
+}
+
+/// To search for the patterns whose number is true in `patterns`.
+pub fn ac_filter(ac: Automaton, move patterns: Vec<bool>) -> AcFilter {
+    let f = AcFilter { patterns, pairs: [0u8; 8192], mids: [0u8; 8192] }
+    for i in 0..f.patterns.len() {
+        if !f.patterns[i] { continue }
+        let start = ac.starts[i]
+        ac_set(mut f.pairs, start[0].to_u64(), start[1].to_u64())
+        if ac.lens[i] > 2 { ac_set(mut f.mids, start[1].to_u64(), start[2].to_u64()) }
+        else { for any in 0..256 { ac_set(mut f.mids, start[1].to_u64(), any) } }
+    }
+    f
 }
 
 @inline(always)
@@ -171,25 +198,25 @@ priv fn ac_pair(pairs: [u8; 8192], word: u64, shift: u64) -> u64 {
 /// First position from `from` where a pattern may start, judging by its first
 /// three bytes; near the end of `data` by two, and failing that the last byte.
 @overflow(wrap)
-priv fn ac_next_start(data: [u8], ac: AcState, from: u64) -> u64 {
+priv fn ac_next_start(data: [u8], wanted: AcFilter, from: u64) -> u64 {
     let n = data.len()
     let i = from
     while i + 10 <= n {
         let even = std.bytes.load_u64_le(data, i)
         let odd = std.bytes.load_u64_le(data, i + 1)
-        let found = ac_pair(ac.pairs, even, 0) | (ac_pair(ac.pairs, odd, 0) << 1)
-            | (ac_pair(ac.pairs, even, 16) << 2) | (ac_pair(ac.pairs, odd, 16) << 3)
-            | (ac_pair(ac.pairs, even, 32) << 4) | (ac_pair(ac.pairs, odd, 32) << 5)
-            | (ac_pair(ac.pairs, even, 48) << 6) | (ac_pair(ac.pairs, odd, 48) << 7)
+        let found = ac_pair(wanted.pairs, even, 0) | (ac_pair(wanted.pairs, odd, 0) << 1)
+            | (ac_pair(wanted.pairs, even, 16) << 2) | (ac_pair(wanted.pairs, odd, 16) << 3)
+            | (ac_pair(wanted.pairs, even, 32) << 4) | (ac_pair(wanted.pairs, odd, 32) << 5)
+            | (ac_pair(wanted.pairs, even, 48) << 6) | (ac_pair(wanted.pairs, odd, 48) << 7)
         while found != 0 {
             let at = i + found.trailing_zeros()
-            if ac_pair(ac.mids, data[at + 1].to_u64() | (data[at + 2].to_u64() << 8), 0) != 0 { return at }
+            if ac_pair(wanted.mids, data[at + 1].to_u64() | (data[at + 2].to_u64() << 8), 0) != 0 { return at }
             found = found & (found - 1)
         }
         i = i + 8
     }
     while i + 2 <= n {
-        if ac_pair(ac.pairs, data[i].to_u64() | (data[i + 1].to_u64() << 8), 0) != 0 { return i }
+        if ac_pair(wanted.pairs, data[i].to_u64() | (data[i + 1].to_u64() << 8), 0) != 0 { return i }
         i = i + 1
     }
     i
@@ -206,19 +233,19 @@ priv fn ac_run_end(data: [u8], from: u64, b: u8) -> u64 {
 }
 
 /// Run the automaton from byte `from` in state `node` to the next byte where at
-/// least one pattern ends. Returns that byte's index and the state reached, or
+/// least one pattern ends, wanted or not. Returns that byte's index and the state reached, or
 /// `(data.len(), node)` when the input is exhausted.
 @overflow(wrap)
-pub fn ac_advance(data: [u8], ac: AcState, from: u64, node: u64) -> (u64, u64) {
+pub fn ac_advance(data: [u8], ac: Automaton, wanted: AcFilter, from: u64, node: u64) -> (u64, u64) {
     let i = from
     let s = node
     let n = data.len()
-    let kind = ac.kind.view_of()
-    let (nodes, rows) = (ac.nodes.view_of(), ac.rows.view_of())
+    let kind = ac.kind[..]
+    let (nodes, rows) = (ac.nodes[..], ac.rows[..ac.n_rows * 256])
     while i < n {
         if kind[s] == AC_SHALLOW {
             // A one-byte match is found again by starting over at that byte.
-            i = ac_next_start(data, ac, if s == 0 { i } else { i - 1 })
+            i = ac_next_start(data, wanted, if s == 0 { i } else { i - 1 })
             s = rows[data[i].to_u64()].to_u64()
             if kind[s] == AC_ACCEPT { return (i, s) }
             i = i + 1

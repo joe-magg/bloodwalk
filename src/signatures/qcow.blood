@@ -41,13 +41,10 @@ priv fn qcow_parse_header(data: [u8]) -> Option<QcowInfo> {
     .Some(QcowInfo { version, storage_media_size, cluster_block_bits: bits, encryption })
 }
 
-pub fn sig_qcow_magics() -> Vec<Magic> { [mk_short_magic("qcow", b"QFI\xFB", 0)] }
-
-pub fn sig_qcow_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_qcow_parse(data: [u8], off: u64) -> Option<Found> {
     let h = qcow_parse_header(data)?
     let cluster_bytes: u64 = 1 << h.cluster_block_bits
-    .Some(Hit {
-        name: "qcow",
+    .Some(Found {
         offset: off,
         size: 0,
         description: "QEMU QCOW Image, version: ${h.version}, storage media size: 0x${std.text.fmt_hex_u64(h.storage_media_size, 0)} bytes, cluster block size: 0x${std.text.fmt_hex_u64(cluster_bytes, 0)} bytes, encryption method: ${h.encryption}",

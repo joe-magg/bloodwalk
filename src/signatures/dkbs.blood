@@ -10,9 +10,7 @@ namespace bloodwalk
 priv const DKBS_MAGIC_OFFSET: u64 = 7
 priv const DKBS_HEADER_SIZE: u64 = 0xA0
 
-pub fn sig_dkbs_magics() -> Vec<Magic> { [mk_magic("dkbs", b"_dkbs_")] }
-
-pub fn sig_dkbs_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_dkbs_parse(data: [u8], off: u64) -> Option<Found> {
     if off < DKBS_MAGIC_OFFSET { return .None }
     let base = off - DKBS_MAGIC_OFFSET
     if base > data.len() || !has_bytes(data, base, DKBS_HEADER_SIZE) { return .None }
@@ -29,8 +27,7 @@ pub fn sig_dkbs_parse(data: [u8], off: u64) -> Option<Hit> {
     let available = data.len() - base
     if available < DKBS_HEADER_SIZE + data_size { return .None }
 
-    .Some(Hit {
-        name: "dkbs",
+    .Some(Found {
         offset: base,
         size: DKBS_HEADER_SIZE,
         description: "DKBS firmware header, board ID: ${board_id}, firmware version: ${version}, boot device: ${boot_device}, endianness: ${endianness}, header size: 160 bytes, data size: ${data_size}",

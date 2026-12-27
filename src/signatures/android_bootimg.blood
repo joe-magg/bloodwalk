@@ -6,11 +6,7 @@
 /// and low elsewhere; size is left to the scan.
 namespace bloodwalk
 
-pub fn sig_android_bootimg_magics() -> Vec<Magic> {
-    [mk_magic("android_bootimg", b"ANDROID!")]
-}
-
-pub fn sig_android_bootimg_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_android_bootimg_parse(data: [u8], off: u64) -> Option<Found> {
     if !has_bytes(data, off, 24) || !starts_with(data, off, b"ANDROID!") { return .None }
 
     let kernel_size = get_u32le(data, off + 8)?
@@ -18,8 +14,7 @@ pub fn sig_android_bootimg_parse(data: [u8], off: u64) -> Option<Hit> {
     let ramdisk_size = get_u32le(data, off + 16)?
     let ramdisk_load_address = get_u32le(data, off + 20)?
 
-    .Some(Hit {
-        name: "android_bootimg",
+    .Some(Found {
         offset: off,
         size: 0,
         description: "Android boot image, kernel size: ${kernel_size} bytes, kernel load address: 0x${hex_upper(kernel_load_address)}, ramdisk size: ${ramdisk_size} bytes, ramdisk load address: 0x${hex_upper(ramdisk_load_address)}",

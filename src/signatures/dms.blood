@@ -8,9 +8,7 @@ namespace bloodwalk
 priv const DMS_MAGIC_OFFSET: u64 = 4
 priv const DMS_MIN_SIZE: u64 = 0x100
 
-pub fn sig_dms_magics() -> Vec<Magic> { [mk_magic("dms", b"0><1")] }
-
-pub fn sig_dms_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_dms_parse(data: [u8], off: u64) -> Option<Found> {
     if off < DMS_MAGIC_OFFSET { return .None }
     let base = off - DMS_MAGIC_OFFSET
     if base > data.len() || !has_bytes(data, base, DMS_MIN_SIZE) { return .None }
@@ -27,8 +25,7 @@ pub fn sig_dms_parse(data: [u8], off: u64) -> Option<Hit> {
     let magic_p2 = get_u32be(swapped, 4)?
     if magic_p1 != 0x4D47 || magic_p2 != 0x3C31303E { return .None }
     let image_size = get_u32be(swapped, 12)?
-    .Some(Hit {
-        name: "dms",
+    .Some(Found {
         offset: base,
         size: image_size,
         description: "DMS firmware image, total size: ${image_size} bytes",

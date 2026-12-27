@@ -18,17 +18,7 @@ priv const UEFI_CAPSULE_GUIDS: [[u8; 16]; 3] = [
     b"\xb9\x82\x91\x53\xb5\xab\x91\x43\xb6\x9a\xe3\xa9\x43\xf7\x2f\xcc",
 ]
 
-pub fn sig_uefi_pi_volume_magics() -> Vec<Magic> { [mk_magic("uefi_pi_volume", b"_FVH")] }
-
-pub fn sig_uefi_capsule_magics() -> Vec<Magic> {
-    [
-        mk_magic("uefi_capsule", UEFI_CAPSULE_GUIDS[0].to_vec()),
-        mk_magic("uefi_capsule", UEFI_CAPSULE_GUIDS[1].to_vec()),
-        mk_magic("uefi_capsule", UEFI_CAPSULE_GUIDS[2].to_vec()),
-    ]
-}
-
-pub fn sig_uefi_pi_volume_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_uefi_pi_volume_parse(data: [u8], off: u64) -> Option<Found> {
     if !starts_with(data, off, b"_FVH") || off < UEFI_PI_MAGIC_OFFSET { return .None }
     let base = off - UEFI_PI_MAGIC_OFFSET
     if !has_bytes(data, base, 24) { return .None }
@@ -43,8 +33,7 @@ pub fn sig_uefi_pi_volume_parse(data: [u8], off: u64) -> Option<Hit> {
     if revision != 1 && revision != 2 { return .None }
     if volume_size > data.len() - base { return .None }
 
-    .Some(Hit {
-        name: "uefi_pi_volume",
+    .Some(Found {
         offset: base,
         size: volume_size,
         description: "UEFI PI firmware volume, header CRC: 0x${hex_upper(header_crc)}, header size: ${header_size} bytes, total size: ${volume_size} bytes",
@@ -52,7 +41,7 @@ pub fn sig_uefi_pi_volume_parse(data: [u8], off: u64) -> Option<Hit> {
     })
 }
 
-pub fn sig_uefi_capsule_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_uefi_capsule_parse(data: [u8], off: u64) -> Option<Found> {
     let known_guid = UEFI_CAPSULE_GUIDS.any({ g => starts_with(data, off, g) })
     if !known_guid { return .None }
     if !has_bytes(data, off, 28) { return .None }
@@ -66,8 +55,7 @@ pub fn sig_uefi_capsule_parse(data: [u8], off: u64) -> Option<Hit> {
     let available_data = data.len() - off
     if total_size < available_data { return .None }
 
-    .Some(Hit {
-        name: "uefi_capsule",
+    .Some(Found {
         offset: off,
         size: total_size,
         description: "UEFI capsule image, header size: ${header_size} bytes, total size: ${total_size} bytes",

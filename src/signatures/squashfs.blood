@@ -26,18 +26,6 @@ priv fn ilog2_u64(x: u64) -> u64 {
     n
 }
 
-pub fn sig_squashfs_magics() -> Vec<Magic> {
-    [
-        mk_magic("squashfs", b"sqsh"),
-        mk_magic("squashfs", b"hsqs"),
-        mk_magic("squashfs", b"sqlz"),
-        mk_magic("squashfs", b"qshs"),
-        mk_magic("squashfs", b"tqsh"),
-        mk_magic("squashfs", b"hsqt"),
-        mk_magic("squashfs", b"shsq"),
-    ]
-}
-
 /// Where a superblock has its fields, which depends on the version. All versions
 /// have the inode count at 4 and the major and minor version at 28 and 30.
 @derive(Copy)
@@ -56,7 +44,7 @@ priv const SQUASHFS_V4: SquashfsLayout = SquashfsLayout { header_size: 56, uid_s
 priv const SQUASHFS_V3: SquashfsLayout = SquashfsLayout { header_size: 119, uid_size: 4, modified: 39, block_size: 51, block_log: 34, image_size: 63, uid_table: 71 }
 priv const SQUASHFS_COMPRESSION: [str; 7] = ["unknown", "gzip", "lzma", "lzo", "xz", "lz4", "zstd"]
 
-pub fn sig_squashfs_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_squashfs_parse(data: [u8], off: u64) -> Option<Found> {
     if !has_bytes(data, off, 121) { return .None }
     let raw_version = get_u16le(data, off + 28)?
     let little = raw_version >= 1 && raw_version <= 4
@@ -85,12 +73,11 @@ pub fn sig_squashfs_parse(data: [u8], off: u64) -> Option<Hit> {
     let first_uid = if at.uid_size == 8 { u64_at(data, uid_at, little)? } else { u32_at(data, uid_at, little)? }
     if first_uid != 0 && (first_uid <= at.header_size || first_uid > image_size) { return .None }
 
-    .Some(Hit {
-        name: "squashfs",
+    .Some(Found {
         offset: off,
         size: image_size,
         description: "SquashFS file system, ${if little { "little" } else { "big" }} endian, version: ${version}.${minor_version}, compression: ${SQUASHFS_COMPRESSION[compression]}, inode count: ${inode_count}, block size: ${block_size}, image size: ${image_size} bytes, created: ${epoch_str(modified)}",
         confidence: CONF_HIGH,
-        prefer: if little { "squashfs_le" } else if version == 4 { "squashfs_v4be" } else { "squashfs_be" },
+        prefer: .Some(if little { Tool.SasquatchLe } else if version == 4 { .SasquatchV4Be } else { .SasquatchBe }),
     })
 }

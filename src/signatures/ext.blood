@@ -14,18 +14,7 @@ priv const EXT_MAGIC_OFFSET: u64 = 1080
 priv const EXT_SUPERBLOCK_OFFSET: u64 = 1024
 priv const EXT_SUPERBLOCK_SIZE: u64 = 1024
 
-pub fn sig_ext_magics() -> Vec<Magic> {
-    [
-        mk_magic("ext", b"\x53\xef\x01\x00\x01\x00\x00\x00"),
-        mk_magic("ext", b"\x53\xef\x01\x00\x02\x00\x00\x00"),
-        mk_magic("ext", b"\x53\xef\x01\x00\x03\x00\x00\x00"),
-        mk_magic("ext", b"\x53\xef\x02\x00\x01\x00\x00\x00"),
-        mk_magic("ext", b"\x53\xef\x02\x00\x02\x00\x00\x00"),
-        mk_magic("ext", b"\x53\xef\x02\x00\x03\x00\x00\x00"),
-    ]
-}
-
-pub fn sig_ext_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_ext_parse(data: [u8], off: u64) -> Option<Found> {
     if off < EXT_MAGIC_OFFSET { return .None }
     let base = off - EXT_MAGIC_OFFSET
     if !has_bytes(data, base, EXT_SUPERBLOCK_OFFSET + EXT_SUPERBLOCK_SIZE) { return .None }
@@ -60,8 +49,7 @@ pub fn sig_ext_parse(data: [u8], off: u64) -> Option<Hit> {
     let image_size = block_size * blocks_count
 
     let desc = "EXT filesystem for ${os}, inodes: ${inodes_count}, block size: ${block_size}, block count: ${free_blocks_count}, free blocks: ${reserved_blocks_count}, reserved blocks: ${blocks_count}, total size: ${image_size} bytes"
-    .Some(Hit {
-        name: "ext",
+    .Some(Found {
         offset: base,
         size: image_size,
         description: desc,

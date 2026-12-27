@@ -8,9 +8,7 @@ namespace bloodwalk
 
 priv const AUTEL_HEADER_SIZE: u64 = 0x20
 
-pub fn sig_autel_magics() -> Vec<Magic> { [mk_magic("autel", b"ECC0101\x00")] }
-
-pub fn sig_autel_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_autel_parse(data: [u8], off: u64) -> Option<Found> {
     // magic u64 + data_size u32 + header_size u32 + 16-byte copyright = 32.
     if !has_bytes(data, off, 32) { return .None }
 
@@ -20,8 +18,7 @@ pub fn sig_autel_parse(data: [u8], off: u64) -> Option<Hit> {
     if cstring(data, off + 16, 16) != "Copyright Autel" { return .None }
 
     let size = header_size + data_size
-    .Some(Hit {
-        name: "autel",
+    .Some(Found {
         offset: off,
         size: size,
         description: "Autel obfuscated firmware, header size: ${header_size} bytes, data size: ${data_size}, total size: ${size}",

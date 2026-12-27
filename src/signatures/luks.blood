@@ -6,9 +6,7 @@
 /// versions are rejected. Size 0 and medium confidence.
 namespace bloodwalk
 
-pub fn sig_luks_magics() -> Vec<Magic> { [mk_magic("luks", b"LUKS\xba\xbe")] }
-
-pub fn sig_luks_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_luks_parse(data: [u8], off: u64) -> Option<Found> {
     if !starts_with(data, off, b"LUKS\xba\xbe") || !has_bytes(data, off, 104) { return .None }
     let version = get_u16be(data, off + 6)?
     let header_size = get_u64be(data, off + 8)?
@@ -21,8 +19,7 @@ pub fn sig_luks_parse(data: [u8], off: u64) -> Option<Hit> {
             let cipher_algorithm = cstring(data, off + 8, 32)
             let cipher_mode = cstring(data, off + 40, 32)
             if cipher_algorithm.is_empty() || cipher_mode.is_empty() { return .None }
-            .Some(Hit {
-                name: "luks",
+            .Some(Found {
                 offset: off,
                 size: 0,
                 description: "LUKS header, version: ${version}, cipher algorithm: ${cipher_algorithm}, cipher mode: ${cipher_mode}, hash fn: ${hashfn}",
@@ -32,8 +29,7 @@ pub fn sig_luks_parse(data: [u8], off: u64) -> Option<Hit> {
         2 => {
             let slice_len = data.len() - off
             if header_size <= 4032 || header_size >= slice_len { return .None }
-            .Some(Hit {
-                name: "luks",
+            .Some(Found {
                 offset: off,
                 size: 0,
                 description: "LUKS header, version: ${version}, header size: ${header_size} bytes, hash fn: ${hashfn}",

@@ -12,22 +12,11 @@ namespace bloodwalk
 priv const VXWORKS_MAGIC_OFFSET: u64 = 8
 priv const VXWORKS_MIN_ENTRIES: u64 = 250
 
-pub fn sig_vxworks_symtab_magics() -> Vec<Magic> {
-    [
-        mk_magic("vxworks_symtab", b"\x00\x00\x05\x00\x00\x00\x00\x00"),
-        mk_magic("vxworks_symtab", b"\x00\x00\x07\x00\x00\x00\x00\x00"),
-        mk_magic("vxworks_symtab", b"\x00\x00\x09\x00\x00\x00\x00\x00"),
-        mk_magic("vxworks_symtab", b"\x00\x05\x00\x00\x00\x00\x00\x00"),
-        mk_magic("vxworks_symtab", b"\x00\x07\x00\x00\x00\x00\x00\x00"),
-        mk_magic("vxworks_symtab", b"\x00\x09\x00\x00\x00\x00\x00\x00"),
-    ]
-}
-
 priv fn vxworks_symtab_u32(data: [u8], at: u64, big: bool) -> Option<u64> {
     if big { get_u32be(data, at) } else { get_u32le(data, at) }
 }
 
-pub fn sig_vxworks_symtab_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_vxworks_symtab_parse(data: [u8], off: u64) -> Option<Found> {
     if off < VXWORKS_MAGIC_OFFSET { return .None }
     let start = off - VXWORKS_MAGIC_OFFSET
     let big_endian = get_u8(data, start + 9)? == 0
@@ -50,8 +39,7 @@ pub fn sig_vxworks_symtab_parse(data: [u8], off: u64) -> Option<Hit> {
 
     if count < VXWORKS_MIN_ENTRIES { return .None }
     let size = cur - start
-    .Some(Hit {
-        name: "vxworks_symtab",
+    .Some(Found {
         offset: start,
         size: size,
         description: "VxWorks symbol table, total size: ${size} bytes",

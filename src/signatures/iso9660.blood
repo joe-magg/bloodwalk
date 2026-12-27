@@ -8,8 +8,6 @@ namespace bloodwalk
 priv const ISO_MAGIC_OFFSET: u64 = 32768
 priv const ISO_DESCRIPTOR_OFFSET: u64 = 32840
 
-pub fn sig_iso9660_magics() -> Vec<Magic> { [mk_magic("iso9660", b"\x01CD001\x01\x00")] }
-
 priv fn iso_swap16(v: u64) -> u64 {
     (v % 256) * 256 + (v / 256) % 256
 }
@@ -21,7 +19,7 @@ priv fn iso_swap32(v: u64) -> u64 {
         + (v / 16777216) % 256
 }
 
-pub fn sig_iso9660_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_iso9660_parse(data: [u8], off: u64) -> Option<Found> {
     if off < ISO_MAGIC_OFFSET { return .None }
     let base = off - ISO_MAGIC_OFFSET
     // 8+4+4+4*8+2*6+4*2 = 68 bytes.
@@ -54,8 +52,7 @@ pub fn sig_iso9660_parse(data: [u8], off: u64) -> Option<Hit> {
     }
 
     let image_size = volume_size_lsb * block_size_lsb
-    .Some(Hit {
-        name: "iso9660",
+    .Some(Found {
         offset: base,
         size: image_size,
         description: "ISO9660 primary volume, total size: ${image_size} bytes",

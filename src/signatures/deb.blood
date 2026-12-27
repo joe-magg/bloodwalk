@@ -5,8 +5,6 @@
 /// padding of odd-sized members is not accounted for, matching Binwalk.
 namespace bloodwalk
 
-pub fn sig_deb_magics() -> Vec<Magic> { [mk_magic("deb", b"!<arch>\ndebian-binary   ")] }
-
 /// The 10-byte decimal field at `at`, as Rust's `trim().parse::<usize>()`: with
 /// Unicode white space around it and a leading '+' allowed.
 priv fn deb_size_field(data: [u8], at: u64) -> Option<u64> {
@@ -25,7 +23,7 @@ priv fn deb_size_field(data: [u8], at: u64) -> Option<u64> {
     .Some(value)
 }
 
-pub fn sig_deb_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_deb_parse(data: [u8], off: u64) -> Option<Found> {
     if off > data.len() { return .None }
     let control_size = deb_size_field(data, off + 120)?
     // Past the 2-byte end of the control header, the control file, and 48 bytes
@@ -35,8 +33,7 @@ pub fn sig_deb_parse(data: [u8], off: u64) -> Option<Hit> {
     let total_size = data_size_field + 10 + 2 + data_size
     if total_size > data.len() - off { return .None }
 
-    .Some(Hit {
-        name: "deb",
+    .Some(Found {
         offset: off,
         size: total_size,
         description: "Debian package file, total size: ${total_size} bytes",

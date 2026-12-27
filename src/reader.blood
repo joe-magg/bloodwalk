@@ -1,49 +1,51 @@
 /// Bounds-checked byte reader helpers shared by all signature parsers.
 /// The integer types are those of the Rust `structures::common::parse`. A getter
 /// returns None when out of bounds, and the parser then rejects the candidate.
+/// Always inlined: as parsers are called through `Signature.parse`, the compiler would
+/// otherwise call these, which doubles the cost of parsers that read many small fields.
 namespace bloodwalk
 
-@inline
+@inline(always)
 pub fn has_bytes(data: [u8], off: u64, n: u64) -> bool {
     off <= data.len() && n <= data.len() - off
 }
 
-@inline
+@inline(always)
 pub fn get_u8(data: [u8], off: u64) -> Option<u8> {
     if off < data.len() { .Some(data[off]) } else { .None }
 }
 
-@inline
+@inline(always)
 pub fn get_u16le(data: [u8], off: u64) -> Option<u64> {
     if has_bytes(data, off, 2) { .Some(std.bytes.load_u16_le(data, off).to_u64()) } else { .None }
 }
 
-@inline
+@inline(always)
 pub fn get_u16be(data: [u8], off: u64) -> Option<u64> {
     if has_bytes(data, off, 2) { .Some(std.bytes.load_u16_be(data, off).to_u64()) } else { .None }
 }
 
-@inline
+@inline(always)
 pub fn get_u24le(data: [u8], off: u64) -> Option<u64> {
     if has_bytes(data, off, 3) { .Some(std.bytes.load_u24_le(data, off).to_u64()) } else { .None }
 }
 
-@inline
+@inline(always)
 pub fn get_u32le(data: [u8], off: u64) -> Option<u64> {
     if has_bytes(data, off, 4) { .Some(std.bytes.load_u32_le(data, off).to_u64()) } else { .None }
 }
 
-@inline
+@inline(always)
 pub fn get_u32be(data: [u8], off: u64) -> Option<u64> {
     if has_bytes(data, off, 4) { .Some(std.bytes.load_u32_be(data, off).to_u64()) } else { .None }
 }
 
-@inline
+@inline(always)
 pub fn get_u64le(data: [u8], off: u64) -> Option<u64> {
     if has_bytes(data, off, 8) { .Some(std.bytes.load_u64_le(data, off)) } else { .None }
 }
 
-@inline
+@inline(always)
 pub fn get_u64be(data: [u8], off: u64) -> Option<u64> {
     if has_bytes(data, off, 8) { .Some(std.bytes.load_u64_be(data, off)) } else { .None }
 }

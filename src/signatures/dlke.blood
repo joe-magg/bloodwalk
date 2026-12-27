@@ -7,13 +7,6 @@
 /// header_version is at most 4.
 namespace bloodwalk
 
-pub fn sig_dlke_magics() -> Vec<Magic> {
-    [
-        mk_magic("dlke", b"DLK6E8202001"),
-        mk_magic("dlke", b"DLK6E6110002"),
-    ]
-}
-
 priv fn sig_dlke_jboot_arm(data: [u8], off: u64) -> Option<u64> {
     if off > data.len() || !has_bytes(data, off, 80) { return .None }
     let b = off + 12
@@ -37,13 +30,12 @@ priv fn sig_dlke_jboot_arm(data: [u8], off: u64) -> Option<u64> {
     .Some(data_size)
 }
 
-pub fn sig_dlke_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_dlke_parse(data: [u8], off: u64) -> Option<Found> {
     let signature_size = sig_dlke_jboot_arm(data, off)?
     let second = off + 80 + signature_size
     let encrypted_size = sig_dlke_jboot_arm(data, second)?
     let size = 80 + signature_size + 80 + encrypted_size
-    .Some(Hit {
-        name: "dlke",
+    .Some(Found {
         offset: off,
         size: size,
         description: "DLK encrypted firmware, signature size: ${signature_size} bytes, encrypted data size: ${encrypted_size} bytes",

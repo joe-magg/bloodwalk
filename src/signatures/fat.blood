@@ -9,9 +9,7 @@ namespace bloodwalk
 
 priv const FAT_MAGIC_OFFSET: u64 = 0x01FE
 
-pub fn sig_fat_magics() -> Vec<Magic> { [mk_short_magic("fat", b"\x55\xaa", FAT_MAGIC_OFFSET)] }
-
-pub fn sig_fat_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_fat_parse(data: [u8], off: u64) -> Option<Found> {
     if off < FAT_MAGIC_OFFSET { return .None }
     let base = off - FAT_MAGIC_OFFSET
     if !has_bytes(data, base, 36) { return .None }
@@ -47,8 +45,7 @@ pub fn sig_fat_parse(data: [u8], off: u64) -> Option<Hit> {
     if total_size == 0 { return .None }
 
     let fat_type = if is_fat32 { "FAT32" } else { "FAT12/16" }
-    .Some(Hit {
-        name: "fat",
+    .Some(Found {
         offset: base,
         size: total_size,
         description: "FAT file system, type: ${fat_type}, total size: ${total_size} bytes",

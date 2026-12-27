@@ -2,8 +2,6 @@
 /// file header, at least two data blocks, and a zero word.
 namespace bloodwalk
 
-pub fn sig_lzop_magics() -> Vec<Magic> { [mk_magic("lzop", b"\x89LZO\x00\r\n\x1A\n")] }
-
 priv fn lzop_header_size(data: [u8], off: u64) -> Option<u64> {
     if !has_bytes(data, off, 21) { return .None }
     let version = get_u16be(data, off + 9)?
@@ -33,7 +31,7 @@ priv fn lzop_block_size(data: [u8], at: u64) -> Option<u64> {
     .Some(12 + compressed_size)
 }
 
-pub fn sig_lzop_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_lzop_parse(data: [u8], off: u64) -> Option<Found> {
     if !starts_with(data, off, b"\x89LZO\x00\r\n\x1A\n") { return .None }
     let header_size = lzop_header_size(data, off)?
     let at = off + header_size
@@ -46,8 +44,7 @@ pub fn sig_lzop_parse(data: [u8], off: u64) -> Option<Hit> {
     if get_u32be(data, at)? != 0 { return .None }
 
     let size = at + 4 - off
-    .Some(Hit {
-        name: "lzop",
+    .Some(Found {
         offset: off,
         size: size,
         description: "LZO compressed data, total size: ${size} bytes",

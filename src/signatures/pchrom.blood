@@ -7,14 +7,12 @@
 /// the magic); the largest finite limit sets the size, plus the 16-byte header.
 namespace bloodwalk
 
-pub fn sig_pchrom_magics() -> Vec<Magic> { [mk_magic("pchrom", b"\x5a\xa5\xf0\x0f")] }
-
 @overflow(wrap)
 priv fn sig_pchrom_sub(a: u64, b: u64) -> u64 {
     a - b
 }
 
-pub fn sig_pchrom_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_pchrom_parse(data: [u8], off: u64) -> Option<Found> {
     if off < 16 || off > data.len() { return .None }
     let start = off - 16
     if !has_bytes(data, off, 8) { return .None }
@@ -43,8 +41,7 @@ pub fn sig_pchrom_parse(data: [u8], off: u64) -> Option<Hit> {
 
     let header_size = 16
     let size = header_size + image_size
-    .Some(Hit {
-        name: "pchrom",
+    .Some(Found {
         offset: start,
         size: size,
         description: "Intel serial flash for PCH ROM",

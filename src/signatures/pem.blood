@@ -4,30 +4,6 @@
 /// parsers do not check the magic again; the scanner calls the right one.
 namespace bloodwalk
 
-pub fn sig_pem_certificate_magics() -> Vec<Magic> { [mk_magic("pem_certificate", b"-----BEGIN CERTIFICATE-----")] }
-
-pub fn sig_pem_public_key_magics() -> Vec<Magic> {
-    [
-        mk_magic("pem_public_key", b"-----BEGIN PUBLIC KEY-----"),
-        mk_magic("pem_public_key", b"-----BEGIN RSA PUBLIC KEY-----"),
-        mk_magic("pem_public_key", b"-----BEGIN DSA PUBLIC KEY-----"),
-        mk_magic("pem_public_key", b"-----BEGIN ECDSA PUBLIC KEY-----"),
-    ]
-}
-
-pub fn sig_pem_private_key_magics() -> Vec<Magic> {
-    [
-        mk_magic("pem_private_key", b"-----BEGIN PRIVATE KEY-----"),
-        mk_magic("pem_private_key", b"-----BEGIN EC PRIVATE KEY-----"),
-        mk_magic("pem_private_key", b"-----BEGIN RSA PRIVATE KEY-----"),
-        mk_magic("pem_private_key", b"-----BEGIN DSA PRIVATE KEY-----"),
-        mk_magic("pem_private_key", b"-----BEGIN OPENSSH PRIVATE KEY-----"),
-        mk_magic("pem_private_key", b"-----BEGIN ANY PRIVATE KEY-----"),
-        mk_magic("pem_private_key", b"-----BEGIN ENCRYPTED PRIVATE KEY-----"),
-        mk_magic("pem_private_key", b"-----BEGIN TSS2 PRIVATE KEY-----"),
-    ]
-}
-
 /// Where the END line at `at` ends, if it is one.
 priv fn pem_end_line(data: [u8], at: u64) -> Option<u64> {
     for kind in ["PUBLIC KEY-----", "CERTIFICATE-----", "PRIVATE KEY-----", "EC PRIVATE KEY-----",
@@ -99,27 +75,14 @@ priv fn pem_is_valid(block: [u8]) -> bool {
     try { std.bytes.validate_utf8(block)?; true } catch { std.Malformed { .. } => false }
 }
 
-priv fn pem_parse(input: std.ReadMap, off: u64, name: str, description: str, mut end_line: NextFound) -> Option<Hit> {
+pub fn sig_pem_parse(input: std.ReadMap, off: u64, description: str, mut end_line: NextFound) -> Option<Found> {
     let size = pem_size(input, off, mut end_line)?
     if !pem_is_valid(input.view_of()[off..off + size]) { return .None }
-    .Some(Hit {
-        name: name.clone(),
+    .Some(Found {
         offset: off,
         size: size,
         description: description.clone(),
         confidence: CONF_HIGH,
         declined: off == 0 && size == input.len(),
     })
-}
-
-pub fn sig_pem_certificate_parse(input: std.ReadMap, off: u64, mut end_line: NextFound) -> Option<Hit> {
-    pem_parse(input, off, "pem_certificate", "PEM certificate", mut end_line)
-}
-
-pub fn sig_pem_public_key_parse(input: std.ReadMap, off: u64, mut end_line: NextFound) -> Option<Hit> {
-    pem_parse(input, off, "pem_public_key", "PEM public key", mut end_line)
-}
-
-pub fn sig_pem_private_key_parse(input: std.ReadMap, off: u64, mut end_line: NextFound) -> Option<Hit> {
-    pem_parse(input, off, "pem_private_key", "PEM private key", mut end_line)
 }

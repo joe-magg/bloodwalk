@@ -133,13 +133,10 @@ pub fn matter_parse_header(data: [u8]) -> Option<MatterOtaHeader> {
     .Some(result)
 }
 
-pub fn sig_matter_ota_magics() -> Vec<Magic> { [mk_short_magic("matter_ota", MATTER_MAGIC.to_vec(), 0)] }
-
-pub fn sig_matter_ota_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_matter_ota_parse(data: [u8], off: u64) -> Option<Found> {
     if !starts_with(data, off, MATTER_MAGIC) || off >= data.len() { return .None }
     let h = matter_parse_header(data[off..])?
-    .Some(Hit {
-        name: "matter_ota",
+    .Some(Found {
         offset: off,
         size: h.header_size,
         description: "Matter OTA firmware, total size: ${h.total_size} bytes, tlv header size: ${h.header_size} bytes, vendor id: 0x${std.text.fmt_hex_u64(h.vendor_id, 0)}, product id: 0x${std.text.fmt_hex_u64(h.product_id, 0)}, version: ${h.version}, payload size: ${h.payload_size} bytes, digest type: ${h.image_digest_type}, payload digest: ${h.image_digest}",

@@ -19,8 +19,6 @@ pub struct Mh01Header {
     total_size: u64
 }
 
-pub fn sig_mh01_magics() -> Vec<Magic> { [mk_magic("mh01", b"MH01")] }
-
 /// Parse the 32-byte header at `off` and its IV; all offsets are relative to `off`.
 pub fn sig_mh01_header(data: [u8], off: u64) -> Option<Mh01Header> {
     if off > data.len() || !has_bytes(data, off, 32) { return .None }
@@ -45,13 +43,12 @@ pub fn sig_mh01_header(data: [u8], off: u64) -> Option<Mh01Header> {
     })
 }
 
-pub fn sig_mh01_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_mh01_parse(data: [u8], off: u64) -> Option<Found> {
     let header = sig_mh01_header(data, off)?
     let crypt_start = off + header.encrypted_data_offset
     if crypt_start > data.len() { return .None }
     let crypt_desc = openssl_description(data, crypt_start)?
-    .Some(Hit {
-        name: "mh01",
+    .Some(Found {
         offset: off,
         size: header.total_size,
         description: "D-Link MH01 firmware image, signed, encrypted with ${crypt_desc}, IV: ${header.iv}, total size: ${header.total_size} bytes",

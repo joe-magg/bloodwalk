@@ -2,15 +2,6 @@
 /// blocks, each with a magic of its own, until the end-of-stream block.
 namespace bloodwalk
 
-pub fn sig_lzfse_magics() -> Vec<Magic> {
-    [
-        mk_magic("lzfse", b"bvx-"),
-        mk_magic("lzfse", b"bvx1"),
-        mk_magic("lzfse", b"bvx2"),
-        mk_magic("lzfse", b"bvxn"),
-    ]
-}
-
 /// Size of the block at `at`, header included, unless it is the last.
 priv fn lzfse_block_size(data: [u8], at: u64) -> Option<u64> {
     if starts_with(data, at, b"bvx-") {
@@ -41,7 +32,7 @@ priv fn lzfse_block_size(data: [u8], at: u64) -> Option<u64> {
     .None
 }
 
-pub fn sig_lzfse_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_lzfse_parse(data: [u8], off: u64) -> Option<Found> {
     let at = off
     while !starts_with(data, at, b"bvx$") {
         let block_size = lzfse_block_size(data, at)?
@@ -49,8 +40,7 @@ pub fn sig_lzfse_parse(data: [u8], off: u64) -> Option<Hit> {
         at = at + block_size
     }
     let size = at + 4 - off
-    .Some(Hit {
-        name: "lzfse",
+    .Some(Found {
         offset: off,
         size: size,
         description: "LZFSE compressed data, total size: ${size} bytes",

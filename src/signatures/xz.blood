@@ -6,8 +6,6 @@
 /// offset in the file with the size of what is left of it).
 namespace bloodwalk
 
-pub fn sig_xz_magics() -> Vec<Magic> { [mk_magic("xz", b"\xFD7zXZ\x00")] }
-
 priv fn xz_header_ok(data: [u8], at: u64) -> bool {
     has_bytes(data, at, 12) && std.hash.crc32(data[at + 6..at + 8]) == std.bytes.load_u32_le(data, at + 8)
 }
@@ -16,9 +14,9 @@ priv fn xz_header_ok(data: [u8], at: u64) -> bool {
 @derive(Copy)
 pub enum XzFirst { Unknown, Damaged, Size(u64) }
 
-pub fn sig_xz_parse(input: std.ReadMap, off: u64) -> Option<Hit> { sig_xz_hit(input, off, .Unknown) }
+pub fn sig_xz_parse(input: std.ReadMap, off: u64) -> Option<Found> { sig_xz_hit(input, off, .Unknown) }
 
-pub fn sig_xz_hit(input: std.ReadMap, off: u64, first: XzFirst) -> Option<Hit> {
+pub fn sig_xz_hit(input: std.ReadMap, off: u64, first: XzFirst) -> Option<Found> {
     let data = input.view_of()
     if !xz_header_ok(data, off) { return .None }
     let size = 0u64
@@ -40,12 +38,11 @@ pub fn sig_xz_hit(input: std.ReadMap, off: u64, first: XzFirst) -> Option<Hit> {
     }
     let state = if damaged { ", valid header with malformed data stream" } else { "" }
     let total = if size > 0 { ", total size: ${size} bytes" } else { "" }
-    .Some(Hit {
-        name: "xz",
+    .Some(Found {
         offset: off,
         size: size,
         description: "XZ compressed data${state}${total}",
         confidence: CONF_HIGH,
-        prefer: if damaged { "7zip" } else { "" },
+        prefer: if damaged { .Some(Tool.SevenZip) } else { .None },
     })
 }

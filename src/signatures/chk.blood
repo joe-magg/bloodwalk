@@ -9,9 +9,7 @@ priv const CHK_MAGIC: [u8; 4] = b"*#$^"
 priv const CHK_STRUCT_SIZE: u64 = 40
 priv const CHK_MAX_HEADER_SIZE: u64 = 100
 
-pub fn sig_chk_magics() -> Vec<Magic> { [mk_magic("chk", CHK_MAGIC.to_vec())] }
-
-pub fn sig_chk_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_chk_parse(data: [u8], off: u64) -> Option<Found> {
     if !has_bytes(data, off, CHK_STRUCT_SIZE) || !starts_with(data, off, CHK_MAGIC) { return .None }
 
     let header_size = get_u32be(data, off + 4)?
@@ -29,8 +27,7 @@ pub fn sig_chk_parse(data: [u8], off: u64) -> Option<Hit> {
     if available_data < image_total_size || image_total_size <= header_size { return .None }
 
     let desc = "CHK firmware header, board ID: ${board_id}, header size: ${header_size} bytes, data size: ${data_size} bytes"
-    .Some(Hit {
-        name: "chk",
+    .Some(Found {
         offset: off,
         size: header_size,
         description: desc,

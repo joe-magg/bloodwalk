@@ -58,7 +58,7 @@ priv fn new_ids(n: u64) -> Vec<str> needs { std.sys.Random } {
 /// Port of main.rs `should_display`: beyond the first file, only show results
 /// that extracted something or that are always of interest.
 priv fn should_display(hits: [Hit], statuses: [HitExtraction], first: bool, verbose: bool) -> bool {
-    first || verbose || statuses.any({ s => s.attempted }) || hits.any({ h => always_display(h.name) })
+    first || verbose || statuses.any({ s => s.attempted }) || hits.any({ h => signature(h.sig).always_display })
 }
 
 /// What upstream exits with where it gives up,

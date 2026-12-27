@@ -10,8 +10,6 @@ priv const DTB_TOKEN_PROP: u64 = 3
 priv const DTB_TOKEN_NOP: u64 = 4
 priv const DTB_TOKEN_EOF: u64 = 9
 
-pub fn sig_dtb_magics() -> Vec<Magic> { [mk_magic("dtb", DTB_MAGIC.to_vec())] }
-
 @derive(Copy)
 pub struct DtbHeader {
     total_size: u64
@@ -67,15 +65,14 @@ pub fn dtb_parse_header(data: [u8], off: u64) -> Option<DtbHeader> {
     })
 }
 
-pub fn sig_dtb_parse(data: [u8], off: u64) -> Option<Hit> {
+pub fn sig_dtb_parse(data: [u8], off: u64) -> Option<Found> {
     if !starts_with(data, off, DTB_MAGIC) { return .None }
     let header = dtb_parse_header(data, off)?
     let struct_end = off + header.struct_offset + header.struct_size
     let strings_end = off + header.strings_offset + header.strings_size
     if data.len() < struct_end || data.len() < strings_end { return .None }
 
-    .Some(Hit {
-        name: "dtb",
+    .Some(Found {
         offset: off,
         size: header.total_size,
         description: "Device tree blob (DTB), version: ${header.version}, CPU ID: ${header.cpu_id}, total size: ${header.total_size} bytes",
