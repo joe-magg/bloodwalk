@@ -57,10 +57,10 @@ pub enum Extractor {
 
 pub fn signature(sig: Sig) -> Signature {
     match sig {
-        .Gzip => Signature { description: "gzip compressed data", magics: { => [b"\x1F\x8B\x08"] }, parse: .Input(sig_gzip_parse), extractor: .BuiltIn(.Gzip) },
+        .Gzip => Signature { description: "gzip compressed data", magics: { => [b"\x1F\x8B\x08"] }, parse: .Input(sig_gzip_parse), extractor: .BuiltIn(.Stream) },
         .Deb => Signature { description: "Debian package file", magics: { => [b"!<arch>\ndebian-binary   "] }, parse: .Bytes(sig_deb_parse), extractor: .None },
         .SevenZip => Signature { description: "7-zip archive data", magics: { => [b"7z\xBC\xAF\x27\x1C"] }, parse: .Bytes(sig_7z_parse), extractor: .Tool(.SevenZip) },
-        .Xz => Signature { description: "XZ compressed data", magics: { => [b"\xFD7zXZ\x00"] }, parse: .Input(sig_xz_parse), extractor: .BuiltIn(.Lzma) },
+        .Xz => Signature { description: "XZ compressed data", magics: { => [b"\xFD7zXZ\x00"] }, parse: .Input(sig_xz_parse), extractor: .BuiltIn(.Stream) },
         .Tarball => Signature {
             description: "POSIX tar archive",
             magics: { => [b"ustar\x00", b"ustar  \x00"] },
@@ -74,9 +74,9 @@ pub fn signature(sig: Sig) -> Signature {
             extractor: .Tool(.Sasquatch),
         },
         .Dlob => Signature { description: "DLOB firmware header", magics: { => [DLOB_MAGIC.to_vec()] }, parse: .Bytes(sig_dlob_parse), extractor: .None },
-        .Lzma => Signature { description: "LZMA compressed data", magics: lzma_magics, parse: .Input(sig_lzma_parse), extractor: .BuiltIn(.Lzma) },
+        .Lzma => Signature { description: "LZMA compressed data", magics: lzma_magics, parse: .Input(sig_lzma_parse), extractor: .BuiltIn(.Stream) },
         .Bmp => Signature { description: "BMP image (Bitmap)", magics: { => [b"BM"] }, parse: .Bytes(sig_bmp_parse), extractor: .Parts, do_not_recurse: true },
-        .Bzip2 => Signature { description: "bzip2 compressed data", magics: bzip2_magics, parse: .Input(sig_bzip2_parse), extractor: .BuiltIn(.Bzip2) },
+        .Bzip2 => Signature { description: "bzip2 compressed data", magics: bzip2_magics, parse: .Input(sig_bzip2_parse), extractor: .BuiltIn(.Stream) },
         .Uimage => Signature { description: "uImage firmware image", magics: { => [b"\x27\x05\x19\x56", b"OKLI"] }, parse: .Input(sig_uimage_parse), extractor: .Parts },
         .Packimg => Signature { description: "PackImg firmware header", magics: { => [b"--PaCkImGs--"] }, parse: .Bytes(sig_packimg_parse), extractor: .None },
         .Crc32 => Signature { description: "CRC32 polynomial table", magics: { => [CRC32_BE.to_vec(), CRC32_LE.to_vec()] }, parse: .Bytes(sig_crc32_parse), extractor: .None },
@@ -178,9 +178,9 @@ pub fn signature(sig: Sig) -> Signature {
             magics: { => [b"\x78\x9C", b"\x78\xDA", b"\x78\x5E"] },
             only_at: .Some(0),
             parse: .Input(sig_zlib_parse),
-            extractor: .BuiltIn(.Zlib),
+            extractor: .BuiltIn(.Stream),
         },
-        .GpgSigned => Signature { description: "GPG signed file", magics: { => [b"\xA3\x01"] }, only_at: .Some(0), parse: .Input(sig_gpg_parse), extractor: .BuiltIn(.Gpg) },
+        .GpgSigned => Signature { description: "GPG signed file", magics: { => [b"\xA3\x01"] }, only_at: .Some(0), parse: .Input(sig_gpg_parse), extractor: .BuiltIn(.Stream) },
         .PemCertificate => Signature {
             description: "PEM certificate",
             magics: { => [b"-----BEGIN CERTIFICATE-----"] },

@@ -3,8 +3,8 @@ namespace bloodwalk
 
 @derive(Copy)
 pub enum BuiltIn {
-    AndroidSparse, Arcadyan, Autel, Bzip2, Csman, DahuaZip, Dms, Dtb, Encfw, Gpg, Gzip, Lzma, Mh01,
-    Romfs, VxworksSymtab, Wince, Zlib
+    AndroidSparse, Arcadyan, Autel, Csman, DahuaZip, Dms, Dtb, Encfw, Mh01, Romfs, Stream,
+    VxworksSymtab, Wince
 }
 
 /// `size` is 0 if nothing was recognised.
@@ -23,21 +23,16 @@ pub fn extract_built_in(extractor: BuiltIn, input: std.ReadMap, hit: Hit, outdir
         .AndroidSparse => ext_android_sparse(input, off, outdir),
         .Arcadyan => ext_arcadyan(input, off, outdir),
         .Autel => ext_autel(input, off, outdir),
-        .Bzip2 => ext_bzip2(input, off, outdir),
         .Csman => ext_csman(input, off, outdir),
         .DahuaZip => ext_dahua_zip(input, off, outdir),
         .Dms => ext_dms(input, off, outdir),
         .Dtb => ext_dtb(input, off, outdir),
         .Encfw => ext_encfw(input, off, outdir),
-        .Gpg => ext_gpg(input, off, outdir),
-        .Gzip => ext_gzip(input, off, outdir),
-        // The decoder tells LZMA and XZ apart, as Binwalk's does.
-        .Lzma => ext_lzma(input, off, outdir),
         .Mh01 => ext_mh01(input, hit, outdir),
         .Romfs => ext_romfs(input, off, outdir),
+        .Stream => ext_stream(hit.sig, input, off, outdir),
         .VxworksSymtab => ext_vxworks_symtab(input, off, outdir),
         .Wince => ext_wince(input, off, outdir),
-        .Zlib => ext_zlib(input, off, outdir),
     }
 }
 
@@ -49,12 +44,8 @@ pub fn extract_built_in(extractor: BuiltIn, input: std.ReadMap, hit: Hit, outdir
 pub fn parse_extracting(sig: Sig, input: std.ReadMap, off: u64, outdir: str) -> (Option<Found>, Option<ExtrResult>) needs { std.sys.Fs } {
     let data = input.view_of()
     let r = match sig {
-        .Gzip => ext_gzip(input, off, outdir),
-        .Zlib => ext_zlib(input, off, outdir),
-        .GpgSigned => ext_gpg(input, off, outdir),
-        .Bzip2 => ext_bzip2(input, off, outdir),
-        .Xz => ext_lzma(input, off, outdir),
-        .Lzma if sig_lzma_header_ok(data, off) => ext_lzma(input, off, outdir),
+        .Gzip | .Zlib | .GpgSigned | .Bzip2 | .Xz => ext_stream(sig, input, off, outdir),
+        .Lzma if sig_lzma_header_ok(data, off) => ext_stream(sig, input, off, outdir),
         _ => return (parse_sig(sig, input, off), .None),
     }
     settle_extraction(sig, input, off, outdir, r)

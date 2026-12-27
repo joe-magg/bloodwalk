@@ -21,8 +21,7 @@ pub fn sig_arcadyan_parse(data: [u8], off: u64) -> Option<Found> {
     if deobf.len() <= 4 { return .None }
     let plain = std.ReadMap.from_bytes(std.bytes.Bytes.from_vec(move deobf))
     defer close_input(move plain)
-    let (ok, _, out_len) = lzma_auto_decompress_count(plain, 4)
-    if !ok || out_len == 0 { return .None }
+    if lzma_decode(plain, 4, { _p => true }) is .None { return .None }
 
     .Some(Found {
         offset: start,

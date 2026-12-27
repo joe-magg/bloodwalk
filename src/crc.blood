@@ -45,11 +45,12 @@ priv fn crc64_word(tab: [u64; 2048], x: u64) -> u64 {
         ^ tab[768 + ((x >> 32) & 0xFF)] ^ tab[512 + ((x >> 40) & 0xFF)] ^ tab[256 + ((x >> 48) & 0xFF)] ^ tab[x >> 56]
 }
 
-/// Feed `data` into a raw CRC-64 state (no inversions). Four words at a time, each with a
-/// state of its own, as the lookups for one word would otherwise wait for the last one's.
+/// The CRC-64 of `data` after something whose CRC-64 is `before`, or 0. Four words at a time,
+/// each with a state of its own, as the lookups for one word would otherwise wait for the
+/// last one's.
 @overflow(wrap)
-pub fn crc64_update(start: u64, data: [u8]) -> u64 {
-    let crc = start
+pub fn crc64_from(before: u64, data: [u8]) -> u64 {
+    let crc = ~before
     let at = 0u64
     if data.len() >= 64 {
         let (a, b, c, d) = (crc, 0u64, 0u64, 0u64)
@@ -75,7 +76,7 @@ pub fn crc64_update(start: u64, data: [u8]) -> u64 {
         crc = (crc >> 8) ^ CRC64_TAB[(crc ^ data[at].to_u64()) & 0xFF]
         at = at + 1
     }
-    crc
+    ~crc
 }
 
 /// Standard zlib CRC-32, which is what upstream's `common::crc32` computes;
