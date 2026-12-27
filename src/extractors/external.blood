@@ -56,19 +56,12 @@ pub fn external_tool(tool: Tool) -> ExternalTool {
     }
 }
 
-pub struct ToolOutcome {
-    ok: bool = false
-    /// The command that was run, if one was.
-    ran: str = ""
-    /// The command, if it could not be started: most likely it is not installed.
-    not_run: str = ""
-}
-
-/// Carve `data[off .. off + size]` into `outdir`, run the tool on it there, and
+/// Carve `data[off .. off + size]` into `result.output_dir`, run the tool on it there, and
 /// delete the carved file. `file_path` is the file `data` was read from; when
 /// the hit spans all of it, a symlink stands in for the carved copy, unless there is no
 /// such file because the data came from standard input.
-pub fn run_external(tool: ExternalTool, name: str, input: std.ReadMap, file_path: str, off: u64, size: u64, outdir: str) -> ToolOutcome needs { std.sys.Fs, std.sys.Process } {
+pub fn run_external(tool: ExternalTool, name: str, input: std.ReadMap, file_path: str, off: u64, size: u64, mut result: HitExtraction) needs { std.sys.Fs, std.sys.Process } {
+    let outdir = result.output_dir.clone()
     let data = input.view_of()
     let carved_name = "${name}_${std.text.fmt_hex_u64_upper(off, 0)}.${tool.extension}"
     let carved = "${outdir}/${carved_name}"
@@ -80,7 +73,7 @@ pub fn run_external(tool: ExternalTool, name: str, input: std.ReadMap, file_path
     } else {
         carve_input(outdir, carved_name, input, off, size)
     }
-    if !placed { return ToolOutcome {} }
+    if !placed { return }
 
     let argv = Vec.new<str>()
     let command = tool.command.clone()
@@ -89,9 +82,10 @@ pub fn run_external(tool: ExternalTool, name: str, input: std.ReadMap, file_path
     let exit = run_tool(argv, outdir)
     // Some tools consume their input, so failing to remove it is fine.
     let _ = try { std.sys.Fs.remove(carved)?; true } catch { std.sys.IoError { .. } => false }
-    match exit {
-        .None => ToolOutcome { not_run: command },
-        .Some(std.sys.Exit.Code { code }) => ToolOutcome { ok: code == 0 || tool.exit_codes.any({ c => c == code.to_u64() }), ran: command },
-        .Some(_) => ToolOutcome { ran: command },
+    if exit is .None {
+        result.not_run = command
+        return
     }
+    result.extractor = command
+    result.success = exit is .Some(std.sys.Exit.Code { code }) && (code == 0 || tool.exit_codes.any({ c => c == code.to_u64() }))
 }

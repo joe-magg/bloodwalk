@@ -4,19 +4,6 @@
 /// Deviation: the log replaces an existing file, to which upstream adds a second list.
 namespace bloodwalk
 
-/// Outcome for one hit. `attempted` is false when it has no extractor or its
-/// parser declined extraction. `size` is known only for internal extractors.
-pub struct HitExtraction {
-    attempted: bool
-    success: bool
-    output_dir: str
-    do_not_recurse: bool
-    extractor: str = ""
-    size: Option<u64> = .None
-    /// An external command that could not be started.
-    not_run: str = ""
-}
-
 /// Format 16 bytes as a version 4 UUID.
 pub fn uuid_text(raw: [u8]) -> str {
     let out = ""
@@ -37,17 +24,17 @@ pub fn json_quote(s: str) -> str {
 }
 
 /// One `{"Analysis": ..}` log entry. `ids` holds one UUID per hit.
-pub fn analysis_json(file_path: str, hits: [Hit], extractions: [HitExtraction], ids: [str]) -> str {
+pub fn analysis_json(file_path: str, hits: [Hit], ids: [str]) -> str {
     let map = Vec.new<str>()
     let done = Vec.new<str>()
     for i in 0..hits.len() {
         map.push("      {\n        \"offset\": ${hits[i].offset},\n        \"id\": \"${ids[i]}\",\n        \"size\": ${hits[i].size},\n        \"name\": ${json_quote(hits[i].sig.name())},\n        \"confidence\": ${hits[i].confidence},\n        \"description\": ${json_quote(hits[i].description)},\n        \"always_display\": ${signature(hits[i].sig).always_display},\n        \"extraction_declined\": ${hits[i].declined}\n      }")
-        if i < extractions.len() && extractions[i].attempted {
-            let size = match extractions[i].size {
+        if hits[i].extraction is .Some(x) {
+            let size = match x.size {
                 .Some(n) => "${n}",
                 .None => "null",
             }
-            done.push("      \"${ids[i]}\": {\n        \"size\": ${size},\n        \"success\": ${extractions[i].success},\n        \"extractor\": ${json_quote(extractions[i].extractor)},\n        \"do_not_recurse\": ${extractions[i].do_not_recurse},\n        \"output_directory\": ${json_quote(extractions[i].output_dir)}\n      }")
+            done.push("      \"${ids[i]}\": {\n        \"size\": ${size},\n        \"success\": ${x.success},\n        \"extractor\": ${json_quote(x.extractor)},\n        \"do_not_recurse\": ${x.do_not_recurse},\n        \"output_directory\": ${json_quote(x.output_dir)}\n      }")
         }
     }
     let map_text = if map.len() == 0 { "[]" } else { "[\n${std.text.join(map, ",\n")}\n    ]" }
