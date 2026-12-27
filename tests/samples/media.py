@@ -353,6 +353,7 @@ def main():
     # Trailing invalid block is not included in size; two valid blocks remain.
     bad_block = pcapng_idb(0x80000001, False)
     emit(out, "pcapng_reserved_bit_stops.bin", cap_le + bad_block)
+    emit(out, "pcapng_reserved_bit_alone.bin", cap_le + pcapng_idb(0x80000000, False))
     # Footer mismatch on second block leaves only the section (rejected).
     bad_footer = pcapng_idb(1, False)
     bad_footer = bad_footer[:16] + u32le(24)

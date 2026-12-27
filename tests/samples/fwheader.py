@@ -54,6 +54,9 @@ def gen_uimage(outdir):
     ok = uimage()
     okli = uimage(magic=b"OKLI")
     write(outdir, "uimage_ok.bin", ok)
+    # Every number that has a name, and the first ones that have none.
+    write(outdir, "uimage_names.bin", b"".join(
+        uimage(**{field: n}) for field, last in (("os", 30), ("cpu", 28), ("image", 45), ("comp", 7)) for n in range(last + 1)))
     write(outdir, "uimage_embedded.bin", prefix(13) + ok)
     write(outdir, "uimage_okli.bin", okli)
     write(outdir, "uimage_okli_embedded.bin", prefix(9) + okli)

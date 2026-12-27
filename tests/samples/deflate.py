@@ -173,6 +173,7 @@ def main():
     write(outdir, "gzip_all_fields.gz", gzip_member(b"all fields\n", hdr_all))
     for osid, label in [(0, "fat"), (13, "acorn"), (255, "unknown")]:
         write(outdir, f"gzip_os_{label}.gz", gzip_member(b"os\n", gzip_header(osid=osid)))
+    write(outdir, "gzip_os_all.bin", b"".join(gzip_member(b"os\n", gzip_header(osid=n)) for n in range(256)))
     write(outdir, "gzip_os_14_invalid.bin", gzip_member(b"x", gzip_header(osid=14)))
     h = gzip_header(mtime=0)
     write(outdir, "gzip_wrong_method.bin", b"\x1f\x8b\x07\x00\x00\x00\x00\x00\x00\x03" + raw_deflate(b"x"))
