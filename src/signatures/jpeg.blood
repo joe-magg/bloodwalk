@@ -44,7 +44,6 @@ priv fn jpeg_data_size(input: std.ReadMap, off: u64) -> Option<u64> {
 pub fn sig_jpeg_parse(input: std.ReadMap, off: u64) -> Option<Found> {
     let size = jpeg_data_size(input, off)?
     .Some(Found {
-        offset: off,
         size: size,
         description: "JPEG image, total size: ${size} bytes",
         confidence: CONF_MED,

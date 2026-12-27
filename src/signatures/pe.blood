@@ -63,7 +63,6 @@ pub fn sig_pe_parse(data: [u8], off: u64) -> Option<Found> {
     let machine_name = pe_machine_name(machine)?
 
     .Some(Found {
-        offset: off,
         size: 0,
         description: "Windows PE binary, machine type: ${machine_name}",
         confidence: CONF_MED,

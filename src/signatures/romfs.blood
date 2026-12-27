@@ -26,9 +26,6 @@ priv fn romfs_align16(x: u64) -> u64 {
 
 /// Port of structures/romfs.rs parse_romfs_header.
 priv fn romfs_parse_header(data: [u8], off: u64) -> Option<RomfsHeader> {
-    let magic = get_u64be(data, off)?
-    // "-rom1fs-" (redundant after the magic table match).
-    if magic != 0x2d726f6d3166732d { return .None }
     let image_size = get_u32be(data, off + 8)?
     if image_size <= 16 { return .None }
 
@@ -143,7 +140,6 @@ pub fn sig_romfs_parse(data: [u8], off: u64) -> Option<Found> {
 
     let size = header.image_size
     .Some(Found {
-        offset: off,
         size: size,
         description: "RomFS filesystem, volume name: \"${header.volume_name}\", total size: ${size} bytes",
         confidence: CONF_HIGH,

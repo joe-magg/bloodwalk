@@ -3,21 +3,14 @@
 /// declared filesystem size.
 namespace bloodwalk
 
-priv const LOGFS_MAGIC: [u8; 8] = b"\x7a\x3a\x8e\x5c\xb9\xd5\xbf\x67"
-priv const LOGFS_MAGIC_OFFSET: u64 = 0x18
-
 pub fn sig_logfs_parse(data: [u8], off: u64) -> Option<Found> {
-    if off < LOGFS_MAGIC_OFFSET { return .None }
-    let base = off - LOGFS_MAGIC_OFFSET
-    // Superblock structure: 88 bytes starting at magic, ending at base + 0x18 + 88.
-    if !has_bytes(data, base, LOGFS_MAGIC_OFFSET + 88) || !starts_with(data, off, LOGFS_MAGIC) { return .None }
+    if !has_bytes(data, off, 0x18 + 88) { return .None }
 
-    let pad0 = get_u32be(data, base + 42)?
-    let pad1 = get_u16be(data, base + 46)?
+    let pad0 = get_u32be(data, off + 42)?
+    let pad1 = get_u16be(data, off + 46)?
     if pad0 != 0 || pad1 != 0 { return .None }
-    let size = get_u64be(data, base + 48)?
+    let size = get_u64be(data, off + 48)?
     .Some(Found {
-        offset: base,
         size: size,
         description: "LogFS file system, total size: ${size} bytes",
         confidence: CONF_MED,

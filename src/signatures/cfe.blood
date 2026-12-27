@@ -1,19 +1,10 @@
-/// cfe: port of binwalk signatures/cfe.rs
-///
-/// CFE bootloader. The magic must be at least 28 bytes into the file; the hit is
-/// reported at `off - 28`, with MEDIUM confidence at offset 0 and LOW elsewhere.
+/// CFE bootloader: only its magic bytes are known.
 namespace bloodwalk
 
-priv const CFE_MAGIC_OFFSET: u64 = 28
-priv const CFE_MAGIC: [u8; 8] = b"CFE1CFE1"
-
-pub fn sig_cfe_parse(data: [u8], off: u64) -> Option<Found> {
-    if !starts_with(data, off, CFE_MAGIC) || off < CFE_MAGIC_OFFSET { return .None }
-    let start = off - CFE_MAGIC_OFFSET
+pub fn sig_cfe_parse(_data: [u8], off: u64) -> Option<Found> {
     .Some(Found {
-        offset: start,
         size: 0,
         description: "CFE bootloader",
-        confidence: if start == 0 { CONF_MED } else { CONF_LOW },
+        confidence: if off == 0 { CONF_MED } else { CONF_LOW },
     })
 }

@@ -11,7 +11,6 @@ pub fn sig_pdf_parse(data: [u8], off: u64) -> Option<Found> {
         if byte == 0x0A || byte == 0x0D { continue }
         if byte != 0x25 { return .None }
         return .Some(Found {
-            offset: off,
             size: 0,
             description: "PDF document, version 1.${version_minor - 0x30}",
             confidence: CONF_LOW,

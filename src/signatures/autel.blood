@@ -19,7 +19,6 @@ pub fn sig_autel_parse(data: [u8], off: u64) -> Option<Found> {
 
     let size = header_size + data_size
     .Some(Found {
-        offset: off,
         size: size,
         description: "Autel obfuscated firmware, header size: ${header_size} bytes, data size: ${data_size}, total size: ${size}",
         confidence: CONF_MED,

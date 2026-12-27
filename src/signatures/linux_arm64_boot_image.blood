@@ -1,36 +1,23 @@
-/// linux_arm64_boot_image: port of binwalk signatures/linux.rs
-/// (linux_arm64_boot_image_magic/parser) and structures/linux.rs
-/// (parse_linux_arm64_boot_image_header).
-///
-/// The magic is 8 zero bytes + "ARMd" at image offset 0x30. The 64-byte header has
-/// zero reserved fields, flags with only bit 0 set (big endian), a PE offset
-/// pointing at "PE" from the image start, and a reported size of 64.
+/// Linux kernel ARM64 boot image: the 64-byte header, which must point to a PE header.
 namespace bloodwalk
 
-priv const LINUX_ARM64_MAGIC_OFFSET: u64 = 0x30
-priv const LINUX_ARM64_MAGIC: [u8; 12] = b"\x00\x00\x00\x00\x00\x00\x00\x00ARMd"
-
 pub fn sig_linux_arm64_boot_image_parse(data: [u8], off: u64) -> Option<Found> {
-    if off < LINUX_ARM64_MAGIC_OFFSET { return .None }
-    let start = off - LINUX_ARM64_MAGIC_OFFSET
-    if !starts_with(data, off, LINUX_ARM64_MAGIC) { return .None }
-    if !has_bytes(data, start, 64) { return .None }
+    if !has_bytes(data, off, 64) { return .None }
 
-    let image_size = get_u64le(data, start + 16)?
-    let flags = get_u64le(data, start + 24)?
-    let reserved1 = get_u64le(data, start + 32)?
-    let reserved2 = get_u64le(data, start + 40)?
-    let reserved3 = get_u64le(data, start + 48)?
-    let pe_offset = get_u32le(data, start + 60)?
+    let image_size = get_u64le(data, off + 16)?
+    let flags = get_u64le(data, off + 24)?
+    let reserved1 = get_u64le(data, off + 32)?
+    let reserved2 = get_u64le(data, off + 40)?
+    let reserved3 = get_u64le(data, off + 48)?
+    let pe_offset = get_u32le(data, off + 60)?
 
     if reserved1 != 0 || reserved2 != 0 || reserved3 != 0 { return .None }
-    if pe_offset > data.len() - start { return .None }
-    if !starts_with(data, start + pe_offset, b"PE") { return .None }
+    if pe_offset > data.len() - off { return .None }
+    if !starts_with(data, off + pe_offset, b"PE") { return .None }
     if (flags & 0xFFFFFFFFFFFFFFF0) != 0 { return .None }
     let endianness = if (flags & 1) == 1 { "big" } else { "little" }
 
     .Some(Found {
-        offset: start,
         size: 64,
         description: "Linux kernel ARM64 boot image, ${endianness} endian, effective image size: ${image_size} bytes",
         confidence: CONF_MED,

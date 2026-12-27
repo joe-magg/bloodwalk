@@ -2,7 +2,6 @@
 /// entries. The extractor walks the same entries to write properties.
 namespace bloodwalk
 
-priv const DTB_MAGIC: [u8; 4] = b"\xd0\x0d\xfe\xed"
 priv const DTB_HEADER_SIZE: u64 = 40
 priv const DTB_TOKEN_BEGIN: u64 = 1
 priv const DTB_TOKEN_END: u64 = 2
@@ -66,14 +65,12 @@ pub fn dtb_parse_header(data: [u8], off: u64) -> Option<DtbHeader> {
 }
 
 pub fn sig_dtb_parse(data: [u8], off: u64) -> Option<Found> {
-    if !starts_with(data, off, DTB_MAGIC) { return .None }
     let header = dtb_parse_header(data, off)?
     let struct_end = off + header.struct_offset + header.struct_size
     let strings_end = off + header.strings_offset + header.strings_size
     if data.len() < struct_end || data.len() < strings_end { return .None }
 
     .Some(Found {
-        offset: off,
         size: header.total_size,
         description: "Device tree blob (DTB), version: ${header.version}, CPU ID: ${header.cpu_id}, total size: ${header.total_size} bytes",
         confidence: CONF_MED,

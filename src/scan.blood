@@ -36,7 +36,7 @@ priv fn magic_sigs() -> [Sig; 320] {
     sigs
 }
 
-/// Magic bytes looked for at one offset only.
+/// Magic bytes looked for at `at` only, where they are in a file that starts with the format.
 priv struct FixedMagic {
     sig: Sig
     at: u64
@@ -61,12 +61,11 @@ pub fn scan_state_new(include: [str], exclude: [str], search_all: bool) -> ScanS
     let fixed: Vec<FixedMagic> = []
     for sig in sigs {
         let s = signature(sig)
-        if search_all || !allowed[sig.tag()] { continue }
-        let .Some(at) = s.only_at else { continue }
+        if search_all || !allowed[sig.tag()] || !s.only_at_start { continue }
         let magics = s.magics
-        for bytes in move magics() { fixed.push(FixedMagic { sig, at, bytes }) }
+        for bytes in move magics() { fixed.push(FixedMagic { sig, at: s.magic_at, bytes }) }
     }
-    let everywhere = [allowed[MAGIC_SIGS[p].tag()] && (search_all || signature(MAGIC_SIGS[p]).only_at is .None) for p in 0..MAGICS.n_patterns]
+    let everywhere = [allowed[MAGIC_SIGS[p].tag()] && (search_all || !signature(MAGIC_SIGS[p]).only_at_start) for p in 0..MAGICS.n_patterns]
     ScanState {
         signature_count: allowed.count({ a => a }),
         pattern_count: fixed.len() + everywhere.count({ e => e }),
@@ -106,16 +105,17 @@ pub fn scan_input(state: ScanState, input: std.ReadMap, parse: |Sig, u64| -> Opt
     let available = data.len()
     let next_valid = 0u64
 
-    // Short signatures: only at their fixed offset from the start of the file,
+    // Short signatures: only at the start of the file,
     // and (upstream quirk) only if data extends past the magic bytes. Only the
     // first valid pattern of each signature counts.
     let done: Option<Sig> = .None
     for m in state.fixed {
         if done == .Some(m.sig) || available <= m.at + m.bytes.len() || !starts_with(data, m.at, m.bytes) { continue }
-        if parse(m.sig, m.at) is .Some(found) {
-            if found.confidence >= CONF_HIGH { next_valid = found.offset + found.size }
+        if parse(m.sig, 0) is .Some(found) {
+            let hit = Hit.of(m.sig, 0, found)
+            if hit.confidence >= CONF_HIGH { next_valid = hit.offset + hit.size }
             done = .Some(m.sig)
-            hits.push(Hit.of(m.sig, found))
+            hits.push(hit)
         }
     }
 
@@ -149,17 +149,21 @@ pub fn scan_input(state: ScanState, input: std.ReadMap, parse: |Sig, u64| -> Opt
             for p in ac_ending(MAGICS, node) {
                 if !state.wanted.patterns[p] { continue }
                 let sig = MAGIC_SIGS[p]
-                let magic_at = i - MAGICS.lens[p].to_u64()
-                let .Some(hit) = match signature(sig).parse {
-                    .Memo(parse_with) => parse_with(input, magic_at, mut memo).clone(),
-                    _ => parse(sig, magic_at),
+                let s = signature(sig)
+                let magic = i - MAGICS.lens[p].to_u64()
+                if magic < s.magic_at { continue }
+                let start = magic - s.magic_at
+                let .Some(found) = match s.parse {
+                    .Memo(parse_with) => parse_with(input, start, mut memo).clone(),
+                    _ => parse(sig, start),
                 } else { continue }
+                let hit = Hit.of(sig, start, found)
                 // Deviation: upstream's sum wraps around for a header that claims nearly
                 // 2^64 bytes, and it then misses everything after that header.
                 if hit.offset > available || hit.size > available - hit.offset { continue }
                 let end = hit.offset + hit.size
                 let skip = hit.confidence >= CONF_MED && hit.size > 0
-                hits.push(Hit.of(sig, hit))
+                hits.push(hit)
                 if skip {
                     next_valid = end
                     restart = true

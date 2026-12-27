@@ -44,7 +44,7 @@ pub fn aes_acceleration_table_magics() -> Vec<Vec<u8>> {
 }
 
 priv fn aes_table_hit(description: str, off: u64) -> Option<Found> {
-    .Some(Found { offset: off, size: 0, description: description.clone(), confidence: CONF_LOW })
+    .Some(Found { size: 0, description: description.clone(), confidence: CONF_LOW })
 }
 
 pub fn sig_aes_forward_table_parse(data: [u8], off: u64) -> Option<Found> {

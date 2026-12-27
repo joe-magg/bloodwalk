@@ -10,7 +10,6 @@ pub fn sig_sha256_parse(data: [u8], off: u64) -> Option<Found> {
         else if starts_with(data, off, SHA256_LE) { "little" }
         else { return .None }
     .Some(Found {
-        offset: off,
         size: 16,
         description: "SHA256 hash constants, ${endian} endian",
         confidence: CONF_LOW,

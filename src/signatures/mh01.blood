@@ -49,7 +49,6 @@ pub fn sig_mh01_parse(data: [u8], off: u64) -> Option<Found> {
     if crypt_start > data.len() { return .None }
     let crypt_desc = openssl_description(data, crypt_start)?
     .Some(Found {
-        offset: off,
         size: header.total_size,
         description: "D-Link MH01 firmware image, signed, encrypted with ${crypt_desc}, IV: ${header.iv}, total size: ${header.total_size} bytes",
         confidence: CONF_HIGH,

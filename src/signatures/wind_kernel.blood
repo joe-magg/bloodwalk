@@ -9,17 +9,14 @@ namespace bloodwalk
 priv const WIND_KERNEL_MAGIC: [u8; 13] = b"WIND version "
 
 pub fn sig_wind_kernel_parse(data: [u8], off: u64) -> Option<Found> {
-    if !starts_with(data, off, WIND_KERNEL_MAGIC) { return .None }
     let magic_size = WIND_KERNEL_MAGIC.len()
     let version_offset = off + magic_size
-    if version_offset > data.len() { return .None }
 
     let version_string = cstring(data, version_offset, data.len() - version_offset)
     if version_string.is_empty() { return .None }
 
     let size = magic_size + version_string.len()
     .Some(Found {
-        offset: off,
         size: size,
         description: "VxWorks WIND kernel version ${version_string}",
         confidence: CONF_LOW,

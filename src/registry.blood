@@ -25,9 +25,11 @@ pub struct Signature {
     /// Byte strings, any of which marks a place to try the parser at. A function, so that
     /// looking up a signature allocates nothing.
     magics: fn() -> Vec<Vec<u8>>
-    /// For magics too short to search for everywhere: the only offset to look at, unless
+    /// How far into the format the magic bytes are.
+    magic_at: u64 = 0
+    /// For magics too short to search for everywhere: try only the start of the file, unless
     /// `-a` is given.
-    only_at: Option<u64> = .None
+    only_at_start: bool = false
     /// Shown for extracted files even if nothing was extracted from them.
     always_display: bool = false
     parse: Parser
@@ -36,7 +38,8 @@ pub struct Signature {
     do_not_recurse: bool = false
 }
 
-/// What decides whether magic bytes at an offset are real, by what it needs.
+/// What decides whether magic bytes are real, by what it needs. It is told where the format
+/// would start, and can rely on one of the signature's magic bytes being `magic_at` from there.
 @derive(Copy)
 pub enum Parser {
     Bytes(fn([u8], u64) -> Option<Found>)
@@ -71,6 +74,7 @@ pub fn signature(sig: Sig) -> Signature {
         .Tarball => Signature {
             description: "POSIX tar archive",
             magics: { => [b"ustar\x00", b"ustar  \x00"] },
+            magic_at: 257,
             parse: .Memo({ input, off, mut memo => sig_tar_parse(input, off, mut memo.tar) }),
             extractor: .Tool(.Tar),
         },
@@ -80,7 +84,7 @@ pub fn signature(sig: Sig) -> Signature {
             parse: .Bytes(sig_squashfs_parse),
             extractor: .Tool(.Sasquatch),
         },
-        .Dlob => Signature { description: "DLOB firmware header", magics: { => [DLOB_MAGIC.to_vec()] }, parse: .Bytes(sig_dlob_parse), extractor: .None },
+        .Dlob => Signature { description: "DLOB firmware header", magics: { => [b"\x5e\xa3\xa4\x17"] }, parse: .Bytes(sig_dlob_parse), extractor: .None },
         .Lzma => Signature { description: "LZMA compressed data", magics: lzma_magics, parse: .Stream(.Lzma), extractor: .Output },
         .Bmp => Signature { description: "BMP image (Bitmap)", magics: { => [b"BM"] }, parse: .Bytes(sig_bmp_parse), extractor: .Parts, do_not_recurse: true },
         .Bzip2 => Signature { description: "bzip2 compressed data", magics: bzip2_magics, parse: .Stream(.Bzip2), extractor: .Output },
@@ -94,7 +98,7 @@ pub fn signature(sig: Sig) -> Signature {
             parse: .Memo({ input, off, mut memo => sig_cpio_parse(input, off, mut memo.cpio) }),
             extractor: .Tool(.SevenZip),
         },
-        .Iso9660 => Signature { description: "ISO9660 primary volume", magics: { => [b"\x01CD001\x01\x00"] }, parse: .Bytes(sig_iso9660_parse), extractor: .Tool(.SevenZipIso) },
+        .Iso9660 => Signature { description: "ISO9660 primary volume", magics: { => [b"\x01CD001\x01\x00"] }, magic_at: 32768, parse: .Bytes(sig_iso9660_parse), extractor: .Tool(.SevenZipIso) },
         .LinuxKernel => Signature {
             description: "Linux kernel version",
             magics: { => [b"Linux version "] },
@@ -103,10 +107,11 @@ pub fn signature(sig: Sig) -> Signature {
             extractor: .Tool(.VmlinuxToElf),
             do_not_recurse: true,
         },
-        .LinuxBootImage => Signature { description: "Linux kernel boot image", magics: { => [LINUX_BOOT_MAGIC.to_vec()] }, parse: .Bytes(sig_linux_boot_image_parse), extractor: .None },
+        .LinuxBootImage => Signature { description: "Linux kernel boot image", magics: { => [b"\xb8\xc0\x07\x8e\xd8\xb8\x00\x90\x8e\xc0\xb9\x00\x01\x29\xf6\x29"] }, parse: .Bytes(sig_linux_boot_image_parse), extractor: .None },
         .LinuxArmZimage => Signature {
             description: "Linux ARM boot executable zImage",
             magics: { => [b"\x18\x28\x6f\x01", b"\x01\x6f\x28\x18"] },
+            magic_at: 36,
             parse: .Bytes(sig_linux_arm_zimage_parse),
             extractor: .None,
         },
@@ -117,19 +122,23 @@ pub fn signature(sig: Sig) -> Signature {
             parse: .Memo({ input, off, mut memo => sig_zip_parse(input, off, "ZIP archive", mut memo.zip_end, mut memo.zip_dead) }),
             extractor: .Tool(.SevenZip),
         },
-        .Pchrom => Signature { description: "Intel serial flash for PCH ROM", magics: { => [b"\x5a\xa5\xf0\x0f"] }, parse: .Bytes(sig_pchrom_parse), extractor: .Tool(.UefiFirmwareParser), do_not_recurse: true },
-        .UefiPiVolume => Signature { description: "UEFI PI firmware volume", magics: { => [b"_FVH"] }, parse: .Bytes(sig_uefi_pi_volume_parse), extractor: .Tool(.UefiFirmwareParser), do_not_recurse: true },
+        .Pchrom => Signature { description: "Intel serial flash for PCH ROM", magics: { => [b"\x5a\xa5\xf0\x0f"] }, magic_at: 16, parse: .Bytes(sig_pchrom_parse), extractor: .Tool(.UefiFirmwareParser), do_not_recurse: true },
+        .UefiPiVolume => Signature { description: "UEFI PI firmware volume", magics: { => [b"_FVH"] }, magic_at: 40, parse: .Bytes(sig_uefi_pi_volume_parse), extractor: .Tool(.UefiFirmwareParser), do_not_recurse: true },
         .UefiCapsule => Signature {
             description: "UEFI capsule image",
-            magics: { => [UEFI_CAPSULE_GUIDS[0].to_vec(), UEFI_CAPSULE_GUIDS[1].to_vec(), UEFI_CAPSULE_GUIDS[2].to_vec()] },
+            magics: { => [
+                b"\xbd\x86\x66\x3b\x76\x0d\x30\x40\xb7\x0e\xb5\x51\x9e\x2f\xc5\xa0",
+                b"\x8b\xa6\x3c\x4a\x23\x77\xfb\x48\x80\x3d\x57\x8c\xc1\xfe\xc4\x4d",
+                b"\xb9\x82\x91\x53\xb5\xab\x91\x43\xb6\x9a\xe3\xa9\x43\xf7\x2f\xcc",
+            ] },
             parse: .Bytes(sig_uefi_capsule_parse),
             extractor: .Tool(.UefiFirmwareParser),
             do_not_recurse: true,
         },
         .Pdf => Signature { description: "PDF document", magics: { => [b"%PDF-1."] }, parse: .Bytes(sig_pdf_parse), extractor: .None },
         .Elf => Signature { description: "ELF binary", magics: { => [b"\x7f\x45\x4c\x46"] }, parse: .Bytes(sig_elf_parse), extractor: .None },
-        .Cramfs => Signature { description: "CramFS filesystem", magics: { => [b"Compressed ROMFS"] }, parse: .Input(sig_cramfs_parse), extractor: .Tool(.SevenZip) },
-        .QnxIfs => Signature { description: "QNX IFS image", magics: { => [QNX_IFS_MAGIC.to_vec()] }, parse: .Bytes(sig_qnx_ifs_parse), extractor: .Tool(.Dumpifs) },
+        .Cramfs => Signature { description: "CramFS filesystem", magics: { => [b"Compressed ROMFS"] }, magic_at: 16, parse: .Input(sig_cramfs_parse), extractor: .Tool(.SevenZip) },
+        .QnxIfs => Signature { description: "QNX IFS image", magics: { => [b"\xeb\x7e\xff\x00\x01\x00"] }, parse: .Bytes(sig_qnx_ifs_parse), extractor: .Tool(.Dumpifs) },
         .Romfs => Signature { description: "RomFS filesystem", magics: { => [b"-rom1fs-"] }, parse: .Bytes(sig_romfs_parse), extractor: .BuiltIn(.Romfs) },
         .Ext => Signature {
             description: "EXT filesystem",
@@ -141,6 +150,7 @@ pub fn signature(sig: Sig) -> Signature {
                 b"\x53\xef\x02\x00\x02\x00\x00\x00",
                 b"\x53\xef\x02\x00\x03\x00\x00\x00",
             ] },
+            magic_at: 1080,
             parse: .Bytes(sig_ext_parse),
             extractor: .Tool(.TskRecover),
         },
@@ -183,11 +193,11 @@ pub fn signature(sig: Sig) -> Signature {
         .Zlib => Signature {
             description: "Zlib compressed file",
             magics: { => [b"\x78\x9C", b"\x78\xDA", b"\x78\x5E"] },
-            only_at: .Some(0),
+            only_at_start: true,
             parse: .Stream(.Zlib),
             extractor: .Output,
         },
-        .GpgSigned => Signature { description: "GPG signed file", magics: { => [b"\xA3\x01"] }, only_at: .Some(0), parse: .Stream(.Gpg), extractor: .Output },
+        .GpgSigned => Signature { description: "GPG signed file", magics: { => [b"\xA3\x01"] }, only_at_start: true, parse: .Stream(.Gpg), extractor: .Output },
         .PemCertificate => Signature {
             description: "PEM certificate",
             magics: { => [b"-----BEGIN CERTIFICATE-----"] },
@@ -225,7 +235,7 @@ pub fn signature(sig: Sig) -> Signature {
             extractor: .Parts,
             do_not_recurse: true,
         },
-        .Chk => Signature { description: "CHK firmware header", magics: { => [CHK_MAGIC.to_vec()] }, parse: .Bytes(sig_chk_parse), extractor: .None },
+        .Chk => Signature { description: "CHK firmware header", magics: { => [b"*#$^"] }, parse: .Bytes(sig_chk_parse), extractor: .None },
         .Trx => Signature { description: "TRX firmware image", magics: { => [b"HDR0"] }, parse: .Input(sig_trx_parse), extractor: .Parts },
         .Srecord => Signature {
             description: "Motorola S-record",
@@ -236,17 +246,17 @@ pub fn signature(sig: Sig) -> Signature {
         .SrecordGeneric => Signature {
             description: "Motorola S-record (generic)",
             magics: { => [b"S0"] },
-            only_at: .Some(0),
+            only_at_start: true,
             parse: .Memo({ input, off, mut memo => sig_srec_parse(input, off, mut memo.srec_footer) }),
             extractor: .Tool(.SrecCat),
         },
         .AndroidSparse => Signature {
             description: "Android sparse image",
-            magics: { => [ANDROID_SPARSE_MAGIC.to_vec()] },
+            magics: { => [b"\x3a\xff\x26\xed"] },
             parse: .Bytes(sig_android_sparse_parse),
             extractor: .BuiltIn(.AndroidSparse),
         },
-        .Dtb => Signature { description: "Device tree blob (DTB)", magics: { => [DTB_MAGIC.to_vec()] }, parse: .Bytes(sig_dtb_parse), extractor: .BuiltIn(.Dtb) },
+        .Dtb => Signature { description: "Device tree blob (DTB)", magics: { => [b"\xd0\x0d\xfe\xed"] }, parse: .Bytes(sig_dtb_parse), extractor: .BuiltIn(.Dtb) },
         .Ubi => Signature {
             description: "UBI image",
             magics: { => [b"UBI#\x01"] },
@@ -254,7 +264,7 @@ pub fn signature(sig: Sig) -> Signature {
             extractor: .Tool(.UbiImages),
         },
         .Ubifs => Signature { description: "UBIFS image", magics: { => [b"\x31\x18\x10\x06"] }, parse: .Bytes(sig_ubifs_parse), extractor: .Tool(.UbiFiles) },
-        .Cfe => Signature { description: "CFE bootloader", magics: { => [CFE_MAGIC.to_vec()] }, always_display: true, parse: .Bytes(sig_cfe_parse), extractor: .None },
+        .Cfe => Signature { description: "CFE bootloader", magics: { => [b"CFE1CFE1"] }, magic_at: 28, always_display: true, parse: .Bytes(sig_cfe_parse), extractor: .None },
         .Seama => Signature {
             description: "SEAMA firmware header",
             magics: { => [b"\x5e\xa3\xa4\x17\x00\x00", b"\x17\xa4\xa3\x5e\x00\x00"] },
@@ -262,7 +272,7 @@ pub fn signature(sig: Sig) -> Signature {
             parse: .Bytes(sig_seama_parse),
             extractor: .None,
         },
-        .Compressd => Signature { description: "compress'd data", magics: { => [b"\x1F\x9D\x90"] }, only_at: .Some(0), parse: .Bytes(sig_compressd_parse), extractor: .Tool(.SevenZip) },
+        .Compressd => Signature { description: "compress'd data", magics: { => [b"\x1F\x9D\x90"] }, only_at_start: true, parse: .Bytes(sig_compressd_parse), extractor: .Tool(.SevenZip) },
         .Rar => Signature { description: "RAR archive", magics: { => [b"Rar!\x1A\x07"] }, parse: .Memo(sig_rar_parse), extractor: .Tool(.Unrar) },
         .Png => Signature { description: "PNG image", magics: { => [b"\x89PNG\r\n\x1A\n\x00\x00\x00\x0DIHDR"] }, parse: .Bytes(sig_png_parse), extractor: .Parts },
         .Jpeg => Signature {
@@ -272,7 +282,7 @@ pub fn signature(sig: Sig) -> Signature {
             extractor: .Parts,
             do_not_recurse: true,
         },
-        .Arcadyan => Signature { description: "Arcadyan obfuscated LZMA", magics: { => [b"\x00\xd5\x08\x00"] }, parse: .Bytes(sig_arcadyan_parse), extractor: .BuiltIn(.Arcadyan) },
+        .Arcadyan => Signature { description: "Arcadyan obfuscated LZMA", magics: { => [b"\x00\xd5\x08\x00"] }, magic_at: 0x68, parse: .Bytes(sig_arcadyan_parse), extractor: .BuiltIn(.Arcadyan) },
         .Copyright => Signature {
             description: "Copyright text",
             magics: { => [b"copyright", b"Copyright", b"COPYRIGHT"] },
@@ -296,6 +306,7 @@ pub fn signature(sig: Sig) -> Signature {
                 b"\x00\x07\x00\x00\x00\x00\x00\x00",
                 b"\x00\x09\x00\x00\x00\x00\x00\x00",
             ] },
+            magic_at: 8,
             always_display: true,
             parse: .Bytes(sig_vxworks_symtab_parse),
             extractor: .BuiltIn(.VxworksSymtab),
@@ -315,7 +326,7 @@ pub fn signature(sig: Sig) -> Signature {
         },
         .Dmg => Signature {
             description: "Apple Disk iMaGe",
-            magics: { => [DMG_MAGIC.to_vec()] },
+            magics: { => [b"koly\x00\x00\x00\x04\x00\x00\x02\x00"] },
             parse: .Memo({ input, off, mut memo => sig_dmg_parse(input, off, mut memo.dmg_property_list) }),
             extractor: .Tool(.Dmg2img),
         },
@@ -325,14 +336,15 @@ pub fn signature(sig: Sig) -> Signature {
         .Mbr => Signature {
             description: "DOS Master Boot Record",
             magics: { => [b"\x55\xaa"] },
-            only_at: .Some(SIG_MBR_MAGIC_OFFSET),
+            magic_at: 510,
+            only_at_start: true,
             always_display: true,
             parse: .Bytes(sig_mbr_parse),
             extractor: .Parts,
         },
-        .Tplink => Signature { description: "TP-Link firmware header", magics: { => [TPLINK_MAGIC.to_vec()] }, parse: .Bytes(sig_tplink_parse), extractor: .None },
+        .Tplink => Signature { description: "TP-Link firmware header", magics: { => [b"\x01\x00\x00\x00TP-LINK Technologies\x00\x00\x00\x00ver. 1.0"] }, parse: .Bytes(sig_tplink_parse), extractor: .None },
         .Pjl => Signature { description: "HP Printer Job Language data", magics: { => [b"\x1B%-12345X@PJL"] }, parse: .Bytes(sig_pjl_parse), extractor: .None },
-        .JbootArm => Signature { description: "JBOOT firmware header", magics: { => [JBOOT_ARM_MAGIC.to_vec()] }, parse: .Bytes(sig_jboot_arm_parse), extractor: .None },
+        .JbootArm => Signature { description: "JBOOT firmware header", magics: { => [b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00BH"] }, magic_at: 48, parse: .Bytes(sig_jboot_arm_parse), extractor: .None },
         .JbootStag => Signature { description: "JBOOT STAG header", magics: { => [b"\x04\x04\x24\x2b", b"\xff\x04\x24\x2b"] }, parse: .Bytes(sig_jboot_stag_parse), extractor: .None },
         .JbootSch2 => Signature {
             description: "JBOOT SCH2 header",
@@ -346,13 +358,14 @@ pub fn signature(sig: Sig) -> Signature {
         .Svg => Signature { description: "SVG image", magics: { => [b"<svg "] }, parse: .Input(sig_svg_parse), extractor: .Parts, do_not_recurse: true },
         .LinuxArm64BootImage => Signature {
             description: "Linux kernel ARM64 boot image",
-            magics: { => [LINUX_ARM64_MAGIC.to_vec()] },
+            magics: { => [b"\x00\x00\x00\x00\x00\x00\x00\x00ARMd"] },
+            magic_at: 48,
             parse: .Bytes(sig_linux_arm64_boot_image_parse),
             extractor: .None,
         },
-        .Fat => Signature { description: "FAT file system", magics: { => [b"\x55\xaa"] }, only_at: .Some(FAT_MAGIC_OFFSET), parse: .Bytes(sig_fat_parse), extractor: .Tool(.TskRecover) },
-        .Efigpt => Signature { description: "EFI Global Partition Table", magics: { => [EFIGPT_MAGIC.to_vec()] }, parse: .Bytes(sig_efigpt_parse), extractor: .Tool(.SevenZip) },
-        .Rtk => Signature { description: "RTK firmware header", magics: { => [b"RTK0"] }, only_at: .Some(0), parse: .Bytes(sig_rtk_parse), extractor: .None },
+        .Fat => Signature { description: "FAT file system", magics: { => [b"\x55\xaa"] }, magic_at: 510, only_at_start: true, parse: .Bytes(sig_fat_parse), extractor: .Tool(.TskRecover) },
+        .Efigpt => Signature { description: "EFI Global Partition Table", magics: { => [b"\x55\xaaEFI PART"] }, magic_at: 510, parse: .Bytes(sig_efigpt_parse), extractor: .Tool(.SevenZip) },
+        .Rtk => Signature { description: "RTK firmware header", magics: { => [b"RTK0"] }, only_at_start: true, parse: .Bytes(sig_rtk_parse), extractor: .None },
         .AesSbox => Signature { description: "AES S-Box", magics: { => [AES_SBOX_FIRST.to_vec(), AES_INV_SBOX_FIRST.to_vec()] }, parse: .Bytes(sig_aes_sbox_parse), extractor: .None },
         .AesForwardTable => Signature { description: "AES Forward Table", magics: { => [AES_FORWARD.to_vec()] }, parse: .Bytes(sig_aes_forward_table_parse), extractor: .None },
         .AesReverseTable => Signature { description: "AES Reverse Table", magics: { => [AES_REVERSE.to_vec()] }, parse: .Bytes(sig_aes_reverse_table_parse), extractor: .None },
@@ -364,13 +377,13 @@ pub fn signature(sig: Sig) -> Signature {
             extractor: .None,
         },
         .Luks => Signature { description: "LUKS header", magics: { => [b"LUKS\xba\xbe"] }, parse: .Bytes(sig_luks_parse), extractor: .None },
-        .TplinkRtos => Signature { description: "TP-Link RTOS firmware", magics: { => [TPLINK_RTOS_MAGIC.to_vec()] }, parse: .Bytes(sig_tplink_rtos_parse), extractor: .None },
-        .Binhdr => Signature { description: "BIN firmware header", magics: { => [b"U2ND"] }, parse: .Bytes(sig_binhdr_parse), extractor: .None },
+        .TplinkRtos => Signature { description: "TP-Link RTOS firmware", magics: { => [b"\x00\x14\x2f\xc0"] }, parse: .Bytes(sig_tplink_rtos_parse), extractor: .None },
+        .Binhdr => Signature { description: "BIN firmware header", magics: { => [b"U2ND"] }, magic_at: 14, parse: .Bytes(sig_binhdr_parse), extractor: .None },
         .Autel => Signature { description: "Autel obfuscated firmware", magics: { => [b"ECC0101\x00"] }, parse: .Bytes(sig_autel_parse), extractor: .BuiltIn(.Autel) },
         .Ntfs => Signature { description: "NTFS partition", magics: { => [b"\xeb\x52\x90NTFS    "] }, parse: .Bytes(sig_ntfs_parse), extractor: .Tool(.TskRecover) },
-        .Apfs => Signature { description: "APple File System", magics: { => [b"NXSB"] }, parse: .Bytes(sig_apfs_parse), extractor: .Tool(.SevenZip) },
-        .Btrfs => Signature { description: "BTRFS file system", magics: { => [b"_BHRfS_M"] }, always_display: true, parse: .Bytes(sig_btrfs_parse), extractor: .None },
-        .Wince => Signature { description: "Windows CE binary image", magics: { => [WINCE_MAGIC.to_vec()] }, parse: .Bytes(sig_wince_parse), extractor: .BuiltIn(.Wince) },
+        .Apfs => Signature { description: "APple File System", magics: { => [b"NXSB"] }, magic_at: 32, parse: .Bytes(sig_apfs_parse), extractor: .Tool(.SevenZip) },
+        .Btrfs => Signature { description: "BTRFS file system", magics: { => [b"_BHRfS_M"] }, magic_at: 0x10040, always_display: true, parse: .Bytes(sig_btrfs_parse), extractor: .None },
+        .Wince => Signature { description: "Windows CE binary image", magics: { => [b"B000FF\n"] }, parse: .Bytes(sig_wince_parse), extractor: .BuiltIn(.Wince) },
         .DahuaZip => Signature {
             description: "Dahua ZIP archive",
             magics: { => [b"DH\x03\x04"] },
@@ -378,7 +391,7 @@ pub fn signature(sig: Sig) -> Signature {
             extractor: .BuiltIn(.DahuaZip),
         },
         .Mh01 => Signature { description: "D-Link MH01 firmware image", magics: { => [b"MH01"] }, parse: .Bytes(sig_mh01_parse), extractor: .BuiltIn(.Mh01) },
-        .Csman => Signature { description: "CSman DAT file", magics: { => [b"SC", b"CS"] }, only_at: .Some(0), parse: .Input(sig_csman_parse), extractor: .BuiltIn(.Csman) },
+        .Csman => Signature { description: "CSman DAT file", magics: { => [b"SC", b"CS"] }, only_at_start: true, parse: .Input(sig_csman_parse), extractor: .BuiltIn(.Csman) },
         .Dxbc => Signature { description: "DirectX shader bytecode", magics: { => [b"DXBC"] }, parse: .Bytes(sig_dxbc_parse), extractor: .Parts, do_not_recurse: true },
         .DlinkTlv => Signature { description: "D-Link TLV firmware", magics: { => [b"\x64\x80\x19\x40"] }, parse: .Bytes(sig_dlink_tlv_parse), extractor: .BuiltIn(.Encfw) },
         .Dlke => Signature { description: "DLK encrypted firmware", magics: { => [b"DLK6E8202001", b"DLK6E6110002"] }, parse: .Bytes(sig_dlke_parse), extractor: .BuiltIn(.Encfw) },
@@ -395,49 +408,49 @@ pub fn signature(sig: Sig) -> Signature {
             parse: .Bytes(sig_pkcs_der_hash_parse),
             extractor: .None,
         },
-        .Logfs => Signature { description: "LogFS file system", magics: { => [LOGFS_MAGIC.to_vec()] }, parse: .Bytes(sig_logfs_parse), extractor: .None },
+        .Logfs => Signature { description: "LogFS file system", magics: { => [b"\x7a\x3a\x8e\x5c\xb9\xd5\xbf\x67"] }, magic_at: 24, parse: .Bytes(sig_logfs_parse), extractor: .None },
         .EncrptedImg => Signature {
             description: "D-Link Encrpted Image",
             magics: { => [b"encrpted_img"] },
-            only_at: .Some(0),
+            only_at_start: true,
             parse: .Bytes(sig_encrpted_img_parse),
             extractor: .BuiltIn(.Encfw),
         },
         .AndroidBootimg => Signature { description: "Android boot image", magics: { => [b"ANDROID!"] }, parse: .Bytes(sig_android_bootimg_parse), extractor: .None },
         .Uboot => Signature { description: "U-Boot version string", magics: { => [b"U-Boot "] }, always_display: true, parse: .Bytes(sig_uboot_parse), extractor: .None },
-        .Dms => Signature { description: "DMS firmware image", magics: { => [b"0><1"] }, parse: .Bytes(sig_dms_parse), extractor: .BuiltIn(.Dms) },
-        .Dkbs => Signature { description: "DKBS firmware header", magics: { => [b"_dkbs_"] }, parse: .Bytes(sig_dkbs_parse), extractor: .BuiltIn(.Encfw) },
+        .Dms => Signature { description: "DMS firmware image", magics: { => [b"0><1"] }, magic_at: 4, parse: .Bytes(sig_dms_parse), extractor: .BuiltIn(.Dms) },
+        .Dkbs => Signature { description: "DKBS firmware header", magics: { => [b"_dkbs_"] }, magic_at: 7, parse: .Bytes(sig_dkbs_parse), extractor: .BuiltIn(.Encfw) },
         .Encfw => Signature {
             description: "Known encrypted firmware",
             magics: encfw_magics,
-            only_at: .Some(0),
+            only_at_start: true,
             always_display: true,
             parse: .Bytes(sig_encfw_parse),
             extractor: .BuiltIn(.Encfw),
         },
         .MatterOta => Signature {
             description: "Matter OTA firmware",
-            magics: { => [MATTER_MAGIC.to_vec()] },
-            only_at: .Some(0),
+            magics: { => [b"\x1e\xf1\xee\x1b"] },
+            only_at_start: true,
             parse: .Bytes(sig_matter_ota_parse),
             extractor: .Parts,
         },
         .Dpapi => Signature {
             description: "DPAPI blob data",
             magics: { => [b"\x01\x00\x00\x00\xD0\x8c\x9d\xdf\x01\x15\xd1\x11\x8c\x7a\x00\xc0\x4f\xc2\x97\xeb"] },
-            only_at: .Some(0),
+            only_at_start: true,
             always_display: true,
             parse: .Bytes(sig_dpapi_parse),
             extractor: .None,
         },
-        .Qcow => Signature { description: "QEMU QCOW Image", magics: { => [b"QFI\xFB"] }, only_at: .Some(0), always_display: true, parse: .Bytes(sig_qcow_parse), extractor: .None },
+        .Qcow => Signature { description: "QEMU QCOW Image", magics: { => [b"QFI\xFB"] }, only_at_start: true, always_display: true, parse: .Bytes(sig_qcow_parse), extractor: .None },
         .Arj => Signature { description: "ARJ archive data", magics: { => [b"\x60\xEA"] }, parse: .Bytes(sig_arj_parse), extractor: .Tool(.SevenZip) },
         .Md5 => Signature { description: "MD5 hash constants", magics: { => [MD5_BE.to_vec(), MD5_LE.to_vec()] }, parse: .Bytes(sig_md5_parse), extractor: .None },
     }
 }
 
-/// Try the parser of a signature at `off`. If that decodes a stream, the output goes to
-/// `piece`, until that returns false.
+/// Try the parser of a signature on a format that would start at `off`. If that decodes a
+/// stream, the output goes to `piece`, until that returns false.
 pub fn parse_sig(sig: Sig, input: std.ReadMap, off: u64, piece: |[u8]| -> bool from { piece }) -> Option<Found> {
     match signature(sig).parse {
         .Bytes(parse) => parse(input.view_of(), off).clone(),
@@ -459,6 +472,6 @@ pub fn parse_sig(sig: Sig, input: std.ReadMap, off: u64, piece: |[u8]| -> bool f
 
 /// The same with up to `jobs` threads, of which only bzip2 can use more than one.
 pub fn parse_with(sig: Sig, input: std.ReadMap, off: u64, jobs: u64, piece: |[u8]| -> bool from { piece }) -> Option<Found> needs { std.tasks.Tasks } {
-    if jobs > 1 && sig == .Bzip2 { return .Some(bzip2_found(off, bzip2_decode_split(input, off, jobs, piece)?)) }
+    if jobs > 1 && sig == .Bzip2 { return .Some(bzip2_found(bzip2_decode_split(input, off, jobs, piece)?)) }
     parse_sig(sig, input, off, piece)
 }

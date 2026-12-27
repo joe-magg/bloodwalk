@@ -1,11 +1,6 @@
-/// BIN firmware header: port of binwalk signatures/binhdr.rs
-/// (+ structures/binhdr.rs).
-///
-/// The magic "U2ND" matches at header + 14. The board ID (4 bytes) must be
-/// non-empty text, the reserved fields zero, and the hardware ID known; size stays 0.
+/// BIN firmware header: the board ID must be text of 4 bytes, the reserved fields zero, and
+/// the hardware ID known.
 namespace bloodwalk
-
-priv const BINHDR_MAGIC_OFFSET: u64 = 14
 
 priv fn binhdr_hw_name(hw: u64) -> Option<str> {
     match hw {
@@ -18,25 +13,22 @@ priv fn binhdr_hw_name(hw: u64) -> Option<str> {
 }
 
 pub fn sig_binhdr_parse(data: [u8], off: u64) -> Option<Found> {
-    if off < BINHDR_MAGIC_OFFSET { return .None }
-    let base = off - BINHDR_MAGIC_OFFSET
     // Board ID (4) + structure (4+4+1+1+4+1+3+8 = 26) = 30 bytes.
-    if !has_bytes(data, base, 30) { return .None }
+    if !has_bytes(data, off, 30) { return .None }
 
-    let reserved1 = get_u32le(data, base + 4)?
-    let major = get_u8(data, base + 12)?
-    let minor = get_u8(data, base + 13)?
-    let hw = get_u8(data, base + 18)?
-    let reserved2 = get_u24le(data, base + 19)?
-    let reserved3 = get_u64le(data, base + 22)?
+    let reserved1 = get_u32le(data, off + 4)?
+    let major = get_u8(data, off + 12)?
+    let minor = get_u8(data, off + 13)?
+    let hw = get_u8(data, off + 18)?
+    let reserved2 = get_u24le(data, off + 19)?
+    let reserved3 = get_u64le(data, off + 22)?
 
     if reserved1 != 0 || reserved2 != 0 || reserved3 != 0 { return .None }
     let hw_name = binhdr_hw_name(hw.to_u64())?
-    let board_id = cstring(data, base, 4)
+    let board_id = cstring(data, off, 4)
     if board_id.len() != 4 { return .None }
 
     .Some(Found {
-        offset: base,
         size: 0,
         description: "BIN firmware header, board ID: ${board_id}, hardware revision: ${hw_name}, firmware version: ${major.to_u64()}.${minor.to_u64()}",
         confidence: CONF_MED,

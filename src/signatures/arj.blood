@@ -58,7 +58,6 @@ pub fn sig_arj_parse(data: [u8], off: u64) -> Option<Found> {
 
     let original_name = cstring(data, off + header_size + 4, data.len())
     .Some(Found {
-        offset: off,
         size: header_size,
         description: "ARJ archive data, header size: ${header_size}, version ${version}, minimum version to extract: ${min_version}, flags: ${flags}, compression method: ${compression_method}, file type: ${file_type}, original name: ${original_name}, original file date: ${epoch_str(datetime)}, compressed file size: ${compressed_size}, uncompressed file size: ${uncompressed_size}, os: ${host_os}",
         confidence: CONF_MED,

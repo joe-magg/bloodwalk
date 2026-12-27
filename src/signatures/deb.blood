@@ -34,7 +34,6 @@ pub fn sig_deb_parse(data: [u8], off: u64) -> Option<Found> {
     if total_size > data.len() - off { return .None }
 
     .Some(Found {
-        offset: off,
         size: total_size,
         description: "Debian package file, total size: ${total_size} bytes",
         confidence: CONF_HIGH,

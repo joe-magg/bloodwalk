@@ -5,10 +5,8 @@
 /// the file and is the reported size. Confidence LOW.
 namespace bloodwalk
 
-priv const QNX_IFS_MAGIC: [u8; 6] = b"\xeb\x7e\xff\x00\x01\x00"
-
 pub fn sig_qnx_ifs_parse(data: [u8], off: u64) -> Option<Found> {
-    if !starts_with(data, off, QNX_IFS_MAGIC) || !has_bytes(data, off, 64) { return .None }
+    if !has_bytes(data, off, 64) { return .None }
 
     let flags2 = get_u8(data, off + 7)?
     let stored_size = get_u32le(data, off + 36)?
@@ -20,7 +18,6 @@ pub fn sig_qnx_ifs_parse(data: [u8], off: u64) -> Option<Found> {
     if stored_size > data.len() - off { return .None }
 
     .Some(Found {
-        offset: off,
         size: stored_size,
         description: "QNX IFS image, total size: ${stored_size} bytes",
         confidence: CONF_LOW,

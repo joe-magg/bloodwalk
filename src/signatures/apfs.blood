@@ -1,9 +1,5 @@
-/// APFS: port of binwalk signatures/apfs.rs (+ structures/apfs.rs).
-///
-/// The magic sits at +0x20 of the APFS image, so a hit is reported at `off - 0x20`.
-/// The partial superblock's flags and counts are checked, and its size is
-/// block_count * block_size (wrapping). If the size exceeds the file by exactly
-/// 512 bytes, those bytes are left out and the description says so.
+/// APFS. The size, which can wrap around, is that of the container. If it exceeds the file
+/// by exactly 512 bytes, those are left out and the description says so.
 namespace bloodwalk
 
 @overflow(wrap)
@@ -12,17 +8,15 @@ priv fn sig_apfs_mul(a: u64, b: u64) -> u64 {
 }
 
 pub fn sig_apfs_parse(data: [u8], off: u64) -> Option<Found> {
-    if off < 0x20 || off > data.len() { return .None }
-    let start = off - 0x20
-    if !has_bytes(data, off, 0x98) { return .None }
+    if !has_bytes(data, off, 0xB8) { return .None }
 
-    let block_size = get_u32le(data, off + 4)?
-    let block_count = get_u64le(data, off + 8)?
-    let nx_features = get_u64le(data, off + 0x10)?
-    let nx_ro_compat = get_u64le(data, off + 0x18)?
-    let nx_incompat = get_u64le(data, off + 0x20)?
-    let nx_xp_test_type = get_u32le(data, off + 0x90)?
-    let max_fs = get_u32le(data, off + 0x94)?
+    let block_size = get_u32le(data, off + 0x24)?
+    let block_count = get_u64le(data, off + 0x28)?
+    let nx_features = get_u64le(data, off + 0x30)?
+    let nx_ro_compat = get_u64le(data, off + 0x38)?
+    let nx_incompat = get_u64le(data, off + 0x40)?
+    let nx_xp_test_type = get_u32le(data, off + 0xB0)?
+    let max_fs = get_u32le(data, off + 0xB4)?
 
     if block_size == 0 || block_count == 0 { return .None }
     if nx_features > 3 || nx_ro_compat != 0 { return .None }
@@ -35,13 +29,12 @@ pub fn sig_apfs_parse(data: [u8], off: u64) -> Option<Found> {
     if max_fs == 0 || max_fs > 51200 { return .None }
 
     let size = sig_apfs_mul(block_size, block_count)
-    let available = data.len() - start
+    let available = data.len() - off
     let truncated = size > available && size - available == 512
     if truncated { size = size - 512 }
 
     let desc = "APple File System, block size: ${block_size} bytes, block count: ${block_count}, total size: ${size} bytes${if truncated { " (truncated by 512 bytes)" } else { "" }}"
     .Some(Found {
-        offset: start,
         size: size,
         description: desc,
         confidence: CONF_MED,

@@ -20,7 +20,6 @@ pub fn sig_7z_parse(data: [u8], off: u64) -> Option<Found> {
 
     let size = next_header_offset.wrapping_add(32).wrapping_add(next_header_size)
     .Some(Found {
-        offset: off,
         size: size,
         description: "7-zip archive data, version ${data[off + 6]}.${data[off + 7]}, total size: ${size} bytes",
         confidence: CONF_HIGH,

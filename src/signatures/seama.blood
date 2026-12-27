@@ -30,7 +30,6 @@ pub fn sig_seama_parse(data: [u8], off: u64) -> Option<Found> {
     if !has_bytes(data, off, total_size) { return .None }
 
     .Some(Found {
-        offset: off,
         size: header_size,
         description: "SEAMA firmware header, header size: ${header_size} bytes, data size: ${data_size} bytes",
         confidence: CONF_LOW,

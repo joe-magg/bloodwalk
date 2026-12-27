@@ -74,7 +74,6 @@ pub fn sig_squashfs_parse(data: [u8], off: u64) -> Option<Found> {
     if first_uid != 0 && (first_uid <= at.header_size || first_uid > image_size) { return .None }
 
     .Some(Found {
-        offset: off,
         size: image_size,
         description: "SquashFS file system, ${if little { "little" } else { "big" }} endian, version: ${version}.${minor_version}, compression: ${SQUASHFS_COMPRESSION[compression]}, inode count: ${inode_count}, block size: ${block_size}, image size: ${image_size} bytes, created: ${epoch_str(modified)}",
         confidence: CONF_HIGH,

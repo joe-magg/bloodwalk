@@ -11,7 +11,6 @@ pub fn sig_md5_parse(data: [u8], off: u64) -> Option<Found> {
         else if starts_with(data, off, MD5_LE) { "little" }
         else { return .None }
     .Some(Found {
-        offset: off,
         size: 16,
         description: "MD5 hash constants, ${endian} endian",
         confidence: CONF_LOW,

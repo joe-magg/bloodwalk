@@ -26,7 +26,6 @@ pub fn sig_ntfs_parse(data: [u8], off: u64) -> Option<Found> {
     let size = sig_ntfs_total_size(bytes_per_sector, sector_count)
     if size <= bytes_per_sector { return .None }
     .Some(Found {
-        offset: off,
         size: size,
         description: "NTFS partition, number of sectors: ${sector_count}, bytes per sector: ${bytes_per_sector}, total size: ${size} bytes",
         confidence: CONF_MED,

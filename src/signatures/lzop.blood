@@ -32,7 +32,6 @@ priv fn lzop_block_size(data: [u8], at: u64) -> Option<u64> {
 }
 
 pub fn sig_lzop_parse(data: [u8], off: u64) -> Option<Found> {
-    if !starts_with(data, off, b"\x89LZO\x00\r\n\x1A\n") { return .None }
     let header_size = lzop_header_size(data, off)?
     let at = off + header_size
     let block_count = 0u64
@@ -45,7 +44,6 @@ pub fn sig_lzop_parse(data: [u8], off: u64) -> Option<Found> {
 
     let size = at + 4 - off
     .Some(Found {
-        offset: off,
         size: size,
         description: "LZO compressed data, total size: ${size} bytes",
         confidence: CONF_HIGH,

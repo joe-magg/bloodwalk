@@ -23,7 +23,6 @@ pub fn sig_copyright_parse(input: std.ReadMap, off: u64, mut last_end: NextFound
     }
     try {
         .Some(Found {
-            offset: off,
             size: text.len(),
             description: "Copyright text: \"${std.text.from_utf8_slice(text[0..shown])?}\"",
             confidence: CONF_HIGH,

@@ -26,7 +26,6 @@ priv fn sig_encfw_model(data: [u8], off: u64) -> Option<str> {
 pub fn sig_encfw_parse(data: [u8], off: u64) -> Option<Found> {
     let model = sig_encfw_model(data, off)?
     .Some(Found {
-        offset: off,
         size: 0,
         description: "Known encrypted firmware, ${model}",
         confidence: if off == 0 { CONF_MED } else { CONF_LOW },

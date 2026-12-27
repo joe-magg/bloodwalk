@@ -18,7 +18,7 @@ priv fn pcapng_block_size(data: [u8], at: u64, big: bool) -> Option<u64> {
 }
 
 pub fn sig_pcapng_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 20) || !starts_with(data, off, b"\n\r\r\n") { return .None }
+    if !has_bytes(data, off, 20) { return .None }
     let big = match get_u32le(data, off + 8) {
         .Some(0x1A2B3C4D) => false,
         .Some(0x4D3C2B1A) => true,
@@ -37,7 +37,6 @@ pub fn sig_pcapng_parse(data: [u8], off: u64) -> Option<Found> {
 
     let size = next - off
     .Some(Found {
-        offset: off,
         size: size,
         description: "Pcap-NG capture file, total size: ${size} bytes",
         confidence: CONF_HIGH,

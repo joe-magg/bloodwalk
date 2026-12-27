@@ -26,7 +26,6 @@ pub fn sig_xz_parse(input: std.ReadMap, off: u64, piece: |[u8]| -> bool from { p
     let state = if damaged { ", valid header with malformed data stream" } else { "" }
     let total = if size > 0 { ", total size: ${size} bytes" } else { "" }
     .Some(Found {
-        offset: off,
         size,
         description: "XZ compressed data${state}${total}",
         confidence: CONF_HIGH,

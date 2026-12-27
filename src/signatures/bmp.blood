@@ -18,7 +18,6 @@ pub fn sig_bmp_parse(data: [u8], off: u64) -> Option<Found> {
     }
     if bits_offset < 14 + header_size { return .None }
     .Some(Found {
-        offset: off,
         size: size,
         description: "BMP image, total size: ${size}",
         confidence: CONF_MED,

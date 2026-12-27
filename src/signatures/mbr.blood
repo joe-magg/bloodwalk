@@ -1,12 +1,7 @@
-/// MBR: port of binwalk signatures/mbr.rs (+ structures/mbr.rs and the
-/// validation/size dry-run from extractors/mbr.rs).
-///
-/// SHORT magic 0x55 0xAA at 0x01FE; Binwalk only accepts a hit at that offset,
-/// rewinds it to 0 and validates the 64-byte partition table. Sizes come from the
-/// farthest partition ending inside the file; at least one partition is needed.
+/// MBR, only at the start of a file. The size is the farthest end of a partition inside
+/// the file, of which there must be one.
 namespace bloodwalk
 
-pub const SIG_MBR_MAGIC_OFFSET: u64 = 510
 priv const MBR_PARTITION_TABLE_OFFSET: u64 = 446
 priv const MBR_PARTITION_ENTRY_SIZE: u64 = 16
 priv const MBR_PARTITION_COUNT: u64 = 4
@@ -30,8 +25,7 @@ priv fn mbr_partition_name(os_type: u8) -> str {
 }
 
 pub fn sig_mbr_parse(data: [u8], off: u64) -> Option<Found> {
-    if off != SIG_MBR_MAGIC_OFFSET || !starts_with(data, SIG_MBR_MAGIC_OFFSET, b"\x55\xaa") { return .None }
-    if !has_bytes(data, MBR_PARTITION_TABLE_OFFSET, MBR_PARTITION_ENTRY_SIZE * MBR_PARTITION_COUNT) { return .None }
+    if off != 0 { return .None }
 
     let names = ""
     let parts: Vec<Part> = []
@@ -62,7 +56,6 @@ pub fn sig_mbr_parse(data: [u8], off: u64) -> Option<Found> {
     if data.len() < image_size { return .None }
 
     .Some(Found {
-        offset: 0,
         size: image_size,
         description: "DOS Master Boot Record${names}, image size: ${image_size} bytes",
         confidence: CONF_MED,

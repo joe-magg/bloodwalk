@@ -4,8 +4,6 @@
 namespace bloodwalk
 
 priv const UBI_VOL_MAGIC: [u8; 5] = b"UBI!\x01"
-priv const UBI_EC_MAGIC: [u8; 5] = b"UBI#\x01"
-priv const UBIFS_MAGIC: [u8; 4] = b"\x31\x18\x10\x06"
 
 /// UBI checksum: (!crc32(data)) & 0xFFFFFFFF.
 priv fn ubi_crc(data: [u8], off: u64, n: u64) -> u64 {
@@ -21,7 +19,7 @@ priv struct UbiEcHeader {
 
 /// Port of structures/ubi.rs parse_ubi_ec_header.
 priv fn ubi_parse_ec_header(data: [u8], off: u64) -> Option<UbiEcHeader> {
-    if !starts_with(data, off, UBI_EC_MAGIC) || !has_bytes(data, off, 64) { return .None }
+    if !has_bytes(data, off, 64) { return .None }
 
     let version = get_u8(data, off + 4)?
     let volume_offset = get_u32be(data, off + 16)?
@@ -38,7 +36,7 @@ priv fn ubi_parse_ec_header(data: [u8], off: u64) -> Option<UbiEcHeader> {
 
 /// Port of structures/ubi.rs parse_ubi_volume_header (returns true on Ok).
 priv fn ubi_parse_volume_header(data: [u8], off: u64) -> bool {
-    if !starts_with(data, off, UBI_VOL_MAGIC) || !has_bytes(data, off, 64) { return false }
+    if !has_bytes(data, off, 64) { return false }
 
     let .Some(pad1) = get_u32be(data, off + 16) else { return false }
     let .Some(pad2) = get_u32be(data, off + 36) else { return false }
@@ -107,7 +105,6 @@ priv fn ubi_image_size(offsets: [u64], off: u64) -> Option<u64> {
 /// Port of signatures/ubi.rs ubi_parser.
 pub fn sig_ubi_parse(input: std.ReadMap, off: u64, mut volumes: UbiVolumes) -> Option<Found> {
     let data = input.view_of()
-    if off >= data.len() { return .None }
     let ec = ubi_parse_ec_header(data, off)?
 
     let avail = data.len() - off
@@ -117,7 +114,6 @@ pub fn sig_ubi_parse(input: std.ReadMap, off: u64, mut volumes: UbiVolumes) -> O
     ubi_find_volumes(input, off, mut volumes)
     let image_size = ubi_image_size(volumes.offsets, off)?
     .Some(Found {
-        offset: off,
         size: image_size,
         description: "UBI image, version: ${ec.version}, image size: ${image_size} bytes",
         confidence: CONF_HIGH,
@@ -127,7 +123,6 @@ pub fn sig_ubi_parse(input: std.ReadMap, off: u64, mut volumes: UbiVolumes) -> O
 /// Port of signatures/ubi.rs ubifs_parser + structures/ubi.rs
 /// parse_ubi_superblock_header.
 pub fn sig_ubifs_parse(data: [u8], off: u64) -> Option<Found> {
-    if off >= data.len() || !starts_with(data, off, UBIFS_MAGIC) { return .None }
     if !has_bytes(data, off, 128) { return .None }
 
     let stored_crc = get_u32le(data, off + 4)?
@@ -146,7 +141,6 @@ pub fn sig_ubifs_parse(data: [u8], off: u64) -> Option<Found> {
 
     let size = leb_count * leb_size
     .Some(Found {
-        offset: off,
         size: size,
         description: "UBIFS image, total size: ${size} bytes",
         confidence: CONF_HIGH,

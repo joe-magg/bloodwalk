@@ -59,7 +59,6 @@ pub fn sig_cpio_parse(input: std.ReadMap, off: u64, mut rejected: DeadChain) -> 
     if !ended || next > data.len() { rejected = DeadChain { next: off } }
     if !ended { return .None }
     .Some(Found {
-        offset: off,
         size: next - off,
         description: "CPIO ASCII archive, file count: ${file_count}",
         confidence: CONF_HIGH,

@@ -7,7 +7,6 @@
 namespace bloodwalk
 
 priv const DMG_FOOTER_SIZE: u64 = 512
-priv const DMG_MAGIC: [u8; 12] = b"koly\x00\x00\x00\x04\x00\x00\x02\x00"
 
 /// Whether the 1024 bytes at `at` are UTF-8 and mention block tables.
 priv fn dmg_is_property_list(data: [u8], at: u64) -> bool {
@@ -28,7 +27,7 @@ priv fn dmg_find_property_list(input: std.ReadMap, off: u64) -> Option<u64> {
 
 pub fn sig_dmg_parse(input: std.ReadMap, off: u64, mut property_list: NextFound) -> Option<Found> {
     let data = input.view_of()
-    if !has_bytes(data, off, DMG_FOOTER_SIZE) || !starts_with(data, off, DMG_MAGIC) { return .None }
+    if !has_bytes(data, off, DMG_FOOTER_SIZE) { return .None }
     let data_length = get_u64be(data, off + 32)?
     let xml_length = get_u64be(data, off + 224)?
     // The sum wraps in upstream's release build.
@@ -38,7 +37,7 @@ pub fn sig_dmg_parse(input: std.ReadMap, off: u64, mut property_list: NextFound)
     if xml_offset < data_length { return .None }
     let size = off + DMG_FOOTER_SIZE
     .Some(Found {
-        offset: xml_offset - data_length,
+        start: .Some(xml_offset - data_length),
         size: size,
         description: "Apple Disk iMaGe, total size: ${size} bytes",
         // Above everything else, because images usually begin with compressed data.

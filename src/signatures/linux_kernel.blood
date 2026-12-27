@@ -23,7 +23,6 @@ pub fn sig_linux_kernel_parse(input: std.ReadMap, off: u64) -> Option<Found> {
     // Sanity check file size; eliminates small text files matching the magic.
     let file_size = data.len()
     if file_size <= 102400 { return .None }
-    if !starts_with(data, off, b"Linux version ") { return .None }
 
     // NUL-terminated UTF-8 version string from off to end of file.
     let version = cstring(data, off, data.len() - off)
@@ -35,7 +34,7 @@ pub fn sig_linux_kernel_parse(input: std.ReadMap, off: u64) -> Option<Found> {
     let sym = if symtab_present { "true" } else { "false" }
     let trimmed = trim_unicode(version)
     .Some(Found {
-        offset: if symtab_present { 0 } else { off },
+        start: if symtab_present { .Some(0) } else { .None },
         size: if symtab_present { file_size } else { version.len() },
         description: "${trimmed}, has symbol table: ${sym}",
         confidence: CONF_LOW,

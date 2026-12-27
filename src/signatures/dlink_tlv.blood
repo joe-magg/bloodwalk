@@ -43,7 +43,6 @@ pub fn sig_dlink_tlv_parse(data: [u8], off: u64) -> Option<Found> {
         }
     }
     .Some(Found {
-        offset: off,
         size: size,
         description: description,
         confidence: CONF_HIGH,

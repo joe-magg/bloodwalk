@@ -14,7 +14,6 @@ pub struct MatterOtaHeader {
     image_digest: str
 }
 
-priv const MATTER_MAGIC: [u8; 4] = b"\x1e\xf1\xee\x1b"
 priv const MATTER_FIXED_HEADER: u64 = 16
 priv const MATTER_FIELDS: [str; 10] = [
     "VendorID", "ProductID", "SoftwareVersion", "SoftwareVersionString", "PayloadSize",
@@ -134,10 +133,8 @@ priv fn matter_parse_header(data: [u8]) -> Option<MatterOtaHeader> {
 }
 
 pub fn sig_matter_ota_parse(data: [u8], off: u64) -> Option<Found> {
-    if !starts_with(data, off, MATTER_MAGIC) || off >= data.len() { return .None }
     let h = matter_parse_header(data[off..])?
     .Some(Found {
-        offset: off,
         size: h.header_size,
         description: "Matter OTA firmware, total size: ${h.total_size} bytes, tlv header size: ${h.header_size} bytes, vendor id: 0x${std.text.fmt_hex_u64(h.vendor_id, 0)}, product id: 0x${std.text.fmt_hex_u64(h.product_id, 0)}, version: ${h.version}, payload size: ${h.payload_size} bytes, digest type: ${h.image_digest_type}, payload digest: ${h.image_digest}",
         confidence: CONF_HIGH,

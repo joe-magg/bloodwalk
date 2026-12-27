@@ -4,10 +4,10 @@
 /// header's 32-bit size field plus 8 and is not bounds-checked here.
 namespace bloodwalk
 
-/// The trimmed type string, or None if the header is short, magic wrong or
+/// The trimmed type string, or None if the header is short or
 /// the type bytes are not UTF-8.
 priv fn riff_chunk_type(data: [u8], off: u64) -> Option<str> {
-    if !has_bytes(data, off, 12) || !starts_with(data, off, b"RIFF") { return .None }
+    if !has_bytes(data, off, 12) { return .None }
     let chunk_type = try { trim_unicode(std.text.from_utf8_slice(data[off + 8..off + 12])?) } catch {
         std.Malformed { .. } => return .None,
     }
@@ -19,7 +19,6 @@ pub fn sig_riff_parse(data: [u8], off: u64) -> Option<Found> {
     let file_size = get_u32le(data, off + 4)?
     let total_size = file_size + 8
     .Some(Found {
-        offset: off,
         size: total_size,
         description: "RIFF image, encoding type: ${chunk_type}, total size: ${total_size} bytes",
         confidence: CONF_MED,

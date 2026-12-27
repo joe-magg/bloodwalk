@@ -8,10 +8,8 @@
 /// the first address must equal the header base; checksums are not validated.
 namespace bloodwalk
 
-priv const WINCE_MAGIC: [u8; 7] = b"B000FF\n"
-
 pub fn sig_wince_parse(data: [u8], off: u64) -> Option<Found> {
-    if !starts_with(data, off, WINCE_MAGIC) || !has_bytes(data, off, 15) { return .None }
+    if !has_bytes(data, off, 15) { return .None }
 
     let base_address = get_u32le(data, off + 7)?
     let image_size = get_u32le(data, off + 11)?
@@ -38,7 +36,6 @@ pub fn sig_wince_parse(data: [u8], off: u64) -> Option<Found> {
 
     let total_size = 15 + next_offset
     .Some(Found {
-        offset: off,
         size: total_size,
         description: "Windows CE binary image, base address: 0x${hex_upper(base_address)}, image size: ${image_size} bytes, file size: ${total_size} bytes",
         confidence: CONF_HIGH,

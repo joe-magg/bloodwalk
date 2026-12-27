@@ -6,12 +6,11 @@
 /// zero, and the input covers the header plus the second data_size. No CRC is checked.
 namespace bloodwalk
 
-priv const DLOB_MAGIC: [u8; 4] = b"\x5e\xa3\xa4\x17"
 priv const DLOB_PART1_SIZE: u64 = 12
 priv const DLOB_PART2_SIZE: u64 = 28
 
 pub fn sig_dlob_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, DLOB_PART1_SIZE) || !starts_with(data, off, DLOB_MAGIC) { return .None }
+    if !has_bytes(data, off, DLOB_PART1_SIZE) { return .None }
 
     let magic_p1 = get_u32be(data, off)?
     let metadata_size_p1 = get_u32be(data, off + 4)?
@@ -33,7 +32,6 @@ pub fn sig_dlob_parse(data: [u8], off: u64) -> Option<Found> {
 
     let desc = "DLOB firmware header, header size: ${header_size} bytes, data size: ${data_size_p2}"
     .Some(Found {
-        offset: off,
         size: header_size,
         description: desc,
         confidence: CONF_MED,

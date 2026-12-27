@@ -4,7 +4,6 @@ namespace bloodwalk
 
 pub fn sig_encrpted_img_parse(_data: [u8], off: u64) -> Option<Found> {
     .Some(Found {
-        offset: off,
         size: 0,
         description: "D-Link Encrpted Image",
         confidence: if off == 0 { CONF_MED } else { CONF_LOW },

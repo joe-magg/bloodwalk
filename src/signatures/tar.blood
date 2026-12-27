@@ -17,27 +17,24 @@ priv fn tar_entry_size(data: [u8], at: u64) -> Option<u64> {
 
 pub fn sig_tar_parse(input: std.ReadMap, off: u64, mut rejected: DeadChain) -> Option<Found> {
     let data = input.view_of()
-    if off < TAR_MAGIC_OFFSET { return .None }
-    let start = off - TAR_MAGIC_OFFSET
-    let known = on_dead_chain(mut rejected, start) { at => tar_entry_size(data, at) }
+    let known = on_dead_chain(mut rejected, off) { at => tar_entry_size(data, at) }
     if known { return .None }
     let header_count = 0u64
-    let next = start
-    let mark = start
+    let next = off
+    let mark = off
     while tar_entry_size(data, next) is .Some(size) {
         next = next + size
         release_behind(input, mut mark, next)
         header_count = header_count + 1
     }
-    if next == start { return .None }
+    if next == off { return .None }
     // Upstream also counts a last header that has a valid checksum but no magic.
     if tar_checksum_ok(data, next) { header_count = header_count + 1 }
     // The scan rejects archives that are cut short.
-    if next > data.len() { rejected = DeadChain { next: start } }
+    if next > data.len() { rejected = DeadChain { next: off } }
 
     .Some(Found {
-        offset: start,
-        size: next - start,
+        size: next - off,
         description: "POSIX tar archive, file count: ${header_count}",
         confidence: if header_count >= 10 { CONF_HIGH } else { CONF_MED },
     })
