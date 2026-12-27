@@ -1,5 +1,0 @@
-/// dpapi: port of binwalk signatures/dpapi.rs (+ structures/dpapi.rs).
-/// The header parser rejects every candidate, so only the magic is kept.
-namespace bloodwalk
-
-pub fn sig_dpapi_parse(_data: [u8], _off: u64) -> Option<Found> { .None }

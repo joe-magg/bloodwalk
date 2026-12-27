@@ -1,18 +1,8 @@
-/// md5: port of binwalk signatures/hashes.rs (md5_magic/md5_parser). The
-/// first four MD5 round constants; upstream validates nothing beyond the magic.
+/// The first constants of MD5, in either byte order.
 namespace bloodwalk
 
-priv const MD5_BE: [u8; 16] = b"\xd7\x6a\xa4\x78\xe8\xc7\xb7\x56\x24\x20\x70\xdb\xc1\xbd\xce\xee"
-priv const MD5_LE: [u8; 16] = b"\x78\xa4\x6a\xd7\x56\xb7\xc7\xe8\xdb\x70\x20\x24\xee\xce\xbd\xc1"
+priv const MD5_WORDS: [u32; 4] = [0xD76AA478, 0xE8C7B756, 0x242070DB, 0xC1BDCEEE]
 
-/// Big endian first, as in upstream's magic list.
-pub fn sig_md5_parse(data: [u8], off: u64) -> Option<Found> {
-    let endian = if starts_with(data, off, MD5_BE) { "big" }
-        else if starts_with(data, off, MD5_LE) { "little" }
-        else { return .None }
-    .Some(Found {
-        size: 16,
-        description: "MD5 hash constants, ${endian} endian",
-        confidence: CONF_LOW,
-    })
-}
+pub fn md5_magics() -> Vec<Vec<u8>> { table_magics(MD5_WORDS) }
+
+pub fn sig_md5_parse(data: [u8], off: u64) -> Option<Found> { table_found(data, off, MD5_WORDS, "MD5 hash constants") }

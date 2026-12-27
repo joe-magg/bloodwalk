@@ -1,6 +1,4 @@
-/// Encrypted firmware of a known kind: port of binwalk signatures/encfw.rs.
-/// Five 4-byte magics identify models that delink can decrypt. Size is unknown
-/// (zero), confidence is MEDIUM at offset 0 and LOW elsewhere.
+/// Encrypted firmware that begins with the same bytes for all devices of a model.
 namespace bloodwalk
 
 priv const ENCFW_MODELS: [([u8; 4], str); 5] = [
@@ -11,23 +9,11 @@ priv const ENCFW_MODELS: [([u8; 4], str); 5] = [
     (b"\x0a\x14\xe4\x24", "D-Link DIR-850 rev B"),
 ]
 
-pub fn encfw_magics() -> Vec<Vec<u8>> {
-    [m.0.to_vec() for m in ENCFW_MODELS]
-}
-
-priv fn sig_encfw_model(data: [u8], off: u64) -> Option<str> {
-    if !has_bytes(data, off, 4) { return .None }
-    for (magic, name) in ENCFW_MODELS {
-        if starts_with(data, off, magic) { return .Some(name.clone()) }
-    }
-    .None
-}
+pub fn encfw_magics() -> Vec<Vec<u8>> { [m.0.to_vec() for m in ENCFW_MODELS] }
 
 pub fn sig_encfw_parse(data: [u8], off: u64) -> Option<Found> {
-    let model = sig_encfw_model(data, off)?
-    .Some(Found {
-        size: 0,
-        description: "Known encrypted firmware, ${model}",
-        confidence: if off == 0 { CONF_MED } else { CONF_LOW },
-    })
+    for (magic, model) in ENCFW_MODELS {
+        if starts_with(data, off, magic) { return magic_alone("Known encrypted firmware, ${model}", conf_at(off)) }
+    }
+    .None
 }

@@ -1,17 +1,8 @@
-/// crc32: port of binwalk signatures/hashes.rs (crc32_magic/crc32_parser). The first four entries of the CRC-32 table;
-/// upstream validates nothing beyond the magic.
+/// The start of a table for CRC-32, in either byte order.
 namespace bloodwalk
 
-priv const CRC32_BE: [u8; 16] = b"\x00\x00\x00\x00\x77\x07\x30\x96\xEE\x0E\x61\x2C\x99\x09\x51\xBA"
-priv const CRC32_LE: [u8; 16] = b"\x00\x00\x00\x00\x96\x30\x07\x77\x2C\x61\x0E\xEE\xBA\x51\x09\x99"
+priv const CRC32_WORDS: [u32; 4] = [0, 0x77073096, 0xEE0E612C, 0x990951BA]
 
-pub fn sig_crc32_parse(data: [u8], off: u64) -> Option<Found> {
-    let endian = if starts_with(data, off, CRC32_BE) { "big" }
-        else if starts_with(data, off, CRC32_LE) { "little" }
-        else { return .None }
-    .Some(Found {
-        size: 16,
-        description: "CRC32 polynomial table, ${endian} endian",
-        confidence: CONF_LOW,
-    })
-}
+pub fn crc32_magics() -> Vec<Vec<u8>> { table_magics(CRC32_WORDS) }
+
+pub fn sig_crc32_parse(data: [u8], off: u64) -> Option<Found> { table_found(data, off, CRC32_WORDS, "CRC32 polynomial table") }

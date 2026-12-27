@@ -49,6 +49,11 @@ pub struct HitExtraction {
     not_run: str = ""
 }
 
+/// For formats that Binwalk checks nothing of but the magic bytes.
+pub fn magic_alone(move description: str, confidence: u64) -> Option<Found> {
+    .Some(Found { size: 0, description, confidence })
+}
+
 /// A `Found` that the scan accepted, and the signature it is of.
 pub struct Hit {
     sig: Sig

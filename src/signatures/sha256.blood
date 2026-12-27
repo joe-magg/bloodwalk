@@ -1,17 +1,8 @@
-/// sha256: port of binwalk signatures/hashes.rs (sha256_magic/sha256_parser). The first four round constants;
-/// upstream validates nothing beyond the magic.
+/// The first constants of SHA-256, in either byte order.
 namespace bloodwalk
 
-priv const SHA256_BE: [u8; 16] = b"\x42\x8a\x2f\x98\x71\x37\x44\x91\xb5\xc0\xfb\xcf\xe9\xb5\xdb\xa5"
-priv const SHA256_LE: [u8; 16] = b"\x98\x2f\x8a\x42\x91\x44\x37\x71\xcf\xfb\xc0\xb5\xa5\xdb\xb5\xe9"
+priv const SHA256_WORDS: [u32; 4] = [0x428A2F98, 0x71374491, 0xB5C0FBCF, 0xE9B5DBA5]
 
-pub fn sig_sha256_parse(data: [u8], off: u64) -> Option<Found> {
-    let endian = if starts_with(data, off, SHA256_BE) { "big" }
-        else if starts_with(data, off, SHA256_LE) { "little" }
-        else { return .None }
-    .Some(Found {
-        size: 16,
-        description: "SHA256 hash constants, ${endian} endian",
-        confidence: CONF_LOW,
-    })
-}
+pub fn sha256_magics() -> Vec<Vec<u8>> { table_magics(SHA256_WORDS) }
+
+pub fn sig_sha256_parse(data: [u8], off: u64) -> Option<Found> { table_found(data, off, SHA256_WORDS, "SHA256 hash constants") }

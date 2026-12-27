@@ -1,15 +1,8 @@
-/// ecos: port of binwalk signatures/ecos.rs
-///
-/// eCos kernel exception handler (MIPS). Little- and big-endian instruction
-/// sequences, with and without the NOP. The parser only derives endianness
-/// from the first magic byte (0 => little, otherwise big) and reports size 0.
+/// The exception handler of eCos kernels for MIPS.
 namespace bloodwalk
 
+/// The first instruction begins or ends with a zero byte.
 pub fn sig_ecos_parse(data: [u8], off: u64) -> Option<Found> {
-    let endianness = if get_u8(data, off)? == 0 { "little" } else { "big" }
-    .Some(Found {
-        size: 0,
-        description: "eCos kernel exception handler, MIPS ${endianness} endian",
-        confidence: CONF_LOW,
-    })
+    let endian: Endian = if data[off] == 0 { .Little } else { .Big }
+    magic_alone("eCos kernel exception handler, MIPS ${endian} endian", CONF_LOW)
 }
