@@ -1,41 +1,29 @@
-/// pcapng: port of binwalk signatures/pcap.rs (+ structures/pcap.rs and the
-/// dry run of extractors/pcap.rs). A section header block, which also tells the
-/// byte order, and at least one more block; each repeats its size at its end.
+/// Pcap-NG capture: a section header block, which also tells the byte order, and at least one
+/// more block. Each repeats its size at its end.
 namespace bloodwalk
 
-priv fn pcapng_u32(data: [u8], at: u64, big: bool) -> Option<u64> {
-    if big { get_u32be(data, at) } else { get_u32le(data, at) }
-}
-
-/// Size of the block at `at`.
-priv fn pcapng_block_size(data: [u8], at: u64, big: bool) -> Option<u64> {
-    let block_type = pcapng_u32(data, at, big)?
-    let size = pcapng_u32(data, at + 4, big)?
+priv fn pcapng_block_size(data: [u8], at: u64, endian: Endian) -> Option<u64> {
+    let h = bytes_at(data, at, 8)?
+    let size = endian.u32(h, 4)
     // The top bit of the type is reserved.
-    if block_type >= 0x80000000 || size < 4 { return .None }
-    if pcapng_u32(data, at + size - 4, big) != .Some(size) { return .None }
-    .Some(size)
+    if endian.u32(h, 0) >= 0x80000000 || size < 4 { return .None }
+    if endian.get_u32(data, at + size - 4)? == size { .Some(size) } else { .None }
 }
 
 pub fn sig_pcapng_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 20) { return .None }
-    let big = match get_u32le(data, off + 8) {
-        .Some(0x1A2B3C4D) => false,
-        .Some(0x4D3C2B1A) => true,
+    let endian: Endian = match u32le(bytes_at(data, off, 20)?, 8) {
+        0x1A2B3C4D => .Little,
+        0x4D3C2B1A => .Big,
         _ => return .None,
     }
-    let section_size = pcapng_block_size(data, off, big)?
-    let next = off + section_size
-    let block_count = 1u64
-    // Upstream compares a position in the file with the size of what follows
+    let first = off + pcapng_block_size(data, off, endian)?
+    let at = first
+    // Binwalk compares a position in the file with the size of what follows
     // `off`, so captures in the second half of a file are cut short.
-    while next < data.len() - off && pcapng_block_size(data, next, big) is .Some(size) {
-        next = next + size
-        block_count = block_count + 1
-    }
-    if block_count < 2 { return .None }
+    while at < data.len() - off && pcapng_block_size(data, at, endian) is .Some(size) { at = at + size }
+    if at == first { return .None }
 
-    let size = next - off
+    let size = at - off
     .Some(Found {
         size: size,
         description: "Pcap-NG capture file, total size: ${size} bytes",

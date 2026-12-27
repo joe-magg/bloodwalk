@@ -1,61 +1,26 @@
-/// MH01: port of binwalk signatures/mh01.rs (+ structures/mh01.rs).
-///
-/// Two little-endian 16-byte headers: the first gives the signature offset and
-/// size, the second gives the IV size and encrypted data size. The IV is an
-/// ASCII hex string (checked as UTF-8, of length iv_size) right after the
-/// second header; `encrypted_data_offset` is 32 + iv_size. The signature must
-/// begin at 16 + signature_offset and total_size ends there. An OpenSSL header
-/// must parse at encrypted_data_offset.
+/// D-Link MH01 firmware image: two headers of 16 bytes, for a signature and for encrypted data
+/// in the format of OpenSSL, whose initialization vector comes first, as text.
 namespace bloodwalk
 
-pub struct Mh01Header {
-    iv: str
-    iv_offset: u64
-    iv_size: u64
-    signature_offset: u64
-    signature_size: u64
-    encrypted_data_offset: u64
-    encrypted_data_size: u64
-    total_size: u64
-}
-
-/// Parse the 32-byte header at `off` and its IV; all offsets are relative to `off`.
-pub fn sig_mh01_header(data: [u8], off: u64) -> Option<Mh01Header> {
-    if off > data.len() || !has_bytes(data, off, 32) { return .None }
-    let magic1 = get_u32le(data, off)?
-    let signature_offset_raw = get_u32le(data, off + 4)?
-    let signature_size = get_u32le(data, off + 8)?
-    let magic2 = get_u32le(data, off + 16)?
-    let iv_size = get_u32le(data, off + 20)?
-    let encrypted_data_size = get_u32le(data, off + 24)?
-    if magic1 != magic2 { return .None }
-    let iv_offset: u64 = 32
-    if iv_size > data.len() - off - iv_offset { return .None }
-    let raw_iv = cstring(data, off + iv_offset, iv_size)
-    if raw_iv.len() != iv_size { return .None }
-    let iv = trim_unicode(raw_iv)
-    let encrypted_data_offset = iv_offset + iv_size
-    let signature_offset = 16 + signature_offset_raw
-    let total_size = signature_offset + signature_size
-    .Some(Mh01Header {
-        iv, iv_offset, iv_size, signature_offset, signature_size,
-        encrypted_data_offset, encrypted_data_size, total_size,
-    })
-}
-
 pub fn sig_mh01_parse(data: [u8], off: u64) -> Option<Found> {
-    let header = sig_mh01_header(data, off)?
-    let crypt_start = off + header.encrypted_data_offset
-    if crypt_start > data.len() { return .None }
-    let crypt_desc = openssl_description(data, crypt_start)?
+    let h = bytes_at(data, off, 32)?
+    if u32le(h, 16) != u32le(h, 0) { return .None }
+    let signature_size = u32le(h, 8)
+    let size = 16 + u32le(h, 4) + signature_size
+    let iv = bytes_at(data, off + 32, u32le(h, 20))?
+    // Must be text without a NUL.
+    let iv_text = cstring(iv, 0, iv.len())
+    if iv_text.len() != iv.len() { return .None }
+    let encrypted = off + 32 + iv.len()
+    let encryption = openssl_description(data, encrypted)?
     .Some(Found {
-        size: header.total_size,
-        description: "D-Link MH01 firmware image, signed, encrypted with ${crypt_desc}, IV: ${header.iv}, total size: ${header.total_size} bytes",
+        size: size,
+        description: "D-Link MH01 firmware image, signed, encrypted with ${encryption}, IV: ${trim_unicode(iv_text)}, total size: ${size} bytes",
         confidence: CONF_HIGH,
         parts: [
-            Part { name: "iv.bin", offset: off + header.iv_offset, size: header.iv_size },
-            Part { name: "signature.bin", offset: off + header.signature_offset, size: header.signature_size },
-            Part { name: "encrypted.bin", offset: crypt_start, size: header.encrypted_data_size },
+            Part { name: "iv.bin", offset: off + 32, size: iv.len() },
+            Part { name: "signature.bin", offset: off + size - signature_size, size: signature_size },
+            Part { name: "encrypted.bin", offset: encrypted, size: u32le(h, 24) },
         ],
     })
 }

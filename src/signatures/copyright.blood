@@ -1,31 +1,16 @@
-/// Copyright text: port of Binwalk signatures/copyright.rs. The text runs to
-/// the next NUL or the end of the file, and is rejected if it is not UTF-8 or no
-/// longer than the word "copyright" itself.
+/// Copyright text, which runs to the next NUL or the end of the file, and is rejected if it
+/// is not UTF-8 or no longer than the word "copyright" itself.
 namespace bloodwalk
 
 pub fn sig_copyright_parse(input: std.ReadMap, off: u64, mut last_end: NextFound) -> Option<Found> {
     let data = input.view_of()
-    if off > data.len() { return .None }
     let end = find_next(mut last_end, off) { from => .Some(text_end_input(input, from)) } ?? off
+    // Can be as large as the file, so only the part shown is copied.
     let text = data[off..end]
     if text.len() <= 9 || !ends_text(data, end) { return .None }
-
-    // The text can be as large as the file: only the part shown is copied. As
-    // Rust's `{:.100}`, that is 100 characters, not bytes.
-    let shown = 0u64
-    let chars = 0u64
-    while shown < text.len() {
-        if (text[shown] & 0xC0) != 0x80 {
-            if chars == 100 { break }
-            chars = chars + 1
-        }
-        shown = shown + 1
-    }
-    try {
-        .Some(Found {
-            size: text.len(),
-            description: "Copyright text: \"${std.text.from_utf8_slice(text[0..shown])?}\"",
-            confidence: CONF_HIGH,
-        })
-    } catch { std.Malformed { .. } => .None }
+    .Some(Found {
+        size: text.len(),
+        description: "Copyright text: \"${first_100_chars(text)}\"",
+        confidence: CONF_HIGH,
+    })
 }

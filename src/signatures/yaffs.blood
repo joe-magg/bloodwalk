@@ -1,119 +1,51 @@
-/// YAFFS: port of binwalk signatures/yaffs.rs + structures/yaffs.rs,
-/// registered under upstream's registry name "yaffs" (magic.rs).
-///
-/// Big endian when byte 0 at the match offset is 0, otherwise little. Requires
-/// more than twice MAX_OBJ_SIZE (16896 * 2) bytes after `off`, a page size in
-/// 512..16384 followed by a spare-area magic, and a spare size in 16..512 whose
-/// next object header is sane. The object walk charges a file object
-/// 1 + ceil(file_size / page_size) blocks and others 1 block; the resulting
-/// image size must be above 2 blocks and within the available data.
+/// YAFFS, whose header says neither the size of a page nor that of the spare area after it:
+/// both are found by looking for what must follow. The size is that of all objects, each a
+/// block for its header and, if it is a file, blocks for its data.
 namespace bloodwalk
 
-priv const YAFFS_MAX_OBJ_SIZE: u64 = 16896
-priv const YAFFS_MIN_OBJECTS: u64 = 2
-priv const YAFFS_FILE_TYPE: u64 = 1
-priv const YAFFS_PAGE_SIZES: [u64; 6] = [512, 1024, 2048, 4096, 8192, 16384]
-priv const YAFFS_SPARE_SIZES: [u64; 6] = [16, 32, 64, 128, 256, 512]
-
-priv fn yaffs_u16(data: [u8], pos: u64, big: bool) -> Option<u64> {
-    if big { get_u16be(data, pos) } else { get_u16le(data, pos) }
+/// The type of the object whose header is at `at`.
+priv fn yaffs_object(data: [u8], at: u64, endian: Endian) -> Option<u64> {
+    let h = bytes_at(data, at, 10)?
+    let kind = endian.u32(h, 0)
+    if kind > 5 || endian.u32(h, 4) == 0 || u16le(h, 8) != 0xFFFF { return .None }
+    .Some(kind)
 }
 
-priv fn yaffs_u32(data: [u8], pos: u64, big: bool) -> Option<u64> {
-    if big { get_u32be(data, pos) } else { get_u32le(data, pos) }
-}
-
-/// Partially parse a YAFFS object header (type u32, parent_id u32,
-/// name_checksum u16). Returns the object type when sane.
-priv fn yaffs_obj_type(data: [u8], base: u64, big: bool) -> Option<u64> {
-    if !has_bytes(data, base, 10) { return .None }
-    let obj_type = yaffs_u32(data, base, big)?
-    let parent_id = yaffs_u32(data, base + 4, big)?
-    let name_checksum = yaffs_u16(data, base + 8, big)?
-    if obj_type <= 5 && parent_id > 0 && name_checksum == 0xffff { .Some(obj_type) } else { .None }
-}
-
-/// True if one of the four spare-area magics follows a page of `page_size`.
-priv fn yaffs_spare_magic(data: [u8], pos: u64) -> bool {
-    starts_with(data, pos, b"\x00\x00\x10\x00")
-        || starts_with(data, pos, b"\x00\x10\x00\x00")
-        || starts_with(data, pos, b"\xff\xff\x00\x00\x10\x00")
-        || starts_with(data, pos, b"\xff\xff\x00\x10\x00\x00")
-}
-
-priv fn yaffs_page_size(data: [u8], base: u64) -> Option<u64> {
-    for page_size in YAFFS_PAGE_SIZES {
-        if yaffs_spare_magic(data, base + page_size) {
-            return .Some(page_size)
-        }
-    }
-    .None
-}
-
-priv fn yaffs_spare_size(data: [u8], base: u64, avail: u64, page_size: u64,
-        big: bool) -> Option<u64> {
-    for spare_size in YAFFS_SPARE_SIZES {
-        let next_obj_off = (page_size + spare_size) * 2
-        if next_obj_off <= avail && yaffs_obj_type(data, base + next_obj_off, big).is_some() {
-            return .Some(spare_size)
-        }
-    }
-    .None
-}
-
-priv fn yaffs_image_size(input: std.ReadMap, base: u64, avail: u64, page_size: u64,
-        spare_size: u64, big: bool) -> Option<u64> {
-    let data = input.view_of()
-    let released = base
-    let block_size = page_size + spare_size
-    let image_size = 0u64
-    let next_obj_off = 0u64
-    let prev_obj_off = 0u64
-    let have_prev = false
-
-    while next_obj_off < avail && (!have_prev || prev_obj_off < next_obj_off) {
-        let obj_base = base + next_obj_off
-        release_behind(input, mut released, obj_base)
-        let .Some(obj_type) = yaffs_obj_type(data, obj_base, big) else { break }
-        // Each object header occupies at least one block.
-        let blocks_total = if obj_type == YAFFS_FILE_TYPE {
-            // get_file_block_count: 268-byte prefix, then a 28-byte
-            // partial file header whose last u32 is file_size.
-            if avail - next_obj_off < 296 { return .None }
-            let file_size = yaffs_u32(data, obj_base + 268 + 24, big)?
-            let file_blocks = if file_size == 0 { 0 } else { (file_size - 1) / page_size + 1 }
-            1 + file_blocks
-        } else {
-            1
-        }
-
-        prev_obj_off = next_obj_off
-        have_prev = true
-        image_size = image_size + blocks_total * block_size
-        next_obj_off = image_size
-    }
-
-    if image_size > block_size * 2 && image_size <= avail { return .Some(image_size) }
-    .None
+priv fn yaffs_is_spare(data: [u8], at: u64) -> bool {
+    starts_with(data, at, b"\x00\x00\x10\x00")
+        || starts_with(data, at, b"\x00\x10\x00\x00")
+        || starts_with(data, at, b"\xff\xff\x00\x00\x10\x00")
+        || starts_with(data, at, b"\xff\xff\x00\x10\x00\x00")
 }
 
 pub fn sig_yaffs_parse(input: std.ReadMap, off: u64) -> Option<Found> {
     let data = input.view_of()
-    if off >= data.len() { return .None }
-    let avail = data.len() - off
-    // Rust is_offset_safe: required_min_offset < available_data (strict).
-    if avail <= YAFFS_MAX_OBJ_SIZE * YAFFS_MIN_OBJECTS { return .None }
+    // Room for more than two objects of the largest kind.
+    if data.len() - off <= 2 * 16896 { return .None }
+    let endian: Endian = if data[off] == 0 { .Big } else { .Little }
+    let page_size = for n in [512u64, 1024, 2048, 4096, 8192, 16384] {
+        if yaffs_is_spare(data, off + n) { break n }
+    } else { return .None }
+    let spare_size = for n in [16u64, 32, 64, 128, 256, 512] {
+        if yaffs_object(data, off + 2 * (page_size + n), endian) is .Some(_) { break n }
+    } else { return .None }
 
-    let big = get_u8(data, off)? == 0
-    let page_size = yaffs_page_size(data, off)?
-    let spare_size = yaffs_spare_size(data, off, avail, page_size, big)?
-    let image_size = yaffs_image_size(input, off, avail, page_size, spare_size, big)?
-
-    let endianness = if big { "big" } else { "little" }
-    let desc = "YAFFSv2 filesystem, ${endianness} endian, page size: ${page_size}, spare size: ${spare_size}, image size: ${image_size} bytes"
+    let block_size = page_size + spare_size
+    let size = 0u64
+    let released = off
+    while yaffs_object(data, off + size, endian) is .Some(kind) {
+        release_behind(input, mut released, off + size)
+        let blocks = 1u64
+        if kind == 1 {
+            let file_size = endian.get_u32(data, off + size + 292)?
+            blocks = 1 + (file_size + page_size - 1) / page_size
+        }
+        size = size + blocks * block_size
+    }
+    if size <= 2 * block_size || size > data.len() - off { return .None }
     .Some(Found {
-        size: image_size,
-        description: desc,
+        size: size,
+        description: "YAFFSv2 filesystem, ${endian} endian, page size: ${page_size}, spare size: ${spare_size}, image size: ${size} bytes",
         confidence: CONF_MED,
     })
 }

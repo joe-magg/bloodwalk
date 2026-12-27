@@ -1,46 +1,29 @@
-/// fat: port of binwalk signatures/fat.rs (+ structures/fat.rs)
-///
-/// SHORT magic 0x55 0xAA at 0x01FE, the last two bytes of a 512-byte boot sector.
-/// The 36-byte boot sector prefix is validated: opcode 0xEB or 0xE9, a known
-/// sector size and cluster size, reserved sectors above 0, two FATs, and a known
-/// media type. Size is total sectors (16-bit if non-zero, else 32-bit) times the
-/// sector size, and must be above 0.
+/// FAT: a boot sector with plausible values.
 namespace bloodwalk
 
 pub fn sig_fat_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 36) { return .None }
-
-    let opcode1 = get_u8(data, off)?
-    let bytes_per_sector = get_u16le(data, off + 11)?
-    let sectors_per_cluster = get_u8(data, off + 13)?
-    let reserved_sectors = get_u16le(data, off + 14)?
-    let fat_count = get_u8(data, off + 16)?
-    let total_sectors_16 = get_u16le(data, off + 19)?
-    let media_type = get_u8(data, off + 21)?
-    let fat_size_16 = get_u16le(data, off + 22)?
-    let total_sectors_32 = get_u32le(data, off + 32)?
-
-    if opcode1 != 0xeb && opcode1 != 0xe9 { return .None }
+    let h = bytes_at(data, off, 36)?
+    if h[0] != 0xeb && h[0] != 0xe9 { return .None }
+    let bytes_per_sector = u16le(h, 11)
     match bytes_per_sector {
         512 | 1024 | 2048 | 4096 => {}
         _ => return .None,
     }
-    match sectors_per_cluster {
+    match h[13] {
         1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 => {}
         _ => return .None,
     }
-    if reserved_sectors == 0 || fat_count != 2 { return .None }
-    match media_type {
+    if u16le(h, 14) == 0 || h[16] != 2 { return .None }
+    match h[21] {
         0xf0 | 0xf8 | 0xf9 | 0xfa | 0xfb | 0xfc | 0xfd | 0xfe => {}
         _ => return .None,
     }
 
-    let is_fat32 = fat_size_16 == 0
-    let sectors = if total_sectors_16 != 0 { total_sectors_16 } else { total_sectors_32 }
+    let total_sectors_16 = u16le(h, 19)
+    let sectors = if total_sectors_16 != 0 { total_sectors_16 } else { u32le(h, 32) }
     let total_size = sectors * bytes_per_sector
     if total_size == 0 { return .None }
-
-    let fat_type = if is_fat32 { "FAT32" } else { "FAT12/16" }
+    let fat_type = if u16le(h, 22) == 0 { "FAT32" } else { "FAT12/16" }
     .Some(Found {
         size: total_size,
         description: "FAT file system, type: ${fat_type}, total size: ${total_size} bytes",

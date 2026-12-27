@@ -1,43 +1,26 @@
-/// Windows CE binary image: port of binwalk signatures/wince.rs
-/// (+ structures/wince.rs and the extractor/wince.rs dry-run that the
-/// signature parser invokes to determine validation and total size).
-///
-/// A 15-byte header ("B000FF\n", base address u32, image size u32) is followed
-/// by 12-byte block headers (address, size, checksum), each followed by its data.
-/// An address of 0 ends the image. More than five data blocks are required and
-/// the first address must equal the header base; checksums are not validated.
+/// Windows CE binary image: a header, then blocks of an address, a size, a checksum and data.
+/// The first is at the base address, and one at address 0 ends the image.
 namespace bloodwalk
 
 pub fn sig_wince_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 15) { return .None }
-
-    let base_address = get_u32le(data, off + 7)?
-    let image_size = get_u32le(data, off + 11)?
-
-    let blocks_base = off + 15
-    let next_offset = 0u64
-    let entry_count = 0u64
-    let first_address = 0u64
-    let success = false
-    while has_bytes(data, blocks_base + next_offset, 12) {
-        let address = get_u32le(data, blocks_base + next_offset)?
-        let data_size = get_u32le(data, blocks_base + next_offset + 4)?
-        next_offset = next_offset + 12
-        if address == 0 {
-            success = entry_count > 5
-            break
-        }
-        if entry_count == 0 { first_address = address }
-        entry_count = entry_count + 1
-        next_offset = next_offset + data_size
+    let h = bytes_at(data, off, 15)?
+    let base_address = u32le(h, 7)
+    let at = off + 15
+    let count = 0u64
+    loop {
+        let block = bytes_at(data, at, 12)?
+        let address = u32le(block, 0)
+        at = at + 12
+        if address == 0 { break }
+        if count == 0 && address != base_address { return .None }
+        count = count + 1
+        at = at + u32le(block, 4)
     }
-
-    if !success || first_address != base_address { return .None }
-
-    let total_size = 15 + next_offset
+    if count < 6 { return .None }
+    let size = at - off
     .Some(Found {
-        size: total_size,
-        description: "Windows CE binary image, base address: 0x${hex_upper(base_address)}, image size: ${image_size} bytes, file size: ${total_size} bytes",
+        size: size,
+        description: "Windows CE binary image, base address: 0x${hex_upper(base_address)}, image size: ${u32le(h, 11)} bytes, file size: ${size} bytes",
         confidence: CONF_HIGH,
     })
 }

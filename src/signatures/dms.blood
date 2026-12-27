@@ -2,8 +2,9 @@
 namespace bloodwalk
 
 pub fn sig_dms_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 0x100) || !starts_with(data, off, b"MG") { return .None }
-    let size = get_u16be(data, off + 14)? * 65536 + get_u16be(data, off + 12)?
+    let h = bytes_at(data, off, 0x100)?
+    if !starts_with(h, 0, b"MG") { return .None }
+    let size = u16be(h, 14) * 65536 + u16be(h, 12)
     .Some(Found {
         size: size,
         description: "DMS firmware image, total size: ${size} bytes",

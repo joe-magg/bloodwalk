@@ -1,18 +1,13 @@
-/// HP Printer Job Language: port of binwalk signatures/pjl.rs. The text begins at
-/// the "@PJL" inside the magic and runs to the next NUL or the end of the file;
-/// the reported size is that of the text.
+/// HP Printer Job Language. The text begins at the "@PJL" inside the magic and runs to the
+/// next NUL. The size is only that of the text, though the hit begins before it.
 namespace bloodwalk
 
 pub fn sig_pjl_parse(data: [u8], off: u64) -> Option<Found> {
-    let start = off + 9
-    // Empty if it is not UTF-8.
-    let pjl_text = cstring(data, start, data.len() - start)
-    if pjl_text.len() == 0 { return .None }
-
-    let display_text = pjl_text.replace("\r", " ").replace("\n", "")
+    let text = cstring(data, off + 9, data.len())
+    if text.len() == 0 { return .None }
     .Some(Found {
-        size: pjl_text.len(),
-        description: "HP Printer Job Language data: \"${display_text}\"",
+        size: text.len(),
+        description: "HP Printer Job Language data: \"${text.replace("\r", " ").replace("\n", "")}\"",
         confidence: CONF_LOW,
     })
 }

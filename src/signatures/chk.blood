@@ -1,34 +1,21 @@
-/// CHK firmware header: port of binwalk signatures/chk.rs (+ structures/chk.rs).
-///
-/// Big-endian 40-byte header with a board ID of `header_size - 40` bytes at +40.
-/// `header_size` is above 40 and at most 100, the board ID non-empty, and the
-/// input covers the header plus kernel and rootfs. Checksum fields are not verified.
+/// CHK firmware header, which ends with the name of a board. The kernel and root filesystem
+/// must follow, but the hit is only the header. No checksum is verified.
 namespace bloodwalk
 
 priv const CHK_STRUCT_SIZE: u64 = 40
-priv const CHK_MAX_HEADER_SIZE: u64 = 100
 
 pub fn sig_chk_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, CHK_STRUCT_SIZE) { return .None }
-
-    let header_size = get_u32be(data, off + 4)?
-    let rootfs_size = get_u32be(data, off + 24)?
-    let kernel_size = get_u32be(data, off + 28)?
-    if header_size <= CHK_STRUCT_SIZE || header_size > CHK_MAX_HEADER_SIZE { return .None }
-    if !has_bytes(data, off, header_size) { return .None }
+    let h = bytes_at(data, off, CHK_STRUCT_SIZE)?
+    let header_size = u32be(h, 4)
+    let data_size = u32be(h, 24) + u32be(h, 28)
+    if header_size <= CHK_STRUCT_SIZE || header_size > 100 { return .None }
+    if data_size == 0 || !has_bytes(data, off, header_size + data_size) { return .None }
 
     let board_id = cstring(data, off + CHK_STRUCT_SIZE, header_size - CHK_STRUCT_SIZE)
     if board_id.len() == 0 { return .None }
-
-    let available_data = data.len() - off
-    let data_size = kernel_size + rootfs_size
-    let image_total_size = header_size + data_size
-    if available_data < image_total_size || image_total_size <= header_size { return .None }
-
-    let desc = "CHK firmware header, board ID: ${board_id}, header size: ${header_size} bytes, data size: ${data_size} bytes"
     .Some(Found {
         size: header_size,
-        description: desc,
+        description: "CHK firmware header, board ID: ${board_id}, header size: ${header_size} bytes, data size: ${data_size} bytes",
         confidence: CONF_MED,
     })
 }

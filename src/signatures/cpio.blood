@@ -1,6 +1,4 @@
-/// cpio: port of binwalk signatures/cpio.rs (+ structures/cpio.rs).
-///
-/// Walks "new ASCII" entries: a 110-byte header of 8-digit hex fields, the file
+/// CPIO. Walks "new ASCII" entries: a 110-byte header of 8-digit hex fields, the file
 /// name and the data, the last two padded to 4 bytes. An archive is accepted only
 /// once a "TRAILER!!!" entry ends it after at least one other entry.
 namespace bloodwalk
@@ -26,7 +24,7 @@ priv fn cpio_padded(n: u64) -> u64 { (n + 3) / 4 * 4 }
 
 /// Size of the entry at `at`, header and data, and whether it is the trailer.
 priv fn cpio_entry(data: [u8], at: u64) -> Option<(u64, bool)> {
-    // Upstream wants more than just the header.
+    // Binwalk wants more than just the header.
     if !has_bytes(data, at, CPIO_HEADER_SIZE + 1) { return .None }
     if !starts_with(data, at, b"070701") && !starts_with(data, at, b"070702") { return .None }
     let data_size = cpio_hex(data, at + 54)?
@@ -35,32 +33,36 @@ priv fn cpio_entry(data: [u8], at: u64) -> Option<(u64, bool)> {
     let name_start = at + CPIO_HEADER_SIZE
     if name_size == 0 || !has_bytes(data, name_start, name_size - 1) { return .None }
     let name = data[name_start..name_start + name_size - 1]
-    try { std.bytes.validate_utf8(name)? } catch { std.Malformed { .. } => return .None }
+    if !is_utf8(name) { return .None }
     .Some((cpio_padded(CPIO_HEADER_SIZE + name_size) + cpio_padded(data_size), name == b"TRAILER!!!"))
 }
 
 pub fn sig_cpio_parse(input: std.ReadMap, off: u64, mut rejected: DeadChain) -> Option<Found> {
     let data = input.view_of()
     let known = on_dead_chain(mut rejected, off) { at =>
-        match cpio_entry(data, at) { .Some((size, _)) => .Some(size), .None => .None }
+        let (size, _) = cpio_entry(data, at)?
+        .Some(size)
     }
     if known { return .None }
     let file_count = 0u64
     let next = off
     let mark = off
-    let ended = false
-    while !ended && cpio_entry(data, next) is .Some((entry_size, is_trailer)) {
+    while cpio_entry(data, next) is .Some((entry_size, is_trailer)) {
         next = next + entry_size
         release_behind(input, mut mark, next)
-        if is_trailer { ended = true } else { file_count = file_count + 1 }
+        if !is_trailer {
+            file_count = file_count + 1
+            continue
+        }
+        if file_count == 0 { return .None }
+        // The scan rejects archives that are cut short, even if only in the padding.
+        if next > data.len() { rejected = DeadChain { next: off } }
+        return .Some(Found {
+            size: next - off,
+            description: "CPIO ASCII archive, file count: ${file_count}",
+            confidence: CONF_HIGH,
+        })
     }
-    if file_count == 0 { return .None }
-    // The scan rejects archives that are cut short, even if only in the padding.
-    if !ended || next > data.len() { rejected = DeadChain { next: off } }
-    if !ended { return .None }
-    .Some(Found {
-        size: next - off,
-        description: "CPIO ASCII archive, file count: ${file_count}",
-        confidence: CONF_HIGH,
-    })
+    rejected = DeadChain { next: off }
+    .None
 }

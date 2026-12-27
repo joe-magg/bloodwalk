@@ -1,8 +1,6 @@
-/// lzma: port of signatures/lzma.rs (+ structures/lzma.rs).
-///
-/// The header (properties, dictionary size, decompressed size) has no real magic,
-/// so the patterns are the common combinations of its first two fields, and the
-/// stream is decoded in full to validate it and to learn its compressed size.
+/// LZMA. The header (properties, dictionary size, decompressed size) has no real magic, so the
+/// patterns are the common combinations of its first two fields, and the stream is decoded in
+/// full to validate it and to learn its compressed size.
 namespace bloodwalk
 
 priv const LZMA_DICTIONARY_SIZES: [u32; 12] = [
@@ -10,35 +8,30 @@ priv const LZMA_DICTIONARY_SIZES: [u32; 12] = [
     0x00400000u32, 0x00200000u32, 0x00100000u32, 0x00080000u32, 0x00020000u32, 0x00010000u32,
 ]
 
-priv fn lzma_magic(properties: u8, dictionary_size: u32) -> Vec<u8> {
-    let magic = [properties].to_vec()
-    magic.push_u32_le(dictionary_size)
-    magic
-}
-
+/// Every combination of common properties and dictionary sizes.
 pub fn lzma_magics() -> Vec<Vec<u8>> {
-    let out = Vec.new<Vec<u8>>()
-    for properties in [0x5Du8, 0x6Eu8, 0x6Du8, 0x6Cu8] {
-        for size in LZMA_DICTIONARY_SIZES {
-            out.push(lzma_magic(properties, size))
+    let magics: Vec<Vec<u8>> = []
+    for properties in [0x5Du8, 0x6E, 0x6D, 0x6C] {
+        for dictionary_size in LZMA_DICTIONARY_SIZES {
+            let magic = [properties].to_vec()
+            magic.push_u32_le(dictionary_size)
+            magics.push(magic)
         }
     }
-    out
+    magics
 }
 
 /// The uncompressed size is between 256 bytes and 4 GiB, or all ones for unknown, and
 /// followed by a zero byte.
 pub fn sig_lzma_parse(input: std.ReadMap, off: u64, piece: |[u8]| -> bool from { piece }) -> Option<Found> {
-    let data = input.view_of()
-    if !has_bytes(data, off, 14) { return .None }
-    let dictionary = std.bytes.load_u32_le(data, off + 1)
-    let plain_size = std.bytes.load_u64_le(data, off + 5)
-    if data[off + 13] != 0 || (plain_size != std.u64.MAX && (plain_size < 256 || plain_size > 0xFFFFFFFF)) { return .None }
+    let h = bytes_at(input.view_of(), off, 14)?
+    let plain_size = u64le(h, 5)
+    if h[13] != 0 || (plain_size != std.u64.MAX && (plain_size < 256 || plain_size > 0xFFFFFFFF)) { return .None }
     let size = lzma_decode(input, off, piece)?
     let uncompressed = if plain_size == std.u64.MAX { "-1" } else { "${plain_size}" }
     .Some(Found {
         size,
-        description: "LZMA compressed data, properties: 0x${hex_upper(data[off].to_u64())}, dictionary size: ${dictionary} bytes, compressed size: ${size} bytes, uncompressed size: ${uncompressed} bytes",
+        description: "LZMA compressed data, properties: 0x${hex_upper(h[0].to_u64())}, dictionary size: ${u32le(h, 1)} bytes, compressed size: ${size} bytes, uncompressed size: ${uncompressed} bytes",
         confidence: CONF_HIGH,
     })
 }

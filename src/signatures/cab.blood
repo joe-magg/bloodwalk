@@ -1,40 +1,27 @@
-/// cab: port of binwalk signatures/cab.rs (+ structures/cab.rs).
-///
-/// Little-endian header of 40 bytes. When flag 4 is set and the extra header
-/// size (+36) is 20, a second header at +40 describes data appended to the
-/// cabinet, such as a signature, which then counts towards the total size.
+/// Microsoft Cabinet archive. A second header can describe data after the cabinet, such as a
+/// signature, which then counts towards the total size.
 namespace bloodwalk
 
 pub fn sig_cab_parse(data: [u8], off: u64) -> Option<Found> {
     let header_size = 40
-    if !has_bytes(data, off, header_size) { return .None }
+    let h = bytes_at(data, off, header_size)?
+    // Three reserved fields must be zero, and the version 1.3 (minor byte first).
+    if !is_zero(h[4..8]) || !is_zero(h[12..16]) || !is_zero(h[20..24]) { return .None }
+    if h[24] != 3 || h[25] != 1 { return .None }
 
-    // Three reserved fields must be 0, and the version 1.3 (minor byte first).
-    for field in [4u64, 12, 20] {
-        if get_u32le(data, off + field)? != 0 { return .None }
-    }
-    if data[off + 24] != 3 || data[off + 25] != 1 { return .None }
-
-    let total_size = get_u32le(data, off + 8)?
-    let folder_count = get_u16le(data, off + 26)?
-    let file_count = get_u16le(data, off + 28)?
-    let flags = get_u16le(data, off + 30)?
-    let extra_header_size = get_u16le(data, off + 36)?
-
-    if (flags & 4) != 0 && extra_header_size == 20 {
-        let extra = off + header_size
-        if !has_bytes(data, extra, extra_header_size) { return .None }
-        let data_offset = get_u32le(data, extra + 4)?
-        let data_size = get_u32le(data, extra + 8)?
+    let total_size = u32le(h, 8)
+    let extra_header_size = u16le(h, 36)
+    if (u16le(h, 30) & 4) != 0 && extra_header_size == 20 {
+        let extra = bytes_at(data, off + header_size, extra_header_size)?
         // The extra data must follow the cabinet immediately.
-        if data_offset != total_size { return .None }
-        total_size = total_size + data_size
+        if u32le(extra, 4) != total_size { return .None }
+        total_size = total_size + u32le(extra, 8)
     }
     if total_size > data.len() - off { return .None }
 
     .Some(Found {
         size: total_size,
-        description: "Microsoft Cabinet archive, file count: ${file_count}, folder count: ${folder_count}, header size: ${header_size}, total size: ${total_size} bytes",
+        description: "Microsoft Cabinet archive, file count: ${u16le(h, 28)}, folder count: ${u16le(h, 26)}, header size: ${header_size}, total size: ${total_size} bytes",
         confidence: CONF_MED,
     })
 }

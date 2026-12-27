@@ -1,4 +1,4 @@
-/// POSIX tar archive: port of binwalk signatures/tarball.rs. The magic sits 257
+/// POSIX tar archive. The magic sits 257
 /// bytes into every 512-byte header. The archive is as long as the chain of valid
 /// headers from there; the zero blocks that end it are not counted.
 namespace bloodwalk
@@ -9,7 +9,7 @@ priv const TAR_MAGIC_OFFSET: u64 = 257
 /// Size of the entry whose header is at `at`, header included.
 priv fn tar_entry_size(data: [u8], at: u64) -> Option<u64> {
     if !tar_checksum_ok(data, at) || !starts_with(data, at + TAR_MAGIC_OFFSET, b"ustar") { return .None }
-    // Rounded up in f32, as upstream does: from 2^24 bytes on, the result can be a
+    // Rounded up in f32, as Binwalk does: from 2^24 bytes on, the result can be a
     // block less than the true one.
     let blocks = std.f32.ceil(tar_octal(data[at + 124..at + 135]).to_f32() / 512.0)
     .Some((1 + blocks.to_u64()) * TAR_BLOCK_SIZE)
@@ -28,7 +28,7 @@ pub fn sig_tar_parse(input: std.ReadMap, off: u64, mut rejected: DeadChain) -> O
         header_count = header_count + 1
     }
     if next == off { return .None }
-    // Upstream also counts a last header that has a valid checksum but no magic.
+    // Binwalk also counts a last header that has a valid checksum but no magic.
     if tar_checksum_ok(data, next) { header_count = header_count + 1 }
     // The scan rejects archives that are cut short.
     if next > data.len() { rejected = DeadChain { next: off } }
@@ -58,7 +58,7 @@ priv fn tar_checksum_ok(data: [u8], header: u64) -> bool {
     sum == tar_octal(field)
 }
 
-/// Stops at the first byte that is not a digit; like upstream, takes 8 and 9.
+/// Stops at the first byte that is not a digit; like Binwalk, takes 8 and 9.
 priv fn tar_octal(field: [u8]) -> u64 {
     let n = 0u64
     for c in field {

@@ -1,19 +1,12 @@
-/// PackImg firmware header: port of binwalk signatures/packimg.rs
-/// (+ structures/packimg.rs).
-///
-/// Little-endian u32s: magic_p1/p2/p3, padding1, data_size at +16. The header
-/// size is the constant 32 (also the reported hit size, not the total), and the
-/// available data must cover header_size + data_size.
+/// PackImg firmware header. The data must be there, but the hit is only the header.
 namespace bloodwalk
 
 priv const PACKIMG_HEADER_SIZE: u64 = 32
 
 pub fn sig_packimg_parse(data: [u8], off: u64) -> Option<Found> {
-    if off > data.len() || !has_bytes(data, off, 20) { return .None }
-    let data_size = get_u32le(data, off + 16)?
-    let available_data = data.len() - off
-    if available_data < PACKIMG_HEADER_SIZE + data_size { return .None }
-
+    let h = bytes_at(data, off, 20)?
+    let data_size = u32le(h, 16)
+    if !has_bytes(data, off, PACKIMG_HEADER_SIZE + data_size) { return .None }
     .Some(Found {
         size: PACKIMG_HEADER_SIZE,
         description: "PackImg firmware header, header size: ${PACKIMG_HEADER_SIZE} bytes, data size: ${data_size} bytes",

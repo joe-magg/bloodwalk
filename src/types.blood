@@ -6,6 +6,9 @@ pub const CONF_LOW: u64 = 0
 pub const CONF_MED: u64 = 128
 pub const CONF_HIGH: u64 = 250
 
+/// For what is checked by little more than its magic bytes.
+pub fn conf_at(off: u64) -> u64 { if off == 0 { CONF_MED } else { CONF_LOW } }
+
 /// A piece of the input to save as a file.
 pub struct Part {
     name: str

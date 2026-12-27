@@ -1,145 +1,76 @@
-/// UBI and UBIFS: the UBI erase-counter and volume headers in big-endian UBI
-/// nodes, and the little-endian UBIFS superblock, all CRC-checked. UBI compares
-/// big-endian CRC32 complement over the header before its CRC field.
+/// UBI images, a sequence of erase blocks with two headers each, and UBIFS, which they
+/// usually contain. UBI is big endian, UBIFS little endian.
 namespace bloodwalk
 
-priv const UBI_VOL_MAGIC: [u8; 5] = b"UBI!\x01"
+priv const UBI_VOLUME_MAGIC: [u8; 5] = b"UBI!\x01"
 
-/// UBI checksum: (!crc32(data)) & 0xFFFFFFFF.
-priv fn ubi_crc(data: [u8], off: u64, n: u64) -> u64 {
-    crc32(data, off, n) ^ 0xFFFFFFFF
-}
+/// Their CRC-32 lacks the usual final inversion.
+priv fn ubi_crc(bytes: [u8]) -> u64 { (std.hash.crc32(bytes) ^ 0xFFFFFFFF).to_u64() }
 
-@derive(Copy)
-priv struct UbiEcHeader {
-    version: u64
-    data_offset: u64
-    volume_offset: u64
-}
-
-/// Port of structures/ubi.rs parse_ubi_ec_header.
-priv fn ubi_parse_ec_header(data: [u8], off: u64) -> Option<UbiEcHeader> {
-    if !has_bytes(data, off, 64) { return .None }
-
-    let version = get_u8(data, off + 4)?
-    let volume_offset = get_u32be(data, off + 16)?
-    let data_offset = get_u32be(data, off + 20)?
-    let stored_crc = get_u32be(data, off + 60)?
-
-    // Offsets must lie beyond the 64-byte EC header.
-    if data_offset < 64 || volume_offset < 64 { return .None }
-
-    // CRC covers the first 60 bytes of the header.
-    if ubi_crc(data, off, 60) != stored_crc { return .None }
-    .Some(UbiEcHeader { version: version.to_u64(), data_offset, volume_offset })
-}
-
-/// Port of structures/ubi.rs parse_ubi_volume_header (returns true on Ok).
-priv fn ubi_parse_volume_header(data: [u8], off: u64) -> bool {
-    if !has_bytes(data, off, 64) { return false }
-
-    let .Some(pad1) = get_u32be(data, off + 16) else { return false }
-    let .Some(pad2) = get_u32be(data, off + 36) else { return false }
-    let .Some(pad3) = get_u64be(data, off + 48) else { return false }
-    let .Some(pad4) = get_u32be(data, off + 56) else { return false }
-    let .Some(stored_crc) = get_u32be(data, off + 60) else { return false }
-
-    if pad1 != 0 || pad2 != 0 || pad3 != 0 || pad4 != 0 { return false }
-    ubi_crc(data, off, 60) == stored_crc
-}
-
-/// Offsets of all valid volume headers from the first erase block on. Every erase
-/// block of a truncated image is tried and rejected in turn, so searching the rest
-/// of the file for each of them would take quadratic time.
-pub struct UbiVolumes {
-    searched: bool
-    offsets: Vec<u64>
-}
-
-pub fn ubi_volumes_new() -> UbiVolumes { UbiVolumes { searched: false, offsets: Vec.new<u64>() } }
-
-/// `off` must not decrease between calls with the same `volumes`.
-priv fn ubi_find_volumes(input: std.ReadMap, off: u64, mut volumes: UbiVolumes) {
-    if volumes.searched { return }
-    volumes.searched = true
-    let data = input.view_of()
+/// Positions of all valid volume headers at or after `off`.
+priv fn ubi_find_volumes(input: std.ReadMap, off: u64) -> Vec<u64> {
+    let volumes: Vec<u64> = []
     let from = off
-    while find_input(input, from, UBI_VOL_MAGIC) is .Some(at) {
-        if ubi_parse_volume_header(data, at) { volumes.offsets.push(at) }
+    while find_input(input, from, UBI_VOLUME_MAGIC) is .Some(at) {
         from = at + 1
+        let .Some(h) = bytes_at(input.view_of(), at, 64) else { break }
+        let unused = is_zero(h[16..20]) && is_zero(h[36..40]) && is_zero(h[48..60])
+        if unused && ubi_crc(h[..60]) == u32be(h, 60) { volumes.push(at) }
     }
+    volumes
 }
 
-/// Port of signatures/ubi.rs get_ubi_image_size over the headers from `off` on.
-priv fn ubi_image_size(offsets: [u64], off: u64) -> Option<u64> {
-    let block_count = 0u64
-    let previous = off
-    // Distances between consecutive valid volume headers, and how often each occurs.
+/// As many erase blocks as there are volume headers. Their size is the most common distance
+/// between two; of several, the first seen.
+priv fn ubi_image_size(volumes: [u64]) -> Option<u64> {
     let distances = Map.new<u64, u64>()
-
-    for at in offsets {
-        if at < off { continue }
-        if block_count > 0 {
-            let distance = at - previous
-            distances.insert(distance, (distances.get_cloned(distance) ?? 0) + 1)
-        }
-        block_count = block_count + 1
-        previous = at
+    for i in 1..volumes.len() {
+        let distance = volumes[i] - volumes[i - 1]
+        distances.insert(distance, (distances.get_cloned(distance) ?? 0) + 1)
     }
-
-    // The most common distance is the LEB size; the first seen wins a tie.
-    let leb_size = 0u64
+    let block_size = 0u64
     let best = 0u64
     for distance in distances.keys_view() {
         let count = distances.get_cloned(distance) ?? 0
         if count > best {
-            leb_size = distance
+            block_size = distance
             best = count
         }
     }
     // Cannot overflow: the distances add up to at most the file size, so many
     // blocks and a large winning distance exclude each other.
-    if leb_size == 0 { .None } else { .Some(block_count * leb_size) }
+    if best == 0 { .None } else { .Some(volumes.len() * block_size) }
 }
 
-/// Port of signatures/ubi.rs ubi_parser.
-pub fn sig_ubi_parse(input: std.ReadMap, off: u64, mut volumes: UbiVolumes) -> Option<Found> {
+/// `known` are the volume headers of the whole file from the first erase block on. Every
+/// erase block of a truncated image is tried and rejected in turn, so searching the rest of
+/// the file for each of them would take quadratic time.
+pub fn sig_ubi_parse(input: std.ReadMap, off: u64, mut known: Option<Vec<u64>>) -> Option<Found> {
     let data = input.view_of()
-    let ec = ubi_parse_ec_header(data, off)?
+    let h = bytes_at(data, off, 64)?
+    for field in [16u64, 20] {
+        // Where the volume header and the data are: after this header, and in the file.
+        if u32be(h, field) < 64 || u32be(h, field) >= data.len() - off { return .None }
+    }
+    if ubi_crc(h[..60]) != u32be(h, 60) { return .None }
 
-    let avail = data.len() - off
-    // Rust: file_data.len() > offset + data_offset (and same for volume).
-    if ec.data_offset >= avail || ec.volume_offset >= avail { return .None }
-
-    ubi_find_volumes(input, off, mut volumes)
-    let image_size = ubi_image_size(volumes.offsets, off)?
+    if known is .None { known = .Some(ubi_find_volumes(input, off)) }
+    let .Some(volumes) = known else { return .None }
+    let first = volumes.find_index({ at => at >= off })?
+    let size = ubi_image_size(volumes.view_of()[first..])?
     .Some(Found {
-        size: image_size,
-        description: "UBI image, version: ${ec.version}, image size: ${image_size} bytes",
+        size: size,
+        description: "UBI image, version: ${h[4]}, image size: ${size} bytes",
         confidence: CONF_HIGH,
     })
 }
 
-/// Port of signatures/ubi.rs ubifs_parser + structures/ubi.rs
-/// parse_ubi_superblock_header.
 pub fn sig_ubifs_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 128) { return .None }
-
-    let stored_crc = get_u32le(data, off + 4)?
-    let node_type = get_u8(data, off + 20)?
-    let group_type = get_u8(data, off + 21)?
-    let padding1 = get_u32le(data, off + 22)?
-    let leb_size = get_u32le(data, off + 36)?
-    let leb_count = get_u32le(data, off + 40)?
-    let padding2 = get_u16le(data, off + 86)?
-
-    if padding1 != 0 || padding2 != 0 || node_type != 6 || group_type > 2 { return .None }
-
-    // CRC covers bytes [8..4096) relative to the superblock magic.
-    if !has_bytes(data, off, 4096) { return .None }
-    if ubi_crc(data, off + 8, 4088) != stored_crc { return .None }
-
-    let size = leb_count * leb_size
+    let h = bytes_at(data, off, 4096)?
+    // A superblock node, of one of three group types.
+    if h[20] != 6 || h[21] > 2 || !is_zero(h[22..26]) || !is_zero(h[86..88]) { return .None }
+    if ubi_crc(h[8..]) != u32le(h, 4) { return .None }
+    let size = u32le(h, 36) * u32le(h, 40)
     .Some(Found {
         size: size,
         description: "UBIFS image, total size: ${size} bytes",

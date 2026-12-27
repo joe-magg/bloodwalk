@@ -31,95 +31,33 @@ priv fn extsparse_repeat(mut out: SparseOutput, tile: [u8], size: u64) -> bool n
     true
 }
 
-priv fn extsparse_chunk(input: std.ReadMap, at: u64, end: u64, kind: u64, blocks: u64, block_size: u64, mut out: SparseOutput) -> bool needs { std.sys.Fs } {
-    let data = input.view_of()[at..end]
-    match kind {
-        ANDROID_SPARSE_CHUNK_TYPE_RAW => {
-            let released = at
+priv fn extsparse_chunk(input: std.ReadMap, chunk: SparseChunk, mut out: SparseOutput) -> bool needs { std.sys.Fs } {
+    let .Some(data) = bytes_at(input.view_of(), chunk.at, chunk.size) else { return false }
+    let released = chunk.at
+    match chunk.kind {
+        .Raw => {
             let from = 0u64
             while from < data.len() {
                 let n = std.num.min(data.len() - from, EXTSPARSE_FLUSH)
                 if !extsparse_repeat(mut out, data[from..from + n], n) { return false }
-                release_behind(input, mut released, at + from)
+                release_behind(input, mut released, chunk.at + from)
                 from = from + n
             }
             true
         }
-        ANDROID_SPARSE_CHUNK_TYPE_FILL => {
-            // Upstream never finishes a block when there is nothing to repeat.
-            if data.len() == 0 { return blocks == 0 || block_size == 0 }
-            let tile = data.to_vec()
+        .Fill => {
+            let tile = Vec.with_capacity<u8>(4096)
             while tile.len() < 4096 { tile.push_bytes(data) }
-            let filled = (block_size + data.len() - 1) / data.len() * data.len()
-            for _b in 0..blocks {
-                if !extsparse_repeat(mut out, tile.view_of(), filled) { return false }
-            }
-            true
+            extsparse_repeat(mut out, tile.view_of(), chunk.blocks * chunk.block_size)
         }
-        ANDROID_SPARSE_CHUNK_TYPE_DONT_CARE => extsparse_repeat(mut out, Vec.filled<u8>(65536, 0).view_of(), blocks * block_size),
-        _ => true,
+        .DontCare => extsparse_repeat(mut out, Vec.filled<u8>(65536, 0).view_of(), chunk.blocks * chunk.block_size),
+        .Crc => true,
     }
 }
 
 pub fn ext_android_sparse(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult needs { std.sys.Fs } {
-    let data = input.view_of()
-    let fail = extr_result(false, 0)
-    if !has_bytes(data, off, ANDROID_SPARSE_HEADER_SIZE) { return fail }
-    if get_u16le(data, off + 4) != .Some(1) || get_u16le(data, off + 6) != .Some(0) { return fail }
-    if get_u16le(data, off + 8) != .Some(ANDROID_SPARSE_HEADER_SIZE)
-        || get_u16le(data, off + 10) != .Some(ANDROID_SPARSE_CHUNK_HEADER_SIZE) { return fail }
-    let .Some(block_size) = get_u32le(data, off + 12) else { return fail }
-    let .Some(block_count) = get_u32le(data, off + 16) else { return fail }
-    let .Some(chunk_count) = get_u32le(data, off + 20) else { return fail }
-    if block_size % 4 != 0 { return fail }
-    if block_size > 0 && block_count > ANDROID_SPARSE_MAX_UNSPARSED / block_size { return fail }
-
     let out = SparseOutput { dir: outdir.clone(), pending: Vec.new<u8>() }
-    let released = off
-    let available = data.len()
-    let processed = 0u64
-    let blocks_written = 0u64
-    let have_last = false
-    let last = 0u64
-    let at = off + ANDROID_SPARSE_HEADER_SIZE
-    while !(have_last && last >= at) && at < available {
-        if !has_bytes(data, at, ANDROID_SPARSE_CHUNK_HEADER_SIZE) { break }
-        let .Some(kind) = get_u16le(data, at) else { break }
-        let .Some(reserved) = get_u16le(data, at + 2) else { break }
-        let .Some(blocks) = get_u32le(data, at + 4) else { break }
-        let .Some(size) = get_u32le(data, at + 8) else { break }
-        if reserved != 0 || size < ANDROID_SPARSE_CHUNK_HEADER_SIZE { break }
-        let data_size = size - ANDROID_SPARSE_CHUNK_HEADER_SIZE
-        if kind == ANDROID_SPARSE_CHUNK_TYPE_FILL {
-            if data_size != 4 { break }
-        } else if kind == ANDROID_SPARSE_CHUNK_TYPE_DONT_CARE {
-            if data_size != 0 { break }
-        } else if kind == ANDROID_SPARSE_CHUNK_TYPE_CRC {
-            if data_size != 4 { break }
-        } else if kind != ANDROID_SPARSE_CHUNK_TYPE_RAW {
-            break
-        }
-        if blocks > block_count || blocks_written > block_count - blocks { break }
-        blocks_written = blocks_written + blocks
-        if kind == ANDROID_SPARSE_CHUNK_TYPE_RAW {
-            if block_size == 0 {
-                if data_size != 0 { break }
-            } else {
-                if blocks > std.u64.MAX / block_size { break }
-                if blocks * block_size != data_size { break }
-            }
-        }
-        let start = at + ANDROID_SPARSE_CHUNK_HEADER_SIZE
-        if !has_bytes(data, start, data_size) { break }
-        if !extsparse_chunk(input, start, start + data_size, kind, blocks, block_size, mut out) { break }
-        release_behind(input, mut released, at)
-        processed = processed + 1
-        have_last = true
-        last = at
-        at = at + size
-    }
-    if processed == chunk_count && extsparse_flush(mut out) {
-        return extr_result(true, at - off)
-    }
-    fail
+    let size = android_sparse_chunks(input.view_of(), off, { chunk => extsparse_chunk(input, chunk, mut out) })
+    let ok = size is .Some(_) && extsparse_flush(mut out)
+    extr_result(ok, if ok { size ?? 0 } else { 0 })
 }

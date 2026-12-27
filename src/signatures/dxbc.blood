@@ -1,44 +1,24 @@
-/// dxbc: port of binwalk signatures/dxbc.rs (+ structures/dxbc.rs and
-/// extractors/dxbc.rs). A DirectX shader container: a 32-byte header, then
-/// chunk offsets whose first four bytes name the chunks.
+/// DirectX shader container. The names of its chunks tell the shader model.
 namespace bloodwalk
 
-priv const DXBC_HEADER_SIZE: u64 = 32
-priv const DXBC_MAX_CHUNKS: u64 = 32
-
-priv struct DxbcHeader {
-    size: u64
-    chunk_ids: Vec<[u8; 4]>
-}
-
-/// Parse a DXBC header at the start of `data`.
-priv fn dxbc_parse_header(data: [u8]) -> Option<DxbcHeader> {
-    if !has_bytes(data, 0, DXBC_HEADER_SIZE) { return .None }
-    if get_u32le(data, 20)? != 1 { return .None }
-    let total_size = get_u32le(data, 24)?
-    let chunk_count = get_u32le(data, 28)?
-    if chunk_count > DXBC_MAX_CHUNKS { return .None }
-
-    let chunk_ids = Vec.new<[u8; 4]>()
-    for i in 0..chunk_count {
-        let offset = get_u32le(data, DXBC_HEADER_SIZE + i * 4)?
-        if !has_bytes(data, offset, 4) { return .None }
-        chunk_ids.push([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]])
-    }
-    .Some(DxbcHeader { size: total_size, chunk_ids: chunk_ids })
-}
-
 pub fn sig_dxbc_parse(data: [u8], off: u64) -> Option<Found> {
-    let header = dxbc_parse_header(data[off..])?
-    let shader_model = if header.chunk_ids.any({ c => c == b"SHDR" }) { "Shader Model 4" }
-        else if header.chunk_ids.any({ c => c == b"SHEX" }) { "Shader Model 5" }
-        else { "Unknown Shader Model" }
+    let h = bytes_at(data, off, 32)?
+    let chunk_count = u32le(h, 28)
+    if u32le(h, 20) != 1 || chunk_count > 32 { return .None }
+
+    let (model_4, model_5) = (false, false)
+    for i in 0..chunk_count {
+        let name = bytes_at(data, off + get_u32le(data, off + 32 + i * 4)?, 4)?
+        model_4 = model_4 || name == b"SHDR"
+        model_5 = model_5 || name == b"SHEX"
+    }
+    let size = u32le(h, 24)
     .Some(Found {
-        size: header.size,
-        description: "DirectX shader bytecode, ${shader_model}",
+        size: size,
+        description: "DirectX shader bytecode, ${if model_4 { "Shader Model 4" } else if model_5 { "Shader Model 5" } else { "Unknown Shader Model" }}",
         confidence: CONF_HIGH,
-        parts: [Part { name: "shader.dxbc", offset: off, size: header.size }],
+        parts: [Part { name: "shader.dxbc", offset: off, size }],
         // The scan does not take a size of 0 at its word.
-        extractor_size: .Some(header.size),
+        extractor_size: .Some(size),
     })
 }

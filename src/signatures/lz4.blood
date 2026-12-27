@@ -1,6 +1,5 @@
-/// lz4: port of binwalk signatures/lz4.rs (+ structures/lz4.rs). The checksum of
-/// the frame header is verified; the blocks are walked, not decoded, until the
-/// empty one that ends them.
+/// LZ4 frame. The checksum of its header is verified; the blocks are walked, not decoded,
+/// until the empty one that ends them.
 namespace bloodwalk
 
 @overflow(wrap)
@@ -27,10 +26,10 @@ priv fn lz4_xxh32_short(data: [u8]) -> u32 requires data.len() < 16 {
 }
 
 pub fn sig_lz4_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 6) { return .None }
-    let flags = data[off + 4]
+    let h = bytes_at(data, off, 6)?
+    let flags = h[4]
     // Reserved bits of both descriptor bytes.
-    if (flags & 0x02) != 0 || (data[off + 5] & 0x8F) != 0 { return .None }
+    if (flags & 0x02) != 0 || (h[5] & 0x8F) != 0 { return .None }
     let content_size: u64 = if (flags & 0x08) != 0 { 8 } else { 0 }
     let dictionary_id: u64 = if (flags & 0x01) != 0 { 4 } else { 0 }
     let block_checksum: u64 = if (flags & 0x10) != 0 { 4 } else { 0 }
@@ -46,7 +45,7 @@ pub fn sig_lz4_parse(data: [u8], off: u64) -> Option<Found> {
         // The top bit marks blocks stored uncompressed.
         block = block + 4 + (block_size & 0x7FFFFFFF) + block_checksum
         if block_size == 0 {
-            // Upstream counts a block checksum for the end mark too.
+            // Binwalk counts a block checksum for the end mark too.
             let size = block + content_checksum - off
             return .Some(Found {
                 size: size,

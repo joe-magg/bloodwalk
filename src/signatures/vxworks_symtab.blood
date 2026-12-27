@@ -1,33 +1,17 @@
-/// VxWorks symbol table: at least 250 entries of 16 bytes, up to the first that is not one.
+/// VxWorks symbol table: at least 250 entries of a name, a value, a type and a group, up to
+/// the first that is not one.
 namespace bloodwalk
 
-priv const VXWORKS_MIN_ENTRIES: u64 = 250
-
-priv fn vxworks_symtab_u32(data: [u8], at: u64, big: bool) -> Option<u64> {
-    if big { get_u32be(data, at) } else { get_u32le(data, at) }
-}
-
 pub fn sig_vxworks_symtab_parse(data: [u8], off: u64) -> Option<Found> {
-    let big_endian = get_u8(data, off + 9)? == 0
-
-    let cur = off
-    let count = 0u64
-    while cur < data.len() && data.len() - cur >= 16 {
-        let name_ptr = vxworks_symtab_u32(data, cur, big_endian)?
-        let value_ptr = vxworks_symtab_u32(data, cur + 4, big_endian)?
-        let stype = vxworks_symtab_u32(data, cur + 8, big_endian)?
-        match stype {
-            0x500 | 0x700 | 0x900 => {}
-            _ => break,
-        }
-        if name_ptr == 0 || value_ptr == 0 { break }
-
-        cur = cur + 16
-        count = count + 1
+    let endian: Endian = if data[off + 9] == 0 { .Big } else { .Little }
+    let at = off
+    while bytes_at(data, at, 16) is .Some(entry) {
+        let kind = endian.u32(entry, 8)
+        if kind != 0x500 && kind != 0x700 && kind != 0x900 || is_zero(entry[..4]) || is_zero(entry[4..8]) { break }
+        at = at + 16
     }
-
-    if count < VXWORKS_MIN_ENTRIES { return .None }
-    let size = cur - off
+    let size = at - off
+    if size < 250 * 16 { return .None }
     .Some(Found {
         size: size,
         description: "VxWorks symbol table, total size: ${size} bytes",

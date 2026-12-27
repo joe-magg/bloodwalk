@@ -1,23 +1,16 @@
-/// luks: port of binwalk signatures/luks.rs (+ structures/luks.rs).
-///
-/// Big-endian LUKS header. The hash function cstring at +72 must be non-empty.
-/// Version 1 also needs non-empty cipher algorithm (+8) and cipher mode (+40);
-/// version 2 needs header_size above 4032 and below the remaining bytes. Other
-/// versions are rejected. Size 0 and medium confidence.
+/// LUKS header. Its fields depend on the version, 1 or 2.
 namespace bloodwalk
 
 pub fn sig_luks_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 104) { return .None }
-    let version = get_u16be(data, off + 6)?
-    let header_size = get_u64be(data, off + 8)?
-
-    let hashfn = cstring(data, off + 72, 32)
+    let h = bytes_at(data, off, 104)?
+    let version = u16be(h, 6)
+    let hashfn = cstring(h, 72, 32)
     if hashfn.is_empty() { return .None }
 
     match version {
         1 => {
-            let cipher_algorithm = cstring(data, off + 8, 32)
-            let cipher_mode = cstring(data, off + 40, 32)
+            let cipher_algorithm = cstring(h, 8, 32)
+            let cipher_mode = cstring(h, 40, 32)
             if cipher_algorithm.is_empty() || cipher_mode.is_empty() { return .None }
             .Some(Found {
                 size: 0,
@@ -26,8 +19,8 @@ pub fn sig_luks_parse(data: [u8], off: u64) -> Option<Found> {
             })
         }
         2 => {
-            let slice_len = data.len() - off
-            if header_size <= 4032 || header_size >= slice_len { return .None }
+            let header_size = u64be(h, 8)
+            if header_size <= 4032 || header_size >= data.len() - off { return .None }
             .Some(Found {
                 size: 0,
                 description: "LUKS header, version: ${version}, header size: ${header_size} bytes, hash fn: ${hashfn}",

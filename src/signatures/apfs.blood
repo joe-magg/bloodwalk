@@ -2,41 +2,29 @@
 /// by exactly 512 bytes, those are left out and the description says so.
 namespace bloodwalk
 
-@overflow(wrap)
-priv fn sig_apfs_mul(a: u64, b: u64) -> u64 {
-    a * b
-}
-
 pub fn sig_apfs_parse(data: [u8], off: u64) -> Option<Found> {
-    if !has_bytes(data, off, 0xB8) { return .None }
+    let h = bytes_at(data, off, 0xB8)?
 
-    let block_size = get_u32le(data, off + 0x24)?
-    let block_count = get_u64le(data, off + 0x28)?
-    let nx_features = get_u64le(data, off + 0x30)?
-    let nx_ro_compat = get_u64le(data, off + 0x38)?
-    let nx_incompat = get_u64le(data, off + 0x40)?
-    let nx_xp_test_type = get_u32le(data, off + 0xB0)?
-    let max_fs = get_u32le(data, off + 0xB4)?
-
+    let block_size = u32le(h, 0x24)
+    let block_count = u64le(h, 0x28)
     if block_size == 0 || block_count == 0 { return .None }
-    if nx_features > 3 || nx_ro_compat != 0 { return .None }
-    match nx_incompat {
+    if u64le(h, 0x30) > 3 || u64le(h, 0x38) != 0 { return .None }
+    match u64le(h, 0x40) {
         0 | 1 | 2 | 3 | 0x100 | 0x101 | 0x102 | 0x103 => {}
         _ => return .None,
     }
-    if nx_xp_test_type != 0 { return .None }
-    // ceil(max_file_systems / 512) in [1, 100], as upstream computes it in f32.
+    if u32le(h, 0xB0) != 0 { return .None }
+    // ceil(max_file_systems / 512) in [1, 100], as Binwalk computes it in f32.
+    let max_fs = u32le(h, 0xB4)
     if max_fs == 0 || max_fs > 51200 { return .None }
 
-    let size = sig_apfs_mul(block_size, block_count)
+    let size = block_size.wrapping_mul(block_count)
     let available = data.len() - off
     let truncated = size > available && size - available == 512
     if truncated { size = size - 512 }
-
-    let desc = "APple File System, block size: ${block_size} bytes, block count: ${block_count}, total size: ${size} bytes${if truncated { " (truncated by 512 bytes)" } else { "" }}"
     .Some(Found {
         size: size,
-        description: desc,
+        description: "APple File System, block size: ${block_size} bytes, block count: ${block_count}, total size: ${size} bytes${if truncated { " (truncated by 512 bytes)" } else { "" }}",
         confidence: CONF_MED,
     })
 }

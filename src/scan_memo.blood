@@ -15,10 +15,8 @@ pub struct ScanMemo {
     copyright_end: NextFound = NextFound {}
     tar: DeadChain = DeadChain {}
     cpio: DeadChain = DeadChain {}
-    ubi_volumes: UbiVolumes
+    ubi_volumes: Option<Vec<u64>> = .None
 }
-
-pub fn scan_memo_new() -> ScanMemo { ScanMemo { ubi_volumes: ubi_volumes_new() } }
 
 /// The first position of something at or after `from`; the largest number if there
 /// is none, and an empty range before the first search.

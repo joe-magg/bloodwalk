@@ -1,6 +1,8 @@
-/// Bounds-checked byte reader helpers shared by all signature parsers.
-/// The integer types are those of the Rust `structures::common::parse`. A getter
-/// returns None when out of bounds, and the parser then rejects the candidate.
+/// How parsers read untrusted input. The fixed part of a header is taken once with
+/// `bytes_at`, and its fields read at constant offsets. Anything whose position comes from
+/// the input is read with the `get_` functions, or checked with `has_bytes`.
+///
+/// All numbers are returned as u64, so that sums of 32-bit fields cannot overflow.
 /// Always inlined: as a mere hint, code elsewhere decided whether it was followed, and a
 /// parser that reads field after field takes up to three times as many instructions if not.
 namespace bloodwalk
@@ -45,10 +47,63 @@ pub fn get_u64le(data: [u8], off: u64) -> Option<u64> {
     if has_bytes(data, off, 8) { .Some(std.bytes.load_u64_le(data, off)) } else { .None }
 }
 
+/// The `n` bytes at `off`, if all of them are there.
 @inline(always)
-pub fn get_u64be(data: [u8], off: u64) -> Option<u64> {
-    if has_bytes(data, off, 8) { .Some(std.bytes.load_u64_be(data, off)) } else { .None }
+pub fn bytes_at(data: [u8], off: u64, n: u64) -> Option<[u8]> {
+    // In two steps, which leave the compiler no checks to add.
+    if off > data.len() { return .None }
+    let rest = data[off..]
+    if n <= rest.len() { .Some(rest[..n]) } else { .None }
 }
+
+// Fields of a header that `bytes_at` returned. They trap beyond its end, so `at` must not
+// come from the input.
+
+@inline(always)
+pub fn u16le(header: [u8], at: u64) -> u64 { std.bytes.load_u16_le(header, at).to_u64() }
+
+@inline(always)
+pub fn u16be(header: [u8], at: u64) -> u64 { std.bytes.load_u16_be(header, at).to_u64() }
+
+@inline(always)
+pub fn u32le(header: [u8], at: u64) -> u64 { std.bytes.load_u32_le(header, at).to_u64() }
+
+@inline(always)
+pub fn u32be(header: [u8], at: u64) -> u64 { std.bytes.load_u32_be(header, at).to_u64() }
+
+@inline(always)
+pub fn u64le(header: [u8], at: u64) -> u64 { std.bytes.load_u64_le(header, at) }
+
+@inline(always)
+pub fn u64be(header: [u8], at: u64) -> u64 { std.bytes.load_u64_be(header, at) }
+
+@inline(always)
+pub fn is_zero(bytes: [u8]) -> bool {
+    let bits = 0u8
+    for b in bytes { bits = bits | b }
+    bits == 0
+}
+
+/// The byte order of a format that exists in both.
+@derive(Copy, Eq)
+pub enum Endian { Little, Big }
+
+/// As descriptions show it.
+impl std.Show for Endian {
+    fn show(x: Endian, mut s: str) { s.push(if x == .Little { "little" } else { "big" }) }
+}
+
+@inline(always)
+pub fn Endian.u16(e: Endian, header: [u8], at: u64) -> u64 { if e == .Little { u16le(header, at) } else { u16be(header, at) } }
+
+@inline(always)
+pub fn Endian.u32(e: Endian, header: [u8], at: u64) -> u64 { if e == .Little { u32le(header, at) } else { u32be(header, at) } }
+
+@inline(always)
+pub fn Endian.u64(e: Endian, header: [u8], at: u64) -> u64 { if e == .Little { u64le(header, at) } else { u64be(header, at) } }
+
+@inline(always)
+pub fn Endian.get_u32(e: Endian, data: [u8], off: u64) -> Option<u64> { if e == .Little { get_u32le(data, off) } else { get_u32be(data, off) } }
 
 /// True if `pat` occurs at `off` (and fits entirely).
 pub fn starts_with(data: [u8], off: u64, pat: [u8]) -> bool {
@@ -90,7 +145,11 @@ pub fn text_end(data: [u8], from: u64, to: u64) -> u64 {
 /// Whether the text before `end`, found by `text_end`, is complete.
 pub fn ends_text(data: [u8], end: u64) -> bool { end >= data.len() || data[end] == 0 }
 
-/// Port of `common::get_cstring` on up to `max` bytes at `off`: the text before
+pub fn is_utf8(bytes: [u8]) -> bool {
+    try { std.bytes.validate_utf8(bytes)?; true } catch { std.Malformed { .. } => false }
+}
+
+/// Up to `max` bytes at `off`, as Binwalk's `get_cstring` reads them: the text before
 /// the first NUL, or "" if that is not valid UTF-8.
 pub fn cstring(data: [u8], off: u64, max: u64) -> str {
     if off >= data.len() { return "" }
@@ -99,6 +158,25 @@ pub fn cstring(data: [u8], off: u64, max: u64) -> str {
     if end < stop && !ends_text(data, end) { return "" }
     let valid: Option<str> = try { .Some(std.text.from_utf8_slice(data[off..end])?) } catch { std.Malformed { .. } => .None }
     valid ?? ""
+}
+
+/// The name of `value` in a table of numbers.
+pub fn name_of(names: [(u64, str)], value: u64) -> Option<str> {
+    for (number, name) in names { if number == value { return .Some(name.clone()) } }
+    .None
+}
+
+/// The first 100 characters of UTF-8 text, which is as much as some descriptions show.
+pub fn first_100_chars(text: [u8]) -> str {
+    let end = 0u64
+    let chars = 0u64
+    while end < text.len() {
+        // Not a continuation byte.
+        if (text[end] & 0xC0) != 0x80 { chars = chars + 1 }
+        if chars > 100 { break }
+        end = end + 1
+    }
+    std.text.from_utf8_lossy(text[..end])
 }
 
 /// Format an epoch timestamp the way Binwalk's `epoch_to_string` does:

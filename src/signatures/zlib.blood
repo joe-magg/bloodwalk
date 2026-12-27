@@ -1,6 +1,4 @@
-/// zlib: port of binwalk signatures/zlib.rs (+ the dry run of extractors/zlib.rs).
-/// The header is not verified, but the deflate stream must produce output and
-/// the big-endian Adler-32 after it must match that output.
+/// zlib. The header is not verified, but the Adler-32 checksum after the stream is.
 namespace bloodwalk
 
 pub fn sig_zlib_parse(input: std.ReadMap, off: u64, piece: |[u8]| -> bool from { piece }) -> Option<Found> {

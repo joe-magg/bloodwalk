@@ -1,18 +1,13 @@
-/// OpenSSL encryption: port of binwalk signatures/openssl.rs (+ structures/openssl.rs).
-/// "Salted__" and a salt of 8 bytes, which must not look like text or zeros.
+/// OpenSSL encryption: "Salted__" and a salt of 8 bytes, which must not look like text or zeros.
 namespace bloodwalk
 
 /// The description, for whatever magic bytes are at `off`, as other formats contain this.
 pub fn openssl_description(data: [u8], off: u64) -> Option<str> {
-    let salt = get_u64be(data, off + 8)?
-    if data[off + 8..off + 16].all({ b => b == 0 || (b >= 0x0A && b <= 0x7E) }) { return .None }
-    .Some("OpenSSL encryption, salt: 0x${hex_upper(salt)}")
+    let salt = bytes_at(data, off + 8, 8)?
+    if salt.all({ b => b == 0 || (b >= 0x0A && b <= 0x7E) }) { return .None }
+    .Some("OpenSSL encryption, salt: 0x${hex_upper(u64be(salt, 0))}")
 }
 
 pub fn sig_openssl_parse(data: [u8], off: u64) -> Option<Found> {
-    .Some(Found {
-        size: 0,
-        description: openssl_description(data, off)?,
-        confidence: if off == 0 { CONF_MED } else { CONF_LOW },
-    })
+    .Some(Found { size: 0, description: openssl_description(data, off)?, confidence: conf_at(off) })
 }

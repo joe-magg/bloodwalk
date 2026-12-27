@@ -1,50 +1,21 @@
 /// ISO9660. The fields of the volume descriptor that exist in both byte orders must agree.
 namespace bloodwalk
 
-priv const ISO_DESCRIPTOR_OFFSET: u64 = 32840
-
-priv fn iso_swap16(v: u64) -> u64 {
-    (v % 256) * 256 + (v / 256) % 256
-}
-
-priv fn iso_swap32(v: u64) -> u64 {
-    (v % 256) * 16777216
-        + ((v / 256) % 256) * 65536
-        + ((v / 65536) % 256) * 256
-        + (v / 16777216) % 256
-}
-
 pub fn sig_iso9660_parse(data: [u8], off: u64) -> Option<Found> {
-    // 8+4+4+4*8+2*6+4*2 = 68 bytes.
-    let sb = off + ISO_DESCRIPTOR_OFFSET
-    if !has_bytes(data, sb, 68) { return .None }
+    // From the fourth field on.
+    let sb = bytes_at(data, off + 32840, 68)?
+    if !is_zero(sb[0..8]) || !is_zero(sb[16..48]) { return .None }
 
-    let unused1 = get_u64le(data, sb)?
-    let volume_size_lsb = get_u32le(data, sb + 8)?
-    let volume_size_msb = get_u32le(data, sb + 12)?
-    let unused2 = get_u64le(data, sb + 16)?
-    let unused3 = get_u64le(data, sb + 24)?
-    let unused4 = get_u64le(data, sb + 32)?
-    let unused5 = get_u64le(data, sb + 40)?
-    let set_size_lsb = get_u16le(data, sb + 48)?
-    let set_size_msb = get_u16le(data, sb + 50)?
-    let sequence_lsb = get_u16le(data, sb + 52)?
-    let sequence_msb = get_u16le(data, sb + 54)?
-    let block_size_lsb = get_u16le(data, sb + 56)?
-    let block_size_msb = get_u16le(data, sb + 58)?
-    let path_table_size_lsb = get_u32le(data, sb + 60)?
-    let path_table_size_msb = get_u32le(data, sb + 64)?
-
-    if unused1 != 0 || unused2 != 0 || unused3 != 0 || unused4 != 0 || unused5 != 0 { return .None }
-    if set_size_lsb != iso_swap16(set_size_msb)
-        || block_size_lsb != iso_swap16(block_size_msb)
-        || volume_size_lsb != iso_swap32(volume_size_msb)
-        || sequence_lsb != iso_swap16(sequence_msb)
-        || path_table_size_lsb != iso_swap32(path_table_size_msb) {
+    let volume_size = u32le(sb, 8)
+    let block_size = u16le(sb, 56)
+    if u16le(sb, 48) != u16be(sb, 50)
+        || block_size != u16be(sb, 58)
+        || volume_size != u32be(sb, 12)
+        || u16le(sb, 52) != u16be(sb, 54)
+        || u32le(sb, 60) != u32be(sb, 64) {
         return .None
     }
-
-    let image_size = volume_size_lsb * block_size_lsb
+    let image_size = volume_size * block_size
     .Some(Found {
         size: image_size,
         description: "ISO9660 primary volume, total size: ${image_size} bytes",

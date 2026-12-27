@@ -1,19 +1,13 @@
-/// dmg: port of binwalk signatures/dmg.rs (+ structures/dmg.rs).
-///
-/// The magic belongs to the 512-byte big-endian footer, which follows the image
+/// Apple disk image. The magic belongs to the 512-byte big-endian footer, which follows the image
 /// data and an XML property list. Signed images have more data in between, so the
-/// start of the image is derived from the position of the XML instead: upstream
+/// start of the image is derived from the position of the XML instead: Binwalk
 /// takes the first plausible one in the whole file.
 namespace bloodwalk
 
-priv const DMG_FOOTER_SIZE: u64 = 512
-
 /// Whether the 1024 bytes at `at` are UTF-8 and mention block tables.
 priv fn dmg_is_property_list(data: [u8], at: u64) -> bool {
-    if !has_bytes(data, at, 1024) { return false }
-    let xml = data[at..at + 1024]
-    try { std.bytes.validate_utf8(xml)? } catch { std.Malformed { .. } => return false }
-    find_from(xml, 0, b"<key>blkx</key>").is_some()
+    let .Some(xml) = bytes_at(data, at, 1024) else { return false }
+    is_utf8(xml) && find_from(xml, 0, b"<key>blkx</key>").is_some()
 }
 
 priv fn dmg_find_property_list(input: std.ReadMap, off: u64) -> Option<u64> {
@@ -26,16 +20,14 @@ priv fn dmg_find_property_list(input: std.ReadMap, off: u64) -> Option<u64> {
 }
 
 pub fn sig_dmg_parse(input: std.ReadMap, off: u64, mut property_list: NextFound) -> Option<Found> {
-    let data = input.view_of()
-    if !has_bytes(data, off, DMG_FOOTER_SIZE) { return .None }
-    let data_length = get_u64be(data, off + 32)?
-    let xml_length = get_u64be(data, off + 224)?
-    // The sum wraps in upstream's release build.
-    if data_length.wrapping_add(xml_length) > off { return .None }
+    let footer = bytes_at(input.view_of(), off, 512)?
+    let data_length = u64be(footer, 32)
+    // The sum wraps in Binwalk's release build.
+    if data_length.wrapping_add(u64be(footer, 224)) > off { return .None }
 
     let xml_offset = find_next(mut property_list, 0) { from => dmg_find_property_list(input, from) }?
     if xml_offset < data_length { return .None }
-    let size = off + DMG_FOOTER_SIZE
+    let size = off + 512
     .Some(Found {
         start: .Some(xml_offset - data_length),
         size: size,

@@ -1,94 +1,50 @@
-/// gzip: port of binwalk signatures/gzip.rs (+ structures/gzip.rs).
-///
-/// The 3-byte magic 1f 8b 08 is deflate compression. The gzip header is parsed
-/// and the raw DEFLATE stream after it dry-run as miniz_oxide 0.8.0 does, with
-/// its wrapping 32 KiB window and at least one decompressed byte. Total size is
-/// header + deflate bytes + 8; CRC and ISIZE are not checked.
+/// gzip: a header, whose optional fields must be passed to find the DEFLATE stream after it,
+/// and 8 more bytes. Their checksum is not verified, nor that they are there.
 namespace bloodwalk
 
-priv struct GzipInfo {
+priv struct GzipHeader {
     size: u64
     timestamp: u64
     os: str
     original_name: str
 }
 
-priv fn gzip_os_name(id: u64) -> Option<str> {
-    match id {
-        0 => .Some("FAT filesystem (MS-DOS, OS/2, NT/Win32"),
-        1 => .Some("Amiga"),
-        2 => .Some("VMS (or OpenVMS)"),
-        3 => .Some("Unix"),
-        4 => .Some("VM/CMS"),
-        5 => .Some("Atari TOS"),
-        6 => .Some("HPFS filesystem (OS/2, NT)"),
-        7 => .Some("Macintosh"),
-        8 => .Some("Z-System"),
-        9 => .Some("CP/M"),
-        10 => .Some("TOPS-20"),
-        11 => .Some("NTFS filesystem (NT)"),
-        12 => .Some("QDOS"),
-        13 => .Some("Acorn RISCOS"),
-        255 => .Some("unknown"),
-        _ => .None,
-    }
-}
+priv const GZIP_OS: [(u64, str); 15] = [
+    (0, "FAT filesystem (MS-DOS, OS/2, NT/Win32"), (1, "Amiga"), (2, "VMS (or OpenVMS)"),
+    (3, "Unix"), (4, "VM/CMS"), (5, "Atari TOS"), (6, "HPFS filesystem (OS/2, NT)"),
+    (7, "Macintosh"), (8, "Z-System"), (9, "CP/M"), (10, "TOPS-20"), (11, "NTFS filesystem (NT)"),
+    (12, "QDOS"), (13, "Acorn RISCOS"), (255, "unknown"),
+]
 
-/// Port of structures::gzip::parse_gzip_header.
-priv fn parse_gzip_header(data: [u8], off: u64) -> Option<GzipInfo> {
-    if off > data.len() { return .None }
-    let avail = data.len() - off
-    if avail < 10 { return .None }
+priv fn gzip_header(data: [u8], off: u64) -> Option<GzipHeader> {
+    let h = bytes_at(data, off, 10)?
+    let flags = h[3]
+    if (flags & 0xE0) != 0 { return .None }
+    let os = name_of(GZIP_OS, h[9].to_u64())?
 
-    let flags = get_u8(data, off + 3)?.to_u64()
-    let timestamp = get_u32le(data, off + 4)?
-    let osid = get_u8(data, off + 9)?.to_u64()
-    if (flags & 224) != 0 { return .None }
-    let os = gzip_os_name(osid)?
-
-    let pos = 10u64
-    // Optional extra field: 4-byte header (id u16, extra_data_len u16) + extra data.
-    if (flags & 4) != 0 {
-        if pos + 4 > avail { return .None }
-        let extra_len = get_u16le(data, off + pos + 2)?
-        if extra_len > avail - pos - 4 { return .None }
-        pos = pos + 4 + extra_len
-    }
-
-    // Optional NUL-terminated original file name.
+    // Can end up beyond the end of the file, where there is no stream.
+    let at = off + 10
+    // An extra field, with its size after two other bytes.
+    if (flags & 4) != 0 { at = at + 4 + get_u16le(data, at + 2)? }
     let original_name = ""
     if (flags & 8) != 0 {
-        if pos > avail { return .None }
-        let name = cstring(data, off + pos, avail - pos)
-        pos = pos + name.len() + 1
-        original_name = name
+        original_name = cstring(data, at, data.len())
+        at = at + original_name.len() + 1
     }
-
-    // Optional NUL-terminated comment (advances header size, not displayed).
-    if (flags & 16) != 0 {
-        if pos > avail { return .None }
-        let comment = cstring(data, off + pos, avail - pos)
-        pos = pos + comment.len() + 1
-    }
-
-    // Optional 2-byte header checksum field.
-    if (flags & 2) != 0 {
-        pos = pos + 2
-    }
-
-    // The deflate data must start within the available bytes.
-    if pos > avail { return .None }
-    .Some(GzipInfo { size: pos, timestamp, os, original_name })
+    // A comment, and a checksum of the header.
+    if (flags & 16) != 0 { at = at + cstring(data, at, data.len()).len() + 1 }
+    if (flags & 2) != 0 { at = at + 2 }
+    .Some(GzipHeader { size: at - off, timestamp: u32le(h, 4), os, original_name })
 }
 
 pub fn sig_gzip_parse(input: std.ReadMap, off: u64, piece: |[u8]| -> bool from { piece }) -> Option<Found> {
-    let hdr = parse_gzip_header(input.view_of(), off)?
-    let deflate_size = deflate_decode(input, off + hdr.size, piece)?
-    let size = hdr.size + deflate_size + 8
-    let original_name = if hdr.original_name.len() > 0 { " original file name: \"${hdr.original_name}\"," } else { "" }
+    let h = gzip_header(input.view_of(), off)?
+    let deflate_size = deflate_decode(input, off + h.size, piece)?
+    let size = h.size + deflate_size + 8
+    let original_name = if h.original_name.len() > 0 { " original file name: \"${h.original_name}\"," } else { "" }
     .Some(Found {
         size,
-        description: "gzip compressed data,${original_name} operating system: ${hdr.os}, timestamp: ${epoch_str(hdr.timestamp)}, total size: ${size} bytes",
+        description: "gzip compressed data,${original_name} operating system: ${h.os}, timestamp: ${epoch_str(h.timestamp)}, total size: ${size} bytes",
         confidence: CONF_HIGH,
         extractor_size: .Some(deflate_size),
     })

@@ -1,5 +1,5 @@
-/// ZSTD: port of binwalk signatures/zstd.rs (+ structures/zstd.rs). Walks the block
-/// headers of the frame, of which there must be at least two; nothing is decoded.
+/// ZSTD: walks the blocks of the frame, of which there must be at least two; nothing is
+/// decoded.
 namespace bloodwalk
 
 pub fn sig_zstd_parse(data: [u8], off: u64) -> Option<Found> {

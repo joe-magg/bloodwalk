@@ -2,62 +2,35 @@
 /// the file, of which there must be one.
 namespace bloodwalk
 
-priv const MBR_PARTITION_TABLE_OFFSET: u64 = 446
-priv const MBR_PARTITION_ENTRY_SIZE: u64 = 16
-priv const MBR_PARTITION_COUNT: u64 = 4
-priv const MBR_BLOCK_SIZE: u64 = 512
-
-priv fn mbr_partition_name(os_type: u8) -> str {
-    match os_type {
-        0x07 => "NTFS_IFS_HPFS_exFAT",
-        0x0b | 0x0c => "FAT32",
-        0x43 | 0x83 => "Linux",
-        0x4d => "QNX Primary Volume",
-        0x4e => "QNX Secondary Volume",
-        0x81 => "Minix",
-        0x8e => "Linux LVM",
-        0x96 => "ISO-9660",
-        0xb1 | 0xb2 | 0xb3 => "QNXv6 File System",
-        0xee => "EFI GPT Protective",
-        0xef => "EFI System Partition",
-        _ => "Unknown",
-    }
-}
+priv const MBR_PARTITION_TYPES: [(u64, str); 15] = [
+    (0x07, "NTFS_IFS_HPFS_exFAT"), (0x0b, "FAT32"), (0x0c, "FAT32"), (0x43, "Linux"),
+    (0x83, "Linux"), (0x4d, "QNX Primary Volume"), (0x4e, "QNX Secondary Volume"), (0x81, "Minix"),
+    (0x8e, "Linux LVM"), (0x96, "ISO-9660"), (0xb1, "QNXv6 File System"),
+    (0xb2, "QNXv6 File System"), (0xb3, "QNXv6 File System"), (0xee, "EFI GPT Protective"),
+    (0xef, "EFI System Partition"),
+]
 
 pub fn sig_mbr_parse(data: [u8], off: u64) -> Option<Found> {
     if off != 0 { return .None }
-
     let names = ""
     let parts: Vec<Part> = []
-    let image_size = 0u64
-    for i in 0..MBR_PARTITION_COUNT {
-        let entry = MBR_PARTITION_TABLE_OFFSET + i * MBR_PARTITION_ENTRY_SIZE
-        let status = get_u8(data, entry)?
-        let os_type = get_u8(data, entry + 4)?
-        let lba_start = get_u32le(data, entry + 8)?
-        let lba_size = get_u32le(data, entry + 12)?
-
-        // OS type zero and LBA size zero can be ignored, as can other statuses.
-        if os_type == 0 && lba_size == 0 { continue }
-        if status != 0 && status != 0x80 { continue }
-        let start = lba_start * MBR_BLOCK_SIZE
-        let end = start + lba_size * MBR_BLOCK_SIZE
-        if end > data.len() { continue }
-        if start != 0 {
-            let name = mbr_partition_name(os_type)
-            names.push(", partition: ${name}")
-            parts.push(Part { name: "${name}_partition.${parts.len()}", offset: start, size: end - start })
-        }
-        if end > image_size { image_size = end }
+    let size = 0u64
+    for i in 0..4 {
+        let entry = bytes_at(data, 446 + i * 16, 16)?
+        let start = u32le(entry, 8) * 512
+        let length = u32le(entry, 12) * 512
+        if entry[4] == 0 && length == 0 || (entry[0] != 0 && entry[0] != 0x80) || start + length > data.len() { continue }
+        size = std.num.max(size, start + length)
+        // One that covers the MBR itself only counts for the size.
+        if start == 0 { continue }
+        let name = name_of(MBR_PARTITION_TYPES, entry[4].to_u64()) ?? "Unknown"
+        names.push(", partition: ${name}")
+        parts.push(Part { name: "${name}_partition.${parts.len()}", offset: start, size: length })
     }
-
-    if parts.len() == 0 || image_size <= MBR_BLOCK_SIZE * 2 { return .None }
-    // The extractor's dry-run also requires the size to be inside the file.
-    if data.len() < image_size { return .None }
-
+    if parts.len() == 0 || size <= 1024 { return .None }
     .Some(Found {
-        size: image_size,
-        description: "DOS Master Boot Record${names}, image size: ${image_size} bytes",
+        size: size,
+        description: "DOS Master Boot Record${names}, image size: ${size} bytes",
         confidence: CONF_MED,
         parts: move parts,
     })

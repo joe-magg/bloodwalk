@@ -1,6 +1,4 @@
-/// rar: port of binwalk signatures/rar.rs (+ structures/rar.rs).
-///
-/// The size comes from the first end-of-archive block found after the signature.
+/// RAR. The size comes from the first end-of-archive block found after the signature.
 /// Without one the hit is still reported, of unknown size and low confidence.
 namespace bloodwalk
 

@@ -1,20 +1,11 @@
-/// RTK firmware header: port of binwalk signatures/rtk.rs
-/// (+ structures/rtk.rs).
-///
-/// SHORT magic "RTK0" at offset 0 only. The 32-byte little-endian header gives
-/// image_size at +4, which must equal the remaining data exactly, and
-/// header_size at +16, reported as header_size + 4. Confidence MEDIUM.
+/// RTK firmware header, whose image must be the rest of the file. The hit is only the header.
 namespace bloodwalk
 
-priv const RTK_MAGIC_SIZE: u64 = 4
-
 pub fn sig_rtk_parse(data: [u8], off: u64) -> Option<Found> {
-    if off > data.len() || !has_bytes(data, off, 32) { return .None }
-
-    let image_size = get_u32le(data, off + 4)?
-    let header_field = get_u32le(data, off + 16)?
-    let header_size = header_field + RTK_MAGIC_SIZE
+    let h = bytes_at(data, off, 32)?
+    let image_size = u32le(h, 4)
     if image_size != data.len() - off { return .None }
+    let header_size = u32le(h, 16) + 4
 
     .Some(Found {
         size: header_size,

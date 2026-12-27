@@ -1,9 +1,7 @@
-/// GPG signed file: port of binwalk signatures/gpg.rs. Raw deflate after a
-/// two-byte header, with no checksum; validated by its own extractor's dry run.
+/// GPG signed file: a DEFLATE stream after two bytes, without a checksum.
 namespace bloodwalk
 
 pub fn sig_gpg_parse(input: std.ReadMap, off: u64, piece: |[u8]| -> bool from { piece }) -> Option<Found> {
-    if !has_bytes(input.view_of(), off, 3) { return .None }
     let size = 2 + deflate_decode(input, off + 2, piece)?
     .Some(Found { size, description: "GPG signed file, total size: ${size} bytes", confidence: CONF_HIGH })
 }

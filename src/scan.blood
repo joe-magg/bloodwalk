@@ -100,7 +100,7 @@ priv const LOOK_AHEAD: u64 = 16777216
 /// remember something are called directly.
 pub fn scan_input(state: ScanState, input: std.ReadMap, parse: |Sig, u64| -> Option<Found> from {}) -> Vec<Hit> {
     let data = input.view_of()
-    let memo = scan_memo_new()
+    let memo = ScanMemo {}
     let hits = Vec.new<Hit>()
     let available = data.len()
     let next_valid = 0u64

@@ -1,6 +1,5 @@
-/// bzip2: port of binwalk signatures/bzip2.rs. The magic includes the header of
-/// the first block; the stream is then decoded in full, output discarded, to
-/// validate it and to learn its compressed size.
+/// bzip2. The magic bytes include the header of the first block. The stream is decoded in full
+/// to validate it, and to learn its compressed size.
 namespace bloodwalk
 
 priv fn bzip2_magic(level: u8) -> Vec<u8> {
