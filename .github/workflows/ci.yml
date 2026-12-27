@@ -30,3 +30,8 @@ jobs:
         run: |
           blood pkg fetch
           blood check .
+      - name: Unit tests
+        # Some of them need 7z, which the runner has. A test that is refused did not run.
+        run: |
+          blood test . | tee /tmp/tests.txt
+          tail -n 1 /tmp/tests.txt | grep -q 'failed=0 .*refused=0'
