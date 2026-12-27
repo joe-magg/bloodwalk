@@ -2,7 +2,7 @@
 """Files that exercise extraction as such rather than one format: tools that fail
 halfway, that need more data than the signature claims, or whose failure counts
 as success, and hits that turn out not to fit after their data was decoded."""
-import gzip, io, os, struct, sys, tarfile, zlib
+import gzip, io, lzma, os, struct, sys, tarfile, zipfile, zlib
 
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
@@ -67,3 +67,11 @@ kernel = bytearray(b"\xb8\xc0\x07\x8e\xd8\xb8\x00\x90\x8e\xc0\xb9\x00\x01\x29\xf
 kernel[446:462] = struct.pack("<BxxxBxxxII", 0, 0x83, 1, 3)
 kernel[510:512] = b"\x55\xaa"
 save("kernel_with_partitions.bin", kernel)
+# bloodwalk decodes the next few streams before the scan gets to them. It never gets to
+# those in the ZIP archive, so what they gave must not stay.
+xz = lambda i: lzma.compress(bytes([i]) + text, check=lzma.CHECK_CRC32)
+archive = io.BytesIO()
+with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as z:
+    for i in range(6):
+        z.writestr(zipfile.ZipInfo(f"{i}.xz"), xz(i))
+save("xz_then_zip_of_xz.bin", b"".join(xz(i) + bytes(16) for i in range(4)) + archive.getvalue())
