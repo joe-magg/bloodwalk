@@ -45,14 +45,17 @@ priv fn attempt_extraction(input: std.ReadMap, file_path: str, hit: Hit, size: u
     result
 }
 
-/// Extract one hit, if it is to be. A failure may just mean the size was underestimated, so
-/// it is retried once with everything up to EOF. That is no help if the tool is not
-/// installed, and copying the rest of a large file for each of many hits takes long.
+/// Extract one hit, if it is to be. As in Binwalk, a failure gets a second attempt with
+/// everything up to the end of the file, because the size may have been underestimated.
 pub fn extract_hit(input: std.ReadMap, hit: Hit, file_path: str) -> Option<HitExtraction> needs { std.sys.Fs, std.sys.Process } {
     if hit.declined || !has_extractor(hit.sig) { return .None }
     let first = attempt_extraction(input, file_path, hit, hit.size)
+    if first.success { return .Some(first) }
+
+    // More data is no help if the tool could not be started, or if there is no more.
+    let could_not_start = first.not_run.len() > 0
     let remaining = input.len() - hit.offset
-    if first.success || first.not_run.len() > 0 || hit.size >= remaining { return .Some(first) }
+    if could_not_start || hit.size >= remaining { return .Some(first) }
     .Some(attempt_extraction(input, file_path, hit, remaining))
 }
 
