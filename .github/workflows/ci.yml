@@ -1,0 +1,32 @@
+# What every pull request has to pass. Only what is quick and always gives the same answer:
+# the comparison with Binwalk and the benchmarks are run by hand (tests/README.md).
+name: CI
+on: pull_request
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      BLOOD_DB: /tmp/blood-db
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood
+        # The version and its checksum are those of the release, in the Dockerfile.
+        run: |
+          version=$(sed -n 's/^ARG BLOOD_VERSION=//p' Dockerfile)
+          sum=$(sed -n 's/.*arch=x86_64 sum=\([0-9a-f]*\).*/\1/p' Dockerfile)
+          curl -fsSL -o /tmp/blood.tar.gz "https://github.com/anomalyco/blood/releases/download/v$version/blood-$version-linux-x86_64.tar.gz"
+          echo "$sum  /tmp/blood.tar.gz" | sha256sum -c
+          mkdir -p /tmp/blood "$BLOOD_DB"
+          tar -xzf /tmp/blood.tar.gz -C /tmp/blood
+          echo /tmp/blood >> "$GITHUB_PATH"
+      - name: The code compiles
+        run: |
+          blood pkg fetch
+          blood check .
