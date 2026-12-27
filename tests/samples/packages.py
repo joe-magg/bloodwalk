@@ -62,8 +62,8 @@ def dahua_make(name=b"a.txt", payload=b"hello", version=20, comp=0,
 emit("dahua_zip_valid.zip", dahua_make())
 emit("dahua_zip_version_deflate.zip",
      dahua_make(name=b"b.bin", payload=b"payload", version=52, comp=8,
-                comment=b"comment"))
-emit("dahua_zip_comp20.bin", dahua_make(comp=20))
+                comment=b"comment"), embed=False)
+emit("dahua_zip_comp20.bin", dahua_make(comp=20), embed=False)
 # No end record: walk stops at the invalid successor header.
 dahua_fallback = (zip_local(b"a.txt", b"hello", b"DH\x03\x04") + b"\xff" * 8)
 emit("dahua_zip_no_eocd.bin", dahua_fallback)
@@ -112,7 +112,7 @@ for osid in range(10):
                      file_type=osid % 5, date=osid * 100000000,
                      csize=osid * 7, usize=osid * 1000,
                      name=(b"name%d.txt" % osid))
-    emit("arj_valid_os%d.bin" % osid, arj)
+    emit("arj_valid_os%d.bin" % osid, arj, embed=False)
 emit("arj_no_name.bin", arj_header(extra=24, total=24), embed=False)
 emit("arj_max_sizes.bin",
      arj_header(csize=0x7FFFFFFF, usize=0x7FFFFFFF, date=0xFFFFFFFF,
@@ -196,8 +196,6 @@ emit("qcow_bits_high.bin", qcow_v2(bits=22, enc=0), embed=False)
 emit("qcow_bad_encryption.bin", qcow_v2(enc=3), embed=False)
 emit("qcow_v1_misaligned.bin", qcow_v1(bits=9, enc=0, level1=0x201),
      embed=False)
-emit("qcow_v2_level1_misaligned.bin",
-     qcow_v2(bits=12, enc=0, level1=0x1001), embed=False)
 emit("qcow_v2_refcount_misaligned.bin",
      qcow_v2(bits=12, enc=0, refcount=0x1001), embed=False)
 emit("qcow_v3_snapshot_misaligned.bin",

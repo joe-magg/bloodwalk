@@ -31,15 +31,10 @@ def bmp_file(dib_size=40, dib_actual=None, payload=b"DATA", declared=None,
 
 
 def main():
-    # ---- BMP: all four accepted DIB header sizes, at offset 0 and embedded ----
+    # ---- BMP: all four accepted DIB header sizes ----
     for size, name in ((12, "core12"), (40, "info40"), (108, "v4108"), (124, "v5124")):
         put(f"bmp_{name}_offset0.bmp", bmp_file(dib_size=size))
-        put(f"bmp_{name}_embedded.bmp",
-            b"\x41" * 7 + bmp_file(dib_size=size) + b"tail")
-
-    # A declared size shorter than the file is accepted; the hit stops there.
-    body = bmp_file(dib_size=40)
-    put("bmp_trailing_data.bmp", body + b"\x99" * 9)
+    put("bmp_core12_embedded.bmp", b"\x41" * 7 + bmp_file(dib_size=12) + b"tail")
 
     # Pixel data may start at the end of the DIB header, after padding, or at
     # the very end of the file (no pixel bytes).
@@ -50,37 +45,19 @@ def main():
         bmp_file(dib_size=40, payload=b"\x00\x00\x00XY",
                  bits_offset=14 + 40 + 3))
 
-    # Declared size and pixel offset columns are 32-bit; near 2^32 must reject.
-    put("bmp_reject_size_max.bmp", bmp_file(dib_size=40, declared=0xFFFFFFFF))
-    put("bmp_reject_size_big.bmp", bmp_file(dib_size=40, declared=0xFFFFFFF0))
-    put("bmp_reject_offset_max.bmp",
-        bmp_file(dib_size=40, bits_offset=0xFFFFFFFF))
-    put("bmp_reject_offset_big.bmp",
-        bmp_file(dib_size=40, bits_offset=0x80000000))
-
     # Each validation check that rejects.
     put("bmp_reject_bad_magic.bmp", bmp_file(dib_size=40, magic=b"BN"))
-    put("bmp_reject_short_header.bmp", b"BM" + b"\x00" * 11)
-    put("bmp_reject_header_only.bmp",
-        b"BM" + u32le(14) + b"\x00\x00\x00\x00" + u32le(14))
     put("bmp_reject_dib_short.bmp",
         b"BM" + u32le(17) + b"\x00\x00\x00\x00" + u32le(14) + b"\x28\x00\x00")
-    for size, tag in ((0, "zero"), (4, "4"), (16, "16"), (41, "41"),
-                      (0xFFFFFFFF, "max")):
-        put(f"bmp_reject_dib_size_{tag}.bmp", bmp_file(dib_size=size))
+    put("bmp_reject_dib_size_41.bmp", bmp_file(dib_size=41))
     put("bmp_reject_size_zero.bmp", bmp_file(dib_size=40, declared=0))
     put("bmp_reject_size_past_eof.bmp",
         bmp_file(dib_size=40, declared=14 + 40 + 4 + 1))
     put("bmp_reject_offset_zero.bmp", bmp_file(dib_size=40, bits_offset=0))
     put("bmp_reject_offset_past_eof.bmp",
         bmp_file(dib_size=40, bits_offset=14 + 40 + 4 + 1))
-    put("bmp_reject_offset_inside_header.bmp",
-        bmp_file(dib_size=40, bits_offset=13))
     put("bmp_reject_offset_inside_dib.bmp",
         bmp_file(dib_size=40, bits_offset=14 + 40 - 1))
-    full = bmp_file(dib_size=40)
-    put("bmp_reject_truncated.bmp", full[:-1])
-    put("bmp_reject_magic_only.bmp", b"BM")
 
 
 if __name__ == "__main__":

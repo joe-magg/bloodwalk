@@ -82,6 +82,7 @@ Then add tests:
   copies of them as well.
 - `tests/formats.toml`: name its samples. A script in `tests/samples/` should
   generate one for each decision in the parser, on both sides of each limit.
+  No more than that: not the same decision again with other values, or inside other data.
 
 About parsers:
 

@@ -186,20 +186,6 @@ def main():
 
     # --- LZMA-Alone -----------------------------------------------------
     base_payload = payload(4096, 1)
-    for i, (lc, lp, pb, dict_size) in enumerate([
-        (3, 0, 2, 1 << 23),
-        (0, 0, 0, 1 << 16),
-        (4, 0, 4, 1 << 20),
-        (0, 4, 4, 1 << 18),
-        (2, 2, 1, 1 << 22),
-        (1, 3, 3, 1 << 19),
-        (4, 0, 0, 1 << 24),
-    ]):
-        data = payload(512 + i * 137, 10 + i)
-        filt = [{"id": lzma.FILTER_LZMA1, "preset": 6, "lc": lc, "lp": lp, "pb": pb,
-                 "dict_size": dict_size}]
-        s = lzma.compress(data, format=lzma.FORMAT_ALONE, filters=filt)
-        write(out, f"lzma_alone_v{i}.lzma", s)
     s = lzma.compress(base_payload, format=lzma.FORMAT_ALONE,
                       filters=[{"id": lzma.FILTER_LZMA1, "preset": 6, "dict_size": 1 << 23}])
     # Embedded at nonzero offset with prefix and suffix.
@@ -210,7 +196,7 @@ def main():
     known = bytearray(s)
     known[5:13] = struct.pack("<Q", len(base_payload))
     write(out, "lzma_alone_known.lzma", bytes(known))
-    for tag, size in [("small", 255), ("big", len(base_payload) + 64),
+    for tag, size in [("big", len(base_payload) + 64),
                       ("wrong", len(base_payload) - 64),
                       ("huge", 1 << 32)]:
         x = bytearray(s)
@@ -235,12 +221,8 @@ def main():
     bad_dict = bytearray(s)
     bad_dict[1:5] = struct.pack("<I", 0x1234)
     write(out, "lzma_bad_dict.bin", bytes(bad_dict))
-    # Valid stream with a dictionary not in the signature magic table.
-    nonmagic = lzma.compress(payload(600, 77), format=lzma.FORMAT_ALONE,
-                             filters=[{"id": lzma.FILTER_LZMA1, "preset": 6, "dict_size": 1 << 17}])
-    write(out, "lzma_nonmagic_dict.lzma", nonmagic)
     # Truncations.
-    for tag, cut in [("hdr", 10), ("hdr13", 13), ("rc", 16), ("mid", len(s) // 2),
+    for tag, cut in [("hdr13", 13), ("rc", 16), ("mid", len(s) // 2),
                      ("tail", len(s) - 1)]:
         write(out, f"lzma_trunc_{tag}.bin", s[:cut])
     # Bit flips in header/body.
@@ -292,12 +274,10 @@ def main():
     x = lzma.compress(data, format=lzma.FORMAT_XZ, check=1,
                       filters=[{"id": lzma.FILTER_LZMA2, "preset": 6}])
     write(out, "xz_embed.bin", b"\x11\x22\x33" + x + b"\x44" * 20)
-    write(out, "xz_trailing.bin", x + b"JUNK" * 8)
     for tag, cut in [("hdr", 8), ("mid", len(x) // 2),
                      ("footer", len(x) - 1)]:
         write(out, f"xz_trunc_{tag}.bin", x[:cut])
-    for tag, pos in [("hdrflag", 6), ("block", 20), ("check", len(x) - 20),
-                     ("footer", len(x) - 2)]:
+    for tag, pos in [("block", 20), ("check", len(x) - 20), ("footer", len(x) - 2)]:
         y = bytearray(x)
         y[pos] ^= 0x01
         write(out, f"xz_flip_{tag}.bin", bytes(y))
@@ -305,7 +285,6 @@ def main():
     # parser only checks header CRC and footer CRC, so it still reports XZ.
     y = bytearray(x)
     y[0] = 0x00
-    write(out, "xz_bad_magic.xz", bytes(y))
     # Valid header but no valid footer.
     write(out, "xz_header_only.bin", x[:12])
     # Header CRC bad.

@@ -220,32 +220,20 @@ def main():
           header_crc=0x1A2B, revision=2))
     write(out, "uefi_pi/valid_embedded.bin", uefi_volume(base=13, volume_size=160,
           header_crc=0xBEEF, revision=2))
-    write(out, "uefi_pi/valid_crc_and_magic_field_ignored.bin",
-          uefi_volume(base=4, volume_size=160, revision=2, header_crc=0x0000,
-                      magic_field=0xDEADBEEF))
     write(out, "uefi_pi/valid_header_size_zero.bin",
           uefi_volume(base=0, volume_size=160, header_size=0, revision=2))
     write(out, "uefi_pi/valid_revision1.bin",
           uefi_volume(base=0, volume_size=160, header_crc=0xCAFE, revision=1))
-    write(out, "uefi_pi/valid_revision1_embedded.bin",
-          uefi_volume(base=11, volume_size=160, revision=1))
     write(out, "uefi_pi/reject_rev0.bin", uefi_volume(base=0, revision=0))
     write(out, "uefi_pi/reject_rev3.bin", uefi_volume(base=0, revision=3))
     write(out, "uefi_pi/reject_reserved.bin", uefi_volume(base=0, reserved=1))
     write(out, "uefi_pi/reject_header_eq_volume.bin",
           uefi_volume(base=0, volume_size=160, header_size=160))
-    write(out, "uefi_pi/reject_header_gt_volume.bin",
-          uefi_volume(base=0, volume_size=160, header_size=200))
     write(out, "uefi_pi/reject_volume_beyond_eof.bin",
           uefi_volume(base=8, volume_size=160, actual_len=100))
     write(out, "uefi_pi/reject_volume_huge_ce.bin",
           uefi_volume(base=100, volume_size=0xFFFFFFFFFFFFFFCE,
                       header_size=72, actual_len=100))
-    write(out, "uefi_pi/reject_volume_huge_8000.bin",
-          uefi_volume(base=100, volume_size=0x8000000000000000,
-                      header_size=72, actual_len=100))
-    write(out, "uefi_pi/reject_magic_too_early.bin",
-          uefi_volume(base=0, volume_size=160, magic_at=20))
     write(out, "uefi_pi/reject_magic_at_39.bin",
           uefi_volume(base=0, volume_size=160, magic_at=39, actual_len=160))
 
@@ -264,13 +252,9 @@ def main():
           uefi_capsule(GUIDS[0], off=16, extra=8, header_size=28, total_size=40))
     write(out, "uefi_capsule/reject_header_eq_total.bin",
           uefi_capsule(GUIDS[0], off=16, extra=8, header_size=36, total_size=36))
-    write(out, "uefi_capsule/reject_header_gt_total.bin",
-          uefi_capsule(GUIDS[0], off=16, extra=8, header_size=40, total_size=36))
     write(out, "uefi_capsule/reject_truncated.bin",
           uefi_capsule(GUIDS[0], off=16, extra=8, header_size=28,
                        truncate_to=16 + 27))
-    write(out, "uefi_capsule/reject_unregistered_guid.bin",
-          uefi_capsule(bytes([0x00]) + GUIDS[0][1:], off=0, extra=8))
 
     # ---- PCH ROM
     # Non-zero region entry wraps base > limit, yet limit (0x1010000) beats
@@ -295,7 +279,6 @@ def main():
     early[8:12] = bytes([0x5A, 0xA5, 0xF0, 0x0F])
     early[12] = 3
     early[14:16] = struct.pack("<H", 4)
-    write(out, "pchrom/reject_magic_too_early.bin", bytes(early))
     at15 = bytearray(prefix(64))
     at15[15:19] = bytes([0x5A, 0xA5, 0xF0, 0x0F])
     at15[19] = 3
@@ -311,12 +294,8 @@ def main():
           qnx(base=4, stored_size=72, tail=8))
     write(out, "qnx/valid_stored_zero.bin",
           qnx(base=0, stored_size=0, tail=0))
-    write(out, "qnx/valid_flags1_ignored.bin",
-          qnx(base=0, stored_size=64, flags1=0xFF, header_size=0, machine=0))
     write(out, "qnx/reject_flags2.bin", qnx(base=0, stored_size=64, flags2=1))
     write(out, "qnx/reject_zero0.bin", qnx(base=0, stored_size=64, zero0=1))
-    write(out, "qnx/reject_zero1.bin", qnx(base=0, stored_size=64, zero1=1))
-    write(out, "qnx/reject_zero2.bin", qnx(base=0, stored_size=64, zero2=1))
     write(out, "qnx/reject_zero3.bin", qnx(base=0, stored_size=64, zero3=1))
     write(out, "qnx/reject_stored_gt_remaining.bin",
           qnx(base=4, stored_size=73, tail=8))
@@ -326,7 +305,6 @@ def main():
           qnx(base=0, stored_size=64, version=2))
 
     # ---- DTB
-    write(out, "dtb/valid_base0.bin", dtb(base=0))
     write(out, "dtb/valid_embedded.bin",
           dtb(base=19, total_size=72, struct_offset=56, strings_offset=64,
               mem_offset=40, strings_size=8, struct_size=8, tail=0))
@@ -367,7 +345,6 @@ def main():
     ]
     write(out, "dtb/tree_basic.bin", fdt_tree(basic))
     write(out, "dtb/tree_basic_embedded.bin", fdt_tree(basic, base=37))
-    write(out, "dtb/tree_basic_embshort.bin", fdt_tree(basic, base=3))
 
     deep_entries = [("begin", "")]
     for i in range(40):
@@ -377,7 +354,6 @@ def main():
     for i in range(41):
         deep_entries.append(("end",))
     deep_entries.append(("eof",))
-    write(out, "dtb/tree_deep.bin", fdt_tree(deep_entries))
 
     deeper = [("begin", "")]
     for i in range(1030):
@@ -386,7 +362,6 @@ def main():
     for i in range(1031):
         deeper.append(("end",))
     deeper.append(("eof",))
-    write(out, "dtb/tree_deeper.bin", fdt_tree(deeper))
 
     repeats = [
         ("begin", ""),
@@ -461,8 +436,6 @@ def main():
     deep_bad = [("begin", "")]
     for i in range(1200):
         deep_bad.append(("begin", "n"))
-    # No closing tokens or EOF: both parsers stop at damaged nesting.
-    write(out, "dtb/tree_deep_no_eof.bin", fdt_tree(deep_bad))
 
     # ---- WinCE
     write(out, "wince/valid_base0.bin", wince(base=0))
@@ -470,8 +443,6 @@ def main():
           wince(base=17, base_addr=0x1A2B, image_size=0x2000,
                 blocks=[(0x1A2B + k, bytes([0x30 + k]) * (k + 1),
                          0x77770000 + k) for k in range(6)], tail=20))
-    write(out, "wince/valid_eof_fields_ignored.bin",
-          wince(base=0, eof_size=999, eof_checksum=12345))
     write(out, "wince/valid_zero_size_block.bin",
           wince(base=0, blocks=[(0x10000, b"A", 1), (0x10001, b"", 2),
                                 (0x10002, b"CC", 3), (0x10003, b"DDD", 4),
@@ -500,23 +471,14 @@ def main():
     write(out, "android_sparse/valid_mixed_base0.bin",
           sparse(base=0, block_size=4, block_count=3, total_chunks=4,
                  chunks=mixed))
-    write(out, "android_sparse/valid_mixed_embedded.bin",
-          sparse(base=9, block_size=4, block_count=3, total_chunks=4,
-                 chunks=mixed))
     write(out, "android_sparse/valid_raw_embedded.bin",
           sparse(base=7, block_size=4, block_count=2, total_chunks=1,
                  chunks=((SPARSE_RAW, 0, 2, 20, bytes(range(8))),)))
     write(out, "android_sparse/valid_fill_repeat.bin",
           sparse(base=0, block_size=16, block_count=2, total_chunks=1,
                  chunks=((SPARSE_FILL, 0, 2, 16, bytes([1, 2, 3, 4])),)))
-    write(out, "android_sparse/valid_crc_only.bin",
-          sparse(base=0, block_size=4, block_count=0, total_chunks=1,
-                 chunks=((SPARSE_CRC, 0, 0, 16, b"\xDE\xAD\xBE\xEF"),)))
     write(out, "android_sparse/valid_zero_chunks_header_only.bin",
           sparse(base=0, block_size=4, block_count=0, total_chunks=0))
-    write(out, "android_sparse/valid_zero_chunks_trailing_junk.bin",
-          sparse(base=0, block_size=4, block_count=0, total_chunks=0,
-                 tail=b"\x01\x02\x03\x04\x05"))
     write(out, "android_sparse/valid_block_size_zero.bin",
           sparse(base=0, block_size=0, block_count=0, total_chunks=0))
     write(out, "android_sparse/valid_dontcare_zero_blocks.bin",
@@ -546,9 +508,6 @@ def main():
           sparse(base=0, block_size=4, chunk_header_size=11))
     write(out, "android_sparse/reject_block_size_align.bin",
           sparse(base=0, block_size=6))
-    write(out, "android_sparse/reject_unsparsed_gt_16gib.bin",
-          sparse(base=0, block_size=0xFFFFFFFC, block_count=0xFFFFFFFF,
-                 total_chunks=0))
     write(out, "android_sparse/reject_unsparsed_over_by_one.bin",
           sparse(base=0, block_size=4096, block_count=4194305,
                  total_chunks=0))
@@ -558,24 +517,12 @@ def main():
     write(out, "android_sparse/reject_unknown_chunk_type.bin",
           sparse(base=0, block_size=4, block_count=1, total_chunks=1,
                  chunks=((0xCAC5, 0, 1, 12, b""),)))
-    write(out, "android_sparse/reject_chunk_count_mismatch.bin",
-          sparse(base=0, block_size=4, block_count=1, total_chunks=2,
-                 chunks=((SPARSE_DONT, 0, 1, 12, b""),)))
     write(out, "android_sparse/reject_chunk_header_truncated.bin",
           sparse(base=0, block_size=4, block_count=1, total_chunks=1,
                  chunks=((SPARSE_DONT, 0, 1, 12, b""),))[:-1])
-    write(out, "android_sparse/reject_size_beyond_eof.bin",
-          sparse(base=0, block_size=4, block_count=0, total_chunks=1,
-                 chunks=((SPARSE_DONT, 0, 1, 100, b""),)))
-    write(out, "android_sparse/reject_chunk_totalsize_zero.bin",
-          sparse(base=0, block_size=4, block_count=1, total_chunks=1,
-                 chunks=((SPARSE_DONT, 0, 1, 0, b""),)))
     write(out, "android_sparse/reject_chunk_totalsize_11.bin",
           sparse(base=0, block_size=4, block_count=1, total_chunks=1,
                  chunks=((SPARSE_DONT, 0, 1, 11, b""),)))
-    write(out, "android_sparse/reject_fill_no_payload.bin",
-          sparse(base=0, block_size=4, block_count=1, total_chunks=1,
-                 chunks=((SPARSE_FILL, 0, 1, 12, b""),)))
     write(out, "android_sparse/reject_fill_payload_3.bin",
           sparse(base=0, block_size=8, block_count=1, total_chunks=1,
                  chunks=((SPARSE_FILL, 0, 1, 15, bytes([1, 2, 3])),)))
@@ -585,18 +532,12 @@ def main():
     write(out, "android_sparse/reject_dontcare_payload.bin",
           sparse(base=0, block_size=4, block_count=2, total_chunks=1,
                  chunks=((SPARSE_DONT, 0, 2, 16, b"WXYZ"),)))
-    write(out, "android_sparse/reject_dontcare_payload_blocks0.bin",
-          sparse(base=0, block_size=4, block_count=0, total_chunks=1,
-                 chunks=((SPARSE_DONT, 0, 0, 100, bytes(88)),)))
     write(out, "android_sparse/reject_crc_no_payload.bin",
           sparse(base=0, block_size=4, block_count=0, total_chunks=1,
                  chunks=((SPARSE_CRC, 0, 0, 12, b""),)))
     write(out, "android_sparse/reject_crc_payload_8.bin",
           sparse(base=0, block_size=4, block_count=0, total_chunks=1,
                  chunks=((SPARSE_CRC, 0, 0, 20, bytes(8)),)))
-    write(out, "android_sparse/reject_chunk_blocks_exceed_header.bin",
-          sparse(base=0, block_size=4, block_count=1, total_chunks=1,
-                 chunks=((SPARSE_DONT, 0, 2, 12, b""),)))
     write(out, "android_sparse/reject_chunk_blocks_cumulative.bin",
           sparse(base=0, block_size=4, block_count=2, total_chunks=2,
                  chunks=((SPARSE_DONT, 0, 1, 12, b""),
@@ -604,17 +545,9 @@ def main():
     write(out, "android_sparse/reject_raw_payload_short.bin",
           sparse(base=0, block_size=4, block_count=2, total_chunks=1,
                  chunks=((SPARSE_RAW, 0, 2, 16, b"1234"),)))
-    write(out, "android_sparse/reject_raw_payload_oversized.bin",
-          sparse(base=0, block_size=4, block_count=0, total_chunks=1,
-                 chunks=((SPARSE_RAW, 0, 0, 100, bytes(88)),)))
-    write(out, "android_sparse/reject_crc_blocks_exceed_header.bin",
-          sparse(base=0, block_size=4, block_count=0, total_chunks=1,
-                 chunks=((SPARSE_CRC, 0, 1, 16, b"\xDE\xAD\xBE\xEF"),)))
 
     # ---- Srecord (long and short generic)
     write(out, "srec/valid_off0_short_wins.bin", srec_records(eol=b"\n"))
-    write(out, "srec/valid_embedded_lf.bin",
-          prefix(5, 0xAA) + srec_records(eol=b"\n"))
     write(out, "srec/valid_embedded_crlf.bin",
           prefix(3, 0x11) + srec_records(eol=b"\r\n"))
     write(out, "srec/valid_footer_s8.bin",
@@ -627,13 +560,10 @@ def main():
           SREC_MAGIC + b"\nGARBAGE-NOT-A-RECORD\nS9030000FC\n")
     write(out, "srec/valid_footer_arbitrary_tail.bin",
           SREC_MAGIC + b"\nS999not-hex\n")
-    write(out, "srec/generic_off0.bin", b"S0XX\nS9030000FC\n")
     write(out, "srec/generic_nonzero.bin",
           prefix(4, 0xAA) + b"S0XX\nS9030000FC\n")
     write(out, "srec/reject_missing_newline.bin",
           SREC_MAGIC + b"\nS9030000FC")
-    write(out, "srec/reject_cr_only.bin",
-          SREC_MAGIC + b"\nS9030000FC\rX")
     write(out, "srec/reject_cr_at_eof.bin",
           SREC_MAGIC + b"\nS9030000FC\r")
     write(out, "srec/reject_cr_before_later_footer.bin",

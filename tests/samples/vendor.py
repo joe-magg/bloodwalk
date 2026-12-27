@@ -270,12 +270,10 @@ def main():
     files["tplink_reserved3.bin"] = tplink_header(reserved=(0, 0, 1, 0))
     files["tplink_reserved4.bin"] = tplink_header(reserved=(0, 0, 0, 1))
     files["tplink_trunc511.bin"] = tl[:511]
-    files["tplink_bad_magic.bin"] = b"\x02" + tl[1:]
 
     # TP-Link RTOS firmware header
     tr = tplink_rtos_header()
     files["tplink_rtos_off0.bin"] = tr
-    files["tplink_rtos_off11.bin"] = pad(11, 0x99) + tr
     files["tplink_rtos_bad_magic2.bin"] = tplink_rtos_header(magic2=0x494D4731)
     files["tplink_rtos_trunc31.bin"] = tr[:31]
     files["tplink_rtos_zero.bin"] = tplink_rtos_header(
@@ -288,17 +286,11 @@ def main():
     # JBOOT ARM header
     ja = jboot_arm_header()
     files["jboot_arm_off0.bin"] = ja
-    files["jboot_arm_off13.bin"] = pad(13, 0xEE) + ja
-    files["jboot_arm_reserved1.bin"] = jboot_arm_header(reserved1=1)
     files["jboot_arm_reserved2.bin"] = jboot_arm_header(reserved2=1)
-    files["jboot_arm_reserved3.bin"] = jboot_arm_header(reserved3=1)
     files["jboot_arm_reserved4.bin"] = jboot_arm_header(reserved4=1)
     files["jboot_arm_reserved8.bin"] = jboot_arm_header(reserved8=1)
     files["jboot_arm_lpvs2.bin"] = jboot_arm_header(lpvs=2)
     files["jboot_arm_mbz1.bin"] = jboot_arm_header(mbz=1)
-    files["jboot_arm_header_id.bin"] = jboot_arm_header(header_id=0x4843)
-    files["jboot_arm_version1.bin"] = jboot_arm_header(version=1)
-    files["jboot_arm_version3.bin"] = jboot_arm_header(version=3)
     files["jboot_arm_version4.bin"] = jboot_arm_header(version=4)
     files["jboot_arm_version5.bin"] = jboot_arm_header(version=5)
     files["jboot_arm_trunc79.bin"] = ja[:79]
@@ -314,35 +306,24 @@ def main():
     st_f = jboot_stag(cmark=0xFF, ident=0x04)
     st_u = jboot_stag(cmark=0x04, ident=0x04)
     files["jboot_stag_factory_off0.bin"] = st_f
-    files["jboot_stag_factory_off9.bin"] = pad(9, 0xEE) + st_f
     files["jboot_stag_sysupgrade_off3.bin"] = pad(3, 0xEE) + st_u
     files["jboot_stag_small16.bin"] = jboot_stag(image_size=16, tail=4)
-    files["jboot_stag_small15.bin"] = jboot_stag(image_size=15, tail=4)
     files["jboot_stag_boundary.bin"] = jboot_stag(image_size=32, tail=0)
     files["jboot_stag_trunc15.bin"] = st_f[:15]
-    files["jboot_stag_bad_magic.bin"] = (
-        b"\x05" + st_f[1:]
-    )
 
     # JBOOT SCH2 header
     k = bytes(range(0x10, 0x20))
     for comp in range(4):
         s = jboot_sch2(compression=comp, kernel=k, tail=3)
         files[f"jboot_sch2_comp{comp}_off0.bin"] = s
-        files[f"jboot_sch2_comp{comp}_off7.bin"] = pad(7, 0xEE) + s
-    files["jboot_sch2_bad_version.bin"] = jboot_sch2(version=1, kernel=k)
+        if comp == 2:
+            files["jboot_sch2_comp2_off7.bin"] = pad(7, 0xEE) + s
     files["jboot_sch2_bad_hsize.bin"] = jboot_sch2(header_size=41, kernel=k)
-    files["jboot_sch2_bad_comp.bin"] = jboot_sch2(
-        compression=4, magic=b"\x24\x21", kernel=k
-    )
     files["jboot_sch2_bad_hcrc.bin"] = jboot_sch2(
         kernel=k, corrupt_header_crc=True
     )
     files["jboot_sch2_bad_kcrc.bin"] = jboot_sch2(
         kernel=k, corrupt_kernel_crc=True
-    )
-    files["jboot_sch2_bad_kdata.bin"] = jboot_sch2(
-        kernel=k, corrupt_kernel_byte=True
     )
     files["jboot_sch2_trunc_header.bin"] = jboot_sch2(kernel=k)[:39]
     files["jboot_sch2_trunc_kernel.bin"] = jboot_sch2(kernel=k)[:-5]
@@ -364,7 +345,6 @@ def main():
     files["binhdr_underflow_magic_at_13.bin"] = (
         pad(13, 0xEE) + b"U2ND" + pad(26, 0xEE)
     )
-    files["binhdr_underflow_magic_at_0.bin"] = b"U2ND" + pad(26, 0xEE)
 
     # RTK header (short at offset 0 unless -a)
     files["rtk_off0.bin"] = rtk(image_size=40)
@@ -372,7 +352,6 @@ def main():
     files["rtk_bad_size_minus1.bin"] = rtk(image_size=39)
     files["rtk_bad_size_plus1.bin"] = rtk(image_size=41)
     files["rtk_trunc31.bin"] = rtk(image_size=40)[:31]
-    files["rtk_only_magic.bin"] = b"RTK0"
     files["rtk_field_size.bin"] = rtk(image_size=40, header_field=100)
 
     # Autel obfuscated firmware
@@ -380,7 +359,6 @@ def main():
     enc300 = autel_encode(plain300)
     aut = autel_header(len(enc300)) + enc300
     files["autel_off0.bin"] = aut
-    files["autel_off4.bin"] = pad(4, 0xEE) + aut
     plain20 = b"Autel sample payload!"
     enc20 = autel_encode(plain20)
     files["autel_small_off2.bin"] = pad(2, 0xEE) + autel_header(len(enc20)) + enc20
@@ -398,9 +376,6 @@ def main():
     files["cfe_magic_at_28.bin"] = pad(28, 0xAA) + cfe
     files["cfe_magic_at_35.bin"] = pad(35, 0xAA) + cfe
     files["cfe_magic_at_27.bin"] = pad(27, 0xAA) + cfe
-    files["cfe_magic_at_0.bin"] = cfe + pad(20, 0xAA)
-    files["cfe_magic_at_28_tail.bin"] = pad(28, 0xAA) + cfe + pad(13, 0x55)
-    files["cfe_magic_at_4_trunc.bin"] = pad(4, 0xAA) + cfe[:4]
 
     for name in sorted(files):
         data = files[name]

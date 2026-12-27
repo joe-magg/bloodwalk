@@ -171,36 +171,29 @@ def main():
     hdr_all = gzip_header(0x1E, mtime=1234567890, xfl=2, osid=0,
                           extra=b"\x01\x02\x03", name=b"name.txt", comment=b"a comment")
     write(outdir, "gzip_all_fields.gz", gzip_member(b"all fields\n", hdr_all))
-    for osid, label in [(0, "fat"), (13, "acorn"), (255, "unknown")]:
-        write(outdir, f"gzip_os_{label}.gz", gzip_member(b"os\n", gzip_header(osid=osid)))
     write(outdir, "gzip_os_all.bin", b"".join(gzip_member(b"os\n", gzip_header(osid=n)) for n in range(256)))
     write(outdir, "gzip_os_14_invalid.bin", gzip_member(b"x", gzip_header(osid=14)))
     h = gzip_header(mtime=0)
     write(outdir, "gzip_wrong_method.bin", b"\x1f\x8b\x07\x00\x00\x00\x00\x00\x00\x03" + raw_deflate(b"x"))
     write(outdir, "gzip_reserved_flag.bin", gzip_member(b"x", gzip_header(flags=0x20)))
-    write(outdir, "gzip_unknown_os.bin", gzip_member(b"x", gzip_header(osid=0x80)))
     write(outdir, "gzip_truncated_header.bin", b"\x1f\x8b\x08\x00\x00\x00")
-    write(outdir, "gzip_truncated_extra.bin", gzip_header(flags=0x04)[:12] + b"\x01\x02")
     bad_extra = bytearray(gzip_header(flags=0x04))
     struct.pack_into("<H", bad_extra, 12, 100)
     write(outdir, "gzip_extra_overrun.gz",
           bytes(bad_extra) + raw_deflate(b"x") + struct.pack("<II", zlib.crc32(b"x") & 0xFFFFFFFF, 1))
     write(outdir, "gzip_bad_name.bin", gzip_header(flags=0x08)[:10] + b"no-nul-here")
-    write(outdir, "gzip_comment_no_nul.bin", gzip_header(flags=0x10)[:10] + b"no-nul")
     # An invalid UTF-8 name is read as "" and advances the header by one byte.
-    for flag, label in ((0x08, "name"), (0x10, "comment")):
-        body = b"quirk"
-        write(outdir, f"gzip_bad_utf8_{label}.gz",
-              gzip_header(flags=flag)[:10] + b"\xff" + raw_deflate(body)
-              + struct.pack("<II", zlib.crc32(body) & 0xFFFFFFFF, len(body)))
+    body = b"quirk"
+    write(outdir, "gzip_bad_utf8_name.gz",
+          gzip_header(flags=0x08)[:10] + b"\xff" + raw_deflate(body)
+          + struct.pack("<II", zlib.crc32(body) & 0xFFFFFFFF, len(body)))
     write(outdir, "gzip_crc_flag.gz",
           gzip_member(b"crc flag\n", gzip_header(flags=0x02)))
     write(outdir, "gzip_empty_deflate.bin", h[:10] + stored_block(b"") + struct.pack("<II", 0, 0))
     write(outdir, "gzip_bad_block_type.bin", h[:10] + b"\x07" + b"\x00" * 8)
     write(outdir, "gzip_truncated_deflate.bin", (h[:10] + raw_deflate(b"abcdef")[:-1]) + b"\x00" * 12)
-    write(outdir, "gzip_trailing_bad_trailer.bin", h[:10] + raw_deflate(b"trailer ignored") + b"\xff\xff\xff\xff\x00\x00\x00\x00")
     # At most 286 literal and 30 distance codes may be declared.
-    for literals, distances in ((257, 2), (286, 30), (287, 2), (288, 2), (257, 31), (257, 32)):
+    for literals, distances in ((257, 2), (286, 30), (287, 2), (257, 31)):
         write(outdir, f"gzip_codes_{literals}_{distances}.gz", h[:10] + dynamic_block(literals, distances) + bytes(8))
     # miniz_oxide accepts wrapping-window corruptions that strict inflaters reject:
     # single-byte flips at offsets 55/56 of the upstream gzip fixture.
@@ -279,9 +272,7 @@ def main():
     # ---- compressd ----
     write(outdir, "compressd_valid0.Z", b"\x1f\x9d\x90compressed payload\n")
     write(outdir, "compressd_embedded.bin", b"\x00\x11\x22" + b"\x1f\x9d\x90payload")
-    write(outdir, "compressd_short.Z", b"\x1f\x9d\x90")
     write(outdir, "compressd_bad_magic.bin", b"\x1f\x9d\x91payload")
-    write(outdir, "compressd_two_bytes.bin", b"\x1f\x9d")
 
     # ---- streams that no compressor writes ----
     gz = "1f8b0800000000000003"

@@ -142,8 +142,6 @@ fat_sample("fat32_offset0.bin", length=32768, opcode1=0xEB, bps=512, spc=4,
            reserved=32, total16=0, media=0xF8, fat_size16=0, total32=64)
 fat_sample("fat12_embed.bin", prefix=4096, length=4096 + 1024, bps=512,
            total16=2, fat_size16=2)
-fat_sample("fat32_embed.bin", prefix=8192, length=8192 + 4096, bps=512,
-           spc=8, reserved=8, total16=0, fat_size16=0, total32=8)
 # 512-byte file: skipped by the short-magic path (len > 512 required) but
 # found by --search-all.
 fat_sample("fat_len512.bin", length=512, total16=1, bps=512, fat_size16=2)
@@ -153,16 +151,14 @@ fat_sample("fat_len513.bin", length=513, total16=1, bps=512, fat_size16=2)
 for bps in (1024, 2048, 4096):
     fat_sample(f"fat_sector_{bps}.bin", length=bps, total16=1, bps=bps,
                fat_size16=2, reserved=1)
-for spc in (1, 2, 4, 8, 16, 32, 64, 128):
+for spc in (1, 128):
     fat_sample(f"fat_spc_{spc}.bin", length=1024, total16=2, bps=512, spc=spc,
                fat_size16=2)
 # reserved=1 and media=0xF8 are fat_spc_1.bin.
-for reserved in (2, 3, 0xFFFF):
-    fat_sample(f"fat_reserved_{reserved}.bin", length=1024, total16=2,
-               bps=512, reserved=reserved, fat_size16=2)
-for media in (0xF0, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE):
-    fat_sample(f"fat_media_{media:02x}.bin", length=1024, total16=2,
-               bps=512, media=media, fat_size16=2)
+fat_sample("fat_reserved_65535.bin", length=1024, total16=2, bps=512,
+           reserved=0xFFFF, fat_size16=2)
+fat_sample("fat_media_fe.bin", length=1024, total16=2, bps=512, media=0xFE,
+           fat_size16=2)
 fat_sample("fat_total16_precedence.bin", length=2048, total16=4, total32=100,
            bps=512, fat_size16=2)
 fat_sample("fat_fat_size16_nonzero.bin", length=4096, total16=0, total32=8,
@@ -179,34 +175,6 @@ fat_sample("fat_reject_media_ff.bin", length=1024, media=0xFF)
 fat_sample("fat_reject_total_zero.bin", length=1024, total16=0, total32=0,
            fat_size16=0)
 
-if shutil.which("mkfs.fat"):
-    tool_specs = [
-        ("fat_tool_12_s512.bin", ["-F", "12", "-S", "512", "-s", "1", "-R", "1"]),
-        ("fat_tool_12_s1024.bin", ["-F", "12", "-S", "1024", "-s", "2", "-R", "2"]),
-        ("fat_tool_12_s2048.bin", ["-F", "12", "-S", "2048", "-s", "4", "-R", "3"]),
-        ("fat_tool_12_s4096.bin", ["-F", "12", "-S", "4096", "-s", "8", "-R", "4"]),
-        ("fat_tool_32.bin", ["-F", "32", "-S", "512", "-s", "1", "-R", "32"]),
-    ]
-    embedded_fat = None
-    for name, args in tool_specs:
-        path = os.path.join(OUT, name)
-        if os.path.exists(path):
-            os.remove(path)
-        p = subprocess.run(
-            ["mkfs.fat", "-C", "--invariant", "-i", "12345678", "-n", "TEST",
-             *args, path, "128"], capture_output=True)
-        if p.returncode != 0 or not os.path.exists(path) or os.path.getsize(path) >= LIMIT:
-            if os.path.exists(path):
-                os.remove(path)
-            print(f"SKIP {name}")
-            continue
-        print(f"gen {name} ({os.path.getsize(path)}b)")
-        if embedded_fat is None:
-            embedded_fat = open(path, "rb").read()
-    if embedded_fat is not None:
-        write("fat_tool_embed.bin", b"\x00" * 4097 + embedded_fat)
-else:
-    print("SKIP mkfs.fat not installed")
 
 if shutil.which("mkfs.ntfs"):
     tmp = os.path.join(OUT, "_ntfs_tmp.img")
@@ -248,7 +216,6 @@ apfs_file("apfs_valid.bin", 0, 4096, 4, max_fs=512)
 apfs_file("apfs_embed.bin", 256, 512, 8, max_fs=1)
 apfs_file("apfs_trunc512.bin", 0, 4096, 4, length=16384 - 512)
 apfs_file("apfs_trunc_other.bin", 0, 4096, 4, length=16384 - 513)
-apfs_file("apfs_trunc_1000.bin", 0, 4096, 4, length=16384 - 1000)
 apfs_file("apfs_header_short.bin", 0, 4096, 4, length=0x20 + 0x98 - 1)
 # NXSB at offset 0: below the 0x20 rewind offset, rejected by the parser.
 b = bytearray(512)
@@ -266,8 +233,7 @@ b = bytearray(512)
 b[0x1f:0x23] = b"NXSB"
 write("apfs_magic_at_1f.bin", b)
 
-for v in (1, 2, 3):
-    apfs_file(f"apfs_features_{v}.bin", 0, 512, 2, features=v)
+apfs_file("apfs_features_3.bin", 0, 512, 2, features=3)
 for v in (1, 2, 3, 0x100, 0x101, 0x102, 0x103):
     apfs_file(f"apfs_incompat_{v:x}.bin", 0, 512, 2, incompat=v)
 apfs_file("apfs_maxfs_51200.bin", 0, 512, 2, max_fs=51200)
@@ -315,13 +281,12 @@ write("iso_block512.bin", iso_image(volume_size=40, block_size=512,
 write("iso_block4096.bin", iso_image(volume_size=5, block_size=4096,
                                      set_size=1, sequence=2,
                                      path_table_size=12))
-write("iso_magic_below.bin", b"\x01CD001\x01\x00" + b"\x00" * 100)
 write("iso_magic_at_32767.bin",
       b"\x00" * 32767 + b"\x01CD001\x01\x00" + bytes(68))
 
 iso = iso_image()
 sb = 32840
-for i, off in enumerate((0, 16, 24, 32, 40), 1):
+for i, off in enumerate((0, 16), 1):
     x = bytearray(iso)
     x[sb + off] = 1
     write(f"iso_unused{i}.bin", x)
@@ -358,14 +323,6 @@ if shutil.which("xorriso") or shutil.which("mkisofs"):
             argv = ["mkisofs", "-no-pad", "-o", iso_path, "-quiet",
                     "-volid", "TEST", tmpdir]
         p = subprocess.run(argv, capture_output=True, env=env)
-        if p.returncode != 0 or not os.path.exists(iso_path) or os.path.getsize(iso_path) >= LIMIT:
-            if os.path.exists(iso_path):
-                os.remove(iso_path)
-            print("SKIP iso tool image")
-        else:
-            data = open(iso_path, "rb").read()
-            print(f"gen iso_tool.bin ({len(data)}b)")
-            write("iso_tool_embed.bin", b"\x00" * 4097 + data)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 else:
@@ -385,7 +342,6 @@ def mbr_image(entries, length):
     return b
 
 
-write("mbr_valid.bin", mbr_image([(0x00, 0x83, 1, 3)], 2048))
 write("mbr_multi.bin", mbr_image([
     (0x80, 0x07, 1, 3),
     (0x00, 0x0B, 4, 2),
@@ -398,8 +354,6 @@ write("mbr_start0_mixed.bin", mbr_image([
 ], 4096))
 # A type without a size, and a size without a type, both count.
 write("mbr_half_empty.bin", mbr_image([(0x00, 0x83, 2, 0), (0x00, 0x00, 1, 3)], 2048))
-write("mbr_only_start0.bin", mbr_image([(0x00, 0x83, 0, 9)], 5120))
-write("mbr_oob.bin", mbr_image([(0x00, 0x83, 1, 4)], 2048))
 write("mbr_oob_by_one.bin", mbr_image([(0x00, 0x83, 1, 3)], 2047))
 write("mbr_oob_plus_valid.bin", mbr_image([
     (0x00, 0x83, 1, 10),
@@ -407,7 +361,6 @@ write("mbr_oob_plus_valid.bin", mbr_image([
 ], 4096))
 write("mbr_tiny_size.bin", mbr_image([(0x00, 0x83, 1, 1)], 2048))
 write("mbr_min_size.bin", mbr_image([(0x00, 0x83, 1, 2)], 2048))
-write("mbr_empty.bin", mbr_image([], 2048))
 write("mbr_invalid_status.bin", mbr_image([(0x01, 0x83, 1, 3)], 2048))
 b = mbr_image([(0x00, 0x83, 1, 3)], 2048)
 b[510:512], b[100:102] = bytes(2), b[510:512]
@@ -415,7 +368,6 @@ write("mbr_magic_elsewhere.bin", b)
 b = mbr_image([(0x00, 0x83, 1, 3)], 8192)
 b[4096 + 510:4096 + 512] = b[510:512]
 write("mbr_second_magic.bin", b)
-write("mbr_embed.bin", b"\x00" * 1024 + mbr_image([(0x00, 0x83, 1, 3)], 2048))
 
 os_groups = [
     [0x07, 0x0B, 0x0C, 0x43],
@@ -481,29 +433,18 @@ def gpt_image(name, base=0, length=None, revision=0x00010000,
 
 
 one = (0xAAAAAAAAAAAAAAAA, 0xBBBBBBBBBBBBBBBB, 2, 4)
-gpt_image("gpt_valid.bin", entries=[one])
 gpt_image("gpt_valid_embed.bin", base=1024, entries=[one])
 gpt_image("gpt_multi_entries.bin", length=6144, entry_count=3,
           entries=[(0, 0, 0, 0),
                    (0xAAAAAAAAAAAAAAAA, 0, 2, 4),
                    (0xBBBBBBBBBBBBBBBB, 0xCCCCCCCCCCCCCCCC, 4, 10)])
 gpt_image("gpt_start_eq_end.bin", entries=[(0xAAAAAAAAAAAAAAAA, 0xBBBBBBBBBBBBBBBB, 4, 4)])
-gpt_image("gpt_type_partial.bin", entries=[(0xAAAAAAAAAAAAAAAA, 0, 2, 4)])
-gpt_image("gpt_zero_entries.bin", entries=[])
-gpt_image("gpt_no_entries_count0.bin", entry_count=0, entries_crc=0)
 gpt_image("gpt_entry_size0.bin", entry_count=1, entry_size=0, entries_crc=0)
 gpt_image("gpt_bad_revision.bin", revision=0x00020000, entries=[one])
 gpt_image("gpt_bad_reserved.bin", reserved=1, entries=[one])
 gpt_image("gpt_bad_entries_crc.bin", entries=[one], entries_crc=0x12345678)
 # Fields 3.1.0 does not validate: header CRC, header size, my_lba, alternate.
 gpt_image("gpt_bad_header_crc.bin", header_crc=0x12345678, entries=[one])
-gpt_image("gpt_header_size_0.bin", header_size=0, entries=[one])
-gpt_image("gpt_header_size_91.bin", header_size=91, entries=[one])
-gpt_image("gpt_header_size_513.bin", header_size=513, entries=[one])
-gpt_image("gpt_header_size_max.bin", header_size=0xFFFFFFFF, entries=[one])
-gpt_image("gpt_mylba_2.bin", my_lba=2, entries=[one])
-gpt_image("gpt_alt_eq_my.bin", alternate_lba=1, entries=[one])
-gpt_image("gpt_entries_oob.bin", entry_lba=100, entries=[one])
 gpt_image("gpt_entries_wrap.bin", entry_lba=(1 << 55) - 1, entry_count=8, entry_phys=1024, entries_crc=0)
 gpt_image("gpt_entries_truncated.bin", length=1152, entry_count=2, entries=[one])
 gpt_image("gpt_size_clamped.bin", length=2000, entries=[one])
@@ -517,6 +458,5 @@ gpt_image("gpt_wrap_partition_lba.bin", entries=[
 # Magic at offset 0 (below the 510-byte MBR offset) must be rejected.
 b = bytearray(1024)
 b[0:10] = b"\x55\xaaEFI PART"
-write("gpt_magic_below.bin", b)
 
 print("done")

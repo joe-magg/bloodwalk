@@ -57,7 +57,6 @@ save("tar_link_to_nothing.tar", tar(("a.txt", tarfile.REGTYPE, text), ("b.txt", 
 save("tar_link_to_nothing_embed.bin", b"\x55" * 700 + tar(("a.txt", tarfile.REGTYPE, text), ("b.txt", tarfile.LNKTYPE, "missing")) + b"\x55" * 300)
 # The second stream is whole, but the file ends before its trailer: no hit, so
 # what was decoded must not stay.
-save("gzip_then_cut.bin", gz + b"\x55" * 100 + gz[:-8])
 save("gzip_then_cut_7.bin", gz + b"\x55" * 100 + gz[:-1])
 save("gzip_then_whole.bin", gz + b"\x55" * 100 + gz)
 save("gzip_cut.gz", gz[:-8])

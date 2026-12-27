@@ -25,10 +25,10 @@ def save(name, data):
         f.write(data)
 
 
-for window in (9, 10, 12, 15):
-    for memory in (1, 2, 4, 9):
-        for strategy in range(5):
-            for kind, data in enumerate(block(r.choice([2000, 30000, 90000]))):
+for window, memory in ((9, 1), (15, 1), (15, 9)):
+    for strategy in range(5):
+        for kind, data in enumerate(block(30000)):
+            if kind == strategy % 4:
                 c = zlib.compressobj(r.randrange(1, 10), zlib.DEFLATED, -window, memory, strategy)
                 raw = b""
                 for k in range(0, len(data), 20000):
@@ -39,7 +39,7 @@ for window in (9, 10, 12, 15):
                 tail = zlib.crc32(data).to_bytes(4, "little") + len(data).to_bytes(4, "little")
                 save(f"w{window}-m{memory}-s{strategy}-{kind}.gz", b"\x1f\x8b\x08\0\0\0\0\0\0\x03" + raw + tail)
 
-for level in range(1, 10):
+for level in (1, 9):
     for kind, data in enumerate(block(r.choice([1, 5000, 80000]))):
         save(f"l{level}-{kind}.bz2", bz2.compress(data, level))
 

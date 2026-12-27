@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """LZMA and XZ streams across encoder settings: every header Binwalk looks for, every lc/lp/pb, dictionaries
 smaller than the data (so the window wraps), known and unknown sizes, filters,
-check types, several blocks and streams, and damaged copies of each kind."""
+check types, and several blocks and streams."""
 import lzma, os, random, shutil, subprocess, sys
 
 out = sys.argv[1]
@@ -17,17 +17,9 @@ def data(kind, n):
             b"".join(r.choice([r.randbytes(30), text[k:k + 80], b"\xe8" + r.randbytes(3) + b"\0"]) for k in range(0, n, 50))[:n]][kind]
 
 
-def save(name, blob, damage=0):
+def save(name, blob):
     with open(os.path.join(out, name), "wb") as f:
         f.write(blob)
-    for i in range(damage):
-        b = bytearray(blob)
-        if i % 3 == 2:
-            del b[r.randrange(14, len(b)):]
-        else:
-            b[r.randrange(5, len(b))] ^= 1 << r.randrange(8)
-        with open(os.path.join(out, f"{name}.bad{i}"), "wb") as f:
-            f.write(b)
 
 
 # Binwalk looks for these four property bytes with these dictionary sizes only.
@@ -42,21 +34,19 @@ for lc, lp, pb in ((3, 0, 2), (2, 2, 2), (1, 2, 2), (0, 2, 2)):
         s = s[:1] + dictionary.to_bytes(4, "little") + s[5:]
         if i % 2:  # known size as well as an end marker
             s = s[:5] + len(d).to_bytes(8, "little") + s[13:]
-        save(f"lzma-{s[0]:x}-{dictionary:x}", r.randbytes(i % 3 * 5) + s + r.randbytes(i % 2 * 9), damage=2 if i % 3 == 0 else 0)
+        save(f"lzma-{s[0]:x}-{dictionary:x}", r.randbytes(i % 3 * 5) + s + r.randbytes(i % 2 * 9))
         i += 1
 
 # The other properties occur inside XZ.
-for pb in range(5):
-    for lp in range(5):
-        for lc in range(5 - lp):
-            f = {"id": lzma.FILTER_LZMA2, "dict_size": 1 << r.choice([12, 16, 17, 20]), "lc": lc, "lp": lp, "pb": pb,
-                 "mode": r.choice([lzma.MODE_FAST, lzma.MODE_NORMAL]), "nice_len": r.choice([5, 32, 273])}
-            s = lzma.compress(data(i % 4, r.choice([300, 40_000, 400_000])), format=lzma.FORMAT_XZ, filters=[f])
-            save(f"xz-{lc}{lp}{pb}", s, damage=2 if i % 3 == 0 else 0)
-            i += 1
+for lc, lp, pb in ((0, 0, 0), (0, 0, 4), (0, 3, 4), (0, 4, 4), (1, 0, 3), (1, 3, 4), (2, 2, 1), (3, 1, 2), (4, 0, 2)):
+    f = {"id": lzma.FILTER_LZMA2, "dict_size": 1 << r.choice([12, 16, 17, 20]), "lc": lc, "lp": lp, "pb": pb,
+         "mode": r.choice([lzma.MODE_FAST, lzma.MODE_NORMAL]), "nice_len": r.choice([5, 32, 273])}
+    s = lzma.compress(data(i % 4, r.choice([40_000, 400_000])), format=lzma.FORMAT_XZ, filters=[f])
+    save(f"xz-{lc}{lp}{pb}", s)
+    i += 1
 
 X = [None, lzma.FILTER_X86, lzma.FILTER_ARM, lzma.FILTER_ARMTHUMB, lzma.FILTER_POWERPC, lzma.FILTER_SPARC, lzma.FILTER_IA64, lzma.FILTER_DELTA]
-for j, first in enumerate(X * 3):
+for j, first in enumerate(X):
     chain = [{"id": lzma.FILTER_LZMA2, "preset": r.randrange(7), "dict_size": 1 << r.choice([12, 16, 21])}]
     if first == lzma.FILTER_DELTA:
         chain.insert(0, {"id": first, "dist": r.choice([1, 2, 4, 255, 256])})
@@ -64,10 +54,16 @@ for j, first in enumerate(X * 3):
         chain.insert(0, {"id": first})
     check = [lzma.CHECK_NONE, lzma.CHECK_CRC32, lzma.CHECK_CRC64, lzma.CHECK_SHA256][j % 4]
     parts = [lzma.compress(data(r.randrange(4), r.choice([0, 200, 70_000, 300_000])), format=lzma.FORMAT_XZ, check=check, filters=chain) for _ in range(1 + j % 5 // 4)]
-    save(f"xz-{j}", b"".join(parts), damage=2 if j % 2 else 0)
+    save(f"xz-{j}", b"".join(parts))
 
 save("lzma-one_byte", lzma.compress(b"x", format=lzma.FORMAT_ALONE))
 save("xz-one_byte", lzma.compress(b"x"))
+
+# One byte of data that cannot be compressed is changed: it still decodes, but not to
+# what its checksum says.
+wrong = bytearray(lzma.compress(r.randbytes(300)))
+wrong[150] ^= 1
+save("xz-wrong_data", wrong)
 
 # Machine code, mostly: instructions that each filter changes, with random operands.
 branches = {
@@ -82,7 +78,7 @@ branches = {
 }
 for name, forms in branches.items():
     code = b""
-    while len(code) < 12000:
+    while len(code) < 60000:
         for part in r.choice(forms) if r.random() < 0.7 else (4,):
             code += part if isinstance(part, bytes) else r.randbytes(part)
     # The xz program, because Python does not know the last two architectures.

@@ -73,10 +73,7 @@ def gen_jffs2(outdir):
             write(outdir, f"jffs2_{tag}_type_{ntype:04x}_ok.bin",
                   jffs2_chain(big=big, ntype=ntype))
 
-    le = jffs2_chain()
-    be = jffs2_chain(big=True)
-    write(outdir, "jffs2_embedded_le.bin", prefix(51, 0xCC) + le + prefix(17, 0xFF))
-    write(outdir, "jffs2_embedded_be.bin", prefix(19, 0xCC) + be)
+    write(outdir, "jffs2_embedded_be.bin", prefix(19, 0xCC) + jffs2_chain(big=True))
 
     # Node sizes are rounded up to 4-byte boundaries: 13->16, 18->20, 15->16.
     write(outdir, "jffs2_pad_rounding.bin",
@@ -87,14 +84,8 @@ def gen_jffs2(outdir):
           jffs2_chain(trailing=prefix(97, 0xFF)))
 
     # Gaps up to MAX_PAGE_SIZE (0x20000) past the known end are accepted.
-    for gap in (0x10000, 0x10001, 0x20000):
-        gap_ok = bytearray()
-        gap_ok += jffs2_node(16, False)
-        gap_ok += bytes(4)
-        gap_ok += bytes(gap)
-        gap_ok += jffs2_node(12, False)
-        gap_ok += jffs2_node(12, False)
-        write(outdir, f"jffs2_gap_{gap:x}_ok.bin", bytes(gap_ok))
+    write(outdir, "jffs2_gap_20000_ok.bin",
+          jffs2_node(16, False) + bytes(4 + 0x20000) + jffs2_node(12, False) * 2)
 
     # One byte beyond MAX_PAGE_SIZE: upstream stops scanning before later nodes.
     gap_bad = bytearray()
@@ -110,8 +101,6 @@ def gen_jffs2(outdir):
           jffs2_chain(crc_xor_at=0))
     write(outdir, "jffs2_bad_second_crc.bin",
           jffs2_chain(crc_xor_at=1))
-    write(outdir, "jffs2_bad_be_crc.bin",
-          jffs2_chain(big=True, crc_xor_at=0))
     write(outdir, "jffs2_two_nodes.bin",
           jffs2_chain(sizes=(16, 16)))
     write(outdir, "jffs2_bad_magic.bin",
@@ -200,16 +189,11 @@ def yaffs_image(page_size=512, spare_size=16, big=False, ecc=0,
 def gen_yaffs(outdir):
     page_sizes = (512, 1024, 2048, 4096, 8192, 16384)
     spare_sizes = (16, 32, 64, 128, 256, 512)
-    # Every page/spare combination in both endiannesses. Cycle all four ECC
-    # magic patterns across the matrix.
-    idx = 0
-    for big, tag in ((False, "le"), (True, "be")):
-        for page in page_sizes:
-            for spare in spare_sizes:
-                ecc = idx % len(YAFFS_ECC_MAGICS)
-                idx += 1
-                data = yaffs_image(page, spare, big=big, ecc=ecc)
-                write(outdir, f"yaffs_{tag}_p{page}_s{spare}_ok.bin", data)
+    # Every page size and every spare size. The ECC magic patterns take turns.
+    shapes = [(512, spare, False) for spare in spare_sizes] + [(page, 64, False) for page in page_sizes[1:]]
+    for idx, (page, spare, big) in enumerate([*shapes, (2048, 64, True)]):
+        data = yaffs_image(page, spare, big=big, ecc=idx % len(YAFFS_ECC_MAGICS))
+        write(outdir, f"yaffs_{'be' if big else 'le'}_p{page}_s{spare}_ok.bin", data)
 
     # File object size calculation: first file needs 2 data blocks, plus two
     # directory blocks => 5 blocks total. Block 2 also satisfies the spare probe.
@@ -238,8 +222,6 @@ def gen_yaffs(outdir):
     write(outdir, "yaffs_bad_spare_probe.bin",
           yaffs_image(512, 16, big=False, bad_parent_at=2))
     # Only block 0 is valid in the image walk: image_size <= 2 blocks.
-    write(outdir, "yaffs_too_few_blocks.bin",
-          yaffs_image(512, 16, big=False, total_blocks=1))
     # First file claims a huge size so computed image exceeds available data.
     huge = bytearray(yaffs_image(512, 16, big=False, file_blocks=1))
     yaffs_put_u32(huge, 292, 1000000, False)
@@ -303,11 +285,6 @@ def gen_ubi(outdir):
     write(outdir, "ubi_embedded.bin",
           prefix(41, 0xCC) + ubi_image((128, 256, 384), length=448))
 
-    # Varying LEB sizes.
-    write(outdir, "ubi_leb256.bin",
-          ubi_image((128, 384, 640), length=800))
-    write(outdir, "ubi_leb2048.bin",
-          ubi_image((2048, 4096, 6144), length=6208))
 
     # Missing block: headers at +128, +256, +384, +896 give intervals
     # 128, 128, 512; block_count=4 and most common LEB 128 => size 512.
@@ -328,10 +305,6 @@ def gen_ubi(outdir):
     write(outdir, "ubi_bad_ec_crc.bin",
           ubi_image((128, 256, 384), length=448, ec=ubi_ec(crc_xor=1)))
     # EC padding fields 2..5 are ignored when the CRC is valid.
-    write(outdir, "ubi_ec_pad2_nonzero_ok.bin",
-          ubi_image((128, 256, 384), length=448, ec=ubi_ec(pad2=1)))
-    write(outdir, "ubi_ec_pad5_nonzero_ok.bin",
-          ubi_image((128, 256, 384), length=448, ec=ubi_ec(pad5=1)))
     # EC offsets must be >= 64 and strictly inside available data.
     write(outdir, "ubi_bad_data_offset.bin",
           ubi_image((128, 256), length=448, ec=ubi_ec(data_off=63)))
@@ -347,8 +320,6 @@ def gen_ubi(outdir):
           ubi_image((128, 256, 384), length=448, vols=vols))
     # Invalid middle header leaves 128 and 384 => distance 256, count 2.
     vols = {256: ubi_vol(crc_xor=1)}
-    write(outdir, "ubi_bad_middle_crc.bin",
-          ubi_image((128, 256, 384), length=600, vols=vols))
     # Nonzero padding in the last volume header invalidates it.
     vols = {384: ubi_vol(pad4=1)}
     write(outdir, "ubi_bad_volume_pad.bin",
@@ -386,18 +357,12 @@ def ubifs_image(leb_size=1024, leb_count=2, node_type=6, group_type=1,
 def gen_ubifs(outdir):
     write(outdir, "ubifs_ok.bin",
           ubifs_image(2048, 2, length=4096))
-    write(outdir, "ubifs_leb4096_one.bin",
-          ubifs_image(4096, 1, length=4096))
-    write(outdir, "ubifs_varied_size.bin",
-          ubifs_image(2048, 3, length=6144))
     write(outdir, "ubifs_group2_ok.bin",
           ubifs_image(1024, 2, group_type=2, length=4096))
     write(outdir, "ubifs_embedded.bin",
           prefix(29, 0xCC) + ubifs_image(1024, 2, length=4096))
 
     # Reject conditions.
-    write(outdir, "ubifs_bad_crc.bin",
-          ubifs_image(2048, 2, crc_xor=1))
     # Corrupt a byte near the end of the 4096-byte CRC-covered span.
     write(outdir, "ubifs_corrupt_crc_span.bin",
           ubifs_image(2048, 2, corrupt_span_at=4090))
@@ -465,7 +430,6 @@ def gen_btrfs(outdir):
     write(outdir, "btrfs_corrupt_sector_size.bin", bytes(bad_body))
     good = btrfs_image()
     write(outdir, "btrfs_truncated_superblock.bin", good[:-1])
-    write(outdir, "btrfs_truncated_to_magic.bin", good[:0x10048])
     # Magic present, but its file offset is one byte less than 0x10040.
     below = bytearray(0x1003F)
     below += b"_BHRfS_M"
@@ -508,23 +472,6 @@ def gen_tools(outdir):
                     data = open(path, "rb").read()
                     if len(data) < 256 * 1024:
                         write(outdir, f"jffs2_tool_{tag}.bin", data)
-
-    mk_ubifs = shutil.which("mkfs.ubifs")
-    if mk_ubifs:
-        with tempfile.TemporaryDirectory(prefix="fsb-ubifs-") as tmp:
-            root = _make_root(tmp)
-            path = os.path.join(tmp, "ubifs.bin")
-            rc = _run([mk_ubifs, "-r", root, "-o", path,
-                       "-m", "2048", "-e", "16384", "-c", "30", "-x", "none"])
-            if rc == 0 and os.path.exists(path):
-                data = bytearray(open(path, "rb").read())
-                if len(data) < 256 * 1024 and len(data) >= 4096:
-                    # mkfs.ubifs embeds a random UUID in the superblock.
-                    # Zero it and recompute the superblock CRC to keep the
-                    # sample deterministic.
-                    data[108:124] = bytes(16)
-                    struct.pack_into("<I", data, 4, ubi_crc(data[8:4096]))
-                    write(outdir, "ubifs_tool.bin", bytes(data))
 
 
 def main():

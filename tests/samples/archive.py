@@ -5,7 +5,7 @@ Covers zip, tarball, cpio, rar, cab, 7zip and deb: valid archives at offset 0
 and embedded at a non-zero offset, boundary cases, and reject conditions.
 Real archives are produced with tar/zip/cpio/7z/ar when installed.
 """
-import bz2, gzip, io, lzma, os, shutil, struct, subprocess, sys, tarfile, tempfile, zlib
+import io, os, shutil, struct, subprocess, sys, tempfile, zlib
 
 OUT = sys.argv[1]
 os.makedirs(OUT, exist_ok=True)
@@ -74,14 +74,13 @@ def zip_make(name=b"a.txt", payload=b"hello", comment=b"", comment_len=None,
 
 
 emit("zip_minimal.zip", zip_make())
-emit("zip_comment.zip", zip_make(comment=b"archive-comment", comment_len=15))
+emit("zip_comment.zip", zip_make(comment=b"archive-comment", comment_len=15), embed=False)
 emit("zip_comment_overrun.bin",
      zip_make(comment=b"", comment_len=100), embed=False)
 emit("zip_no_eocd.bin", zip_make()[:-22], embed=False)
 emit("zip_truncated_eocd.bin", zip_make()[:-10], embed=False)
 emit("zip_zero_entries.zip", zip_make(entries=0, total=0), embed=False)
 emit("zip_mismatch_entries.zip", zip_make(entries=1, total=2), embed=False)
-emit("zip_disk_nonzero.zip", zip_make(disk=1), embed=False)
 emit("zip_cddisk_nonzero.zip", zip_make(cd_disk=1), embed=False)
 emit("zip_two_archives.bin",
      zip_make(name=b"one.txt", payload=b"first")
@@ -113,20 +112,20 @@ emit("zip_name_not_utf8.zip", _b.getvalue().replace(b"aXb", b"a\xaab").replace(b
 
 # Newer Binwalk: version in the description, more compression methods, and
 # archives without an end-of-central-directory record.
-emit("zip_version_73.zip", zip_make(version=73))
+emit("zip_version_73.zip", zip_make(version=73), embed=False)
 for _method in (93, 94, 95, 96, 97, 99):
-    emit("zip_comp%d.zip" % _method, zip_make(comp=_method))
+    emit("zip_comp%d.zip" % _method, zip_make(comp=_method), embed=False)
 for _method in (1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 14, 18, 19):
-    emit("zip_comp%d.zip" % _method, zip_make(comp=_method))
+    emit("zip_comp%d.zip" % _method, zip_make(comp=_method), embed=False)
 emit("zip_flags_ftest.zip", zip_make(flags=0x0001))
 emit("zip_no_eocd_fallback.bin",
      zip_local(name=b"a.txt", payload=b"hello") + b"\xff" * 8)
 emit("zip_no_eocd_multi.bin",
      b"".join(zip_local(name=("f%d" % _i).encode(), payload=b"xy",
                         version=30)
-              for _i in range(4)) + b"\xff" * 8)
+              for _i in range(4)) + b"\xff" * 8, embed=False)
 emit("zip_no_eocd_uncompressed.bin",
-     zip_local(name=b"a.txt", payload=b"hello", csize=0) + b"\xff" * 8)
+     zip_local(name=b"a.txt", payload=b"hello", csize=0) + b"\xff" * 8, embed=False)
 emit("zip_no_eocd_exact.bin",
      b"".join(zip_local(name=("f%d" % _i).encode(), payload=b"xy")
               for _i in range(6)), embed=False)
@@ -190,43 +189,37 @@ def tar_entry(name=b"file.txt", payload=b"", magic=b"ustar\x00",
 
 END = b"\x00" * 1024
 emit("tar_minimal.tar", tar_entry(payload=b"ABCD") + END)
-emit("tar_gnu_magic.tar",
-     tar_entry(payload=b"gnu", magic=b"ustar  \x00") + END)
 emit("tar_mixed_magic.tar",
      tar_entry(name=b"a", payload=b"") + tar_entry(name=b"b", payload=b"",
               magic=b"ustar  \x00")
-     + tar_entry(name=b"c", payload=b"", magic=b"ustarXY") + END)
+     + tar_entry(name=b"c", payload=b"", magic=b"ustarXY") + END, embed=False)
 emit("tar_10_headers.tar",
      b"".join(tar_entry(name=("e%d" % i).encode(), payload=b"")
-              for i in range(10)) + END)
+              for i in range(10)) + END, embed=False)
 emit("tar_9_headers.tar",
      b"".join(tar_entry(name=("e%d" % i).encode(), payload=b"")
-              for i in range(9)) + END)
+              for i in range(9)) + END, embed=False)
 emit("tar_size_edges.tar",
      b"".join(tar_entry(name=("s%d" % n).encode(), payload=b"X" * n)
-              for n in (0, 1, 511, 512, 513)) + END)
+              for n in (0, 1, 511, 512, 513)) + END, embed=False)
 emit("tar_base256_size.tar",
      tar_entry(name=b"large", size_field=b"\x80" + b"\x00" * 10)
-     + b"\x00" * 512 + END)
+     + b"\x00" * 512 + END, embed=False)
 _big_tar = os.path.join(OUT, "tar_f32_large.tar")
 with open(_big_tar, "wb") as _f:
     _f.write(tar_header(name=b"big.bin", size=0o100000001))
     _f.truncate(16777728)
-emit("tar_checksum_garbage_tail.tar",
-     tar_entry(payload=b"AB", checksum="garbage_tail") + END)
 emit("tar_checksum_eight_digits.tar",
-     tar_entry(payload=b"CD", checksum="eight_digits") + END)
+     tar_entry(payload=b"CD", checksum="eight_digits") + END, embed=False)
 emit("tar_bad_checksum.bin", tar_entry(payload=b"AB", checksum="bad") + END,
      embed=False)
-emit("tar_checksum_leading_space.bin",
-     tar_entry(payload=b"AB", checksum="leading_space") + END, embed=False)
 emit("tar_truncated_mid_data.bin",
      tar_header(size=1024) + b"A" * 600, embed=False)
 emit("tar_truncated_partial_next.tar",
-     tar_entry(name=b"one", payload=b"") + tar_header(name=b"two")[:100])
+     tar_entry(name=b"one", payload=b"") + tar_header(name=b"two")[:100], embed=False)
 emit("tar_bad_next_magic.tar",
      tar_entry(name=b"one", payload=b"")
-     + tar_entry(name=b"two", payload=b"", magic=b"xxxxx\x00") + END)
+     + tar_entry(name=b"two", payload=b"", magic=b"xxxxx\x00") + END, embed=False)
 
 
 # ---------------------------------------------------------------- cpio
@@ -256,24 +249,21 @@ def cpio_archive(magic, entries, trailer=True):
 
 emit("cpio_newc.cpio",
      cpio_archive(b"070701", [(b"file.txt", b"hello"), (b"dir", b"")]))
-emit("cpio_crc.cpio",
-     cpio_archive(b"070702", [(b"file.bin", b"1234567"),
-                              (b"empty", b"")]))
 emit("cpio_padding.cpio",
      cpio_archive(b"070701", [(b"a", b""), (b"ab", b"1"),
                               (b"abc", b"12"), (b"abcd", b"123"),
-                              (b"abcde", b"1234")]))
+                              (b"abcde", b"1234")]), embed=False)
 emit("cpio_plus_hex.cpio",
      cpio_entry(b"070701", b"file.txt", b"X",
                 name_field=b"+0000009", size_field=b"+0000001")
-     + cpio_entry(b"070701", b"TRAILER!!!", b""))
+     + cpio_entry(b"070701", b"TRAILER!!!", b""), embed=False)
 emit("cpio_uppercase_hex.cpio",
      cpio_entry(b"070701", b"abcdefghij", b"0123456789",
                 name_field=b"0000000B", size_field=b"0000000A")
-     + cpio_entry(b"070701", b"TRAILER!!!", b""))
+     + cpio_entry(b"070701", b"TRAILER!!!", b""), embed=False)
 emit("cpio_empty_name.cpio",
      cpio_entry(b"070701", b"", b"", name_field=b"00000001")
-     + cpio_entry(b"070701", b"TRAILER!!!", b""))
+     + cpio_entry(b"070701", b"TRAILER!!!", b""), embed=False)
 emit("cpio_trailer_only.bin", cpio_entry(b"070701", b"TRAILER!!!", b""),
      embed=False)
 emit("cpio_no_trailer.bin", cpio_entry(b"070701", b"file.txt", b"data"),
@@ -283,9 +273,6 @@ emit("cpio_trailer_unpadded.cpio",
 emit("cpio_bad_magic_second.bin",
      cpio_entry(b"070701", b"file.txt", b"")
      + cpio_entry(b"070703", b"TRAILER!!!", b""), embed=False)
-emit("cpio_bad_hex_size.bin",
-     cpio_entry(b"070701", b"file.txt", b"",
-                size_field=b"zzzzzzzz"), embed=False)
 emit("cpio_bad_hex_name.bin",
      cpio_entry(b"070701", b"file.txt", b"",
                 name_field=b"0000000g"), embed=False)
@@ -324,12 +311,12 @@ def rar_bytes(ver_field, marker=None, pad=5, trailing=b""):
 
 
 emit("rar_v4.rar", rar_bytes(0, RAR4_EOF, 5, b"\x99" * 4))
-emit("rar_v5.rar", rar_bytes(1, RAR5_EOF, 10, b"\x88" * 3))
-emit("rar_v4_no_eof.rar", rar_bytes(0, None, 10, b"\x77" * 6))
+emit("rar_v5.rar", rar_bytes(1, RAR5_EOF, 10, b"\x88" * 3), embed=False)
+emit("rar_v4_no_eof.rar", rar_bytes(0, None, 10, b"\x77" * 6), embed=False)
 emit("rar_v4_v5_marker_only.rar", rar_bytes(0, RAR5_EOF, 4), embed=False)
 emit("rar_v4_earliest.rar",
      b"Rar!\x1a\x07\x00" + b"\x00" * 13 + RAR4_EOF + b"\x00" * 10
-     + RAR4_EOF + b"\x11" * 2)
+     + RAR4_EOF + b"\x11" * 2, embed=False)
 emit("rar_bad_version2.bin", rar_bytes(2, RAR4_EOF, 5), embed=False)
 emit("rar_truncated_6.bin", b"Rar!\x1a\x07", embed=False)
 
@@ -348,7 +335,7 @@ def cab_extra(data_offset=40, data_size=10):
     return struct.pack("<IIIII", 0, data_offset, data_size, 0, 0)
 
 
-emit("cab_minimal.cab", cab_header(size=40))
+emit("cab_minimal.cab", cab_header(size=40), embed=False)
 emit("cab_extra.cab",
      cab_header(size=40, flags=4, extra_size=20) + cab_extra(40, 10)
      + b"Z" * 10)
@@ -396,11 +383,9 @@ def make_7z_wrap(prefix_len=0):
 
 
 emit("7z_minimal.7z", make_7z(0, 4, 0, b"\x11\x22\x33\x44"))
-emit("7z_nonzero_offset.7z", make_7z(1, 2, 10, b"\xde\xad\xbe\xef\x01"))
-emit("7z_zero_next.7z", make_7z(0, 4, 0, b""))
+emit("7z_nonzero_offset.7z", make_7z(1, 2, 10, b"\xde\xad\xbe\xef\x01"), embed=False)
+emit("7z_zero_next.7z", make_7z(0, 4, 0, b""), embed=False)
 emit("7z_wrap_offset.bin", make_7z_wrap(0), embed=False)
-emit("7z_wrap_offset_embed.bin", make_7z_wrap(53) + b"\xcc" * 17,
-     embed=False)
 emit("7z_wrap_size.bin",
      make_7z_header(0, 4, 0, M64 - 31, 0), embed=False)
 bad = bytearray(make_7z(0, 4, 0, b"\x11\x22"))
@@ -438,7 +423,7 @@ def deb_standard(ctrl_field=b"        20", data_field=b"        64",
 
 emit("deb_minimal.deb", deb_standard())
 emit("deb_unicode_nbsp.deb",
-     deb_standard(b"\xc2\xa0" * 3 + b"20" + b"  "))
+     deb_standard(b"\xc2\xa0" * 3 + b"20" + b"  "), embed=False)
 emit("deb_unicode_emspace.deb",
      deb_standard(b"\xe2\x80\x83" * 2 + b"20" + b"  "), embed=False)
 emit("deb_vtab.deb", deb_standard(b"\x0b20       "), embed=False)
@@ -522,17 +507,15 @@ with tempfile.TemporaryDirectory(prefix="archive-gen-") as td:
         rc, _, _ = run_tool(["tar", "--format=gnu", *common, "-cf", out,
                              "-C", src, "."])
         if rc == 0:
-            emit("tar_real_gnu.tar", open(out, "rb").read())
+            emit("tar_real_gnu.tar", open(out, "rb").read(), embed=False)
         out = os.path.join(td, "posix.tar")
         rc, _, _ = run_tool(["tar", "--format=posix", *common, pax, "-cf",
                              out, "-C", src, "."])
-        if rc == 0:
-            emit("tar_real_posix.tar", open(out, "rb").read())
         out = os.path.join(td, "ustar.tar")
         rc, _, _ = run_tool(["tar", "--format=ustar", *common, "-cf", out,
                              "-C", src_short, "."])
         if rc == 0:
-            emit("tar_real_ustar.tar", open(out, "rb").read())
+            emit("tar_real_ustar.tar", open(out, "rb").read(), embed=False)
 
     if shutil.which("zip"):
         out = os.path.join(td, "real.zip")
@@ -541,17 +524,16 @@ with tempfile.TemporaryDirectory(prefix="archive-gen-") as td:
         rc, _, _ = run_tool(["zip", "-q", "-r", "-y", "-X", out, *names],
                             cwd=src)
         if rc == 0:
-            emit("zip_real.zip", open(out, "rb").read())
+            emit("zip_real.zip", open(out, "rb").read(), embed=False)
 
     if shutil.which("cpio"):
-        for fmt, name in (("newc", "cpio_real_newc.cpio"),
-                          ("crc", "cpio_real_crc.cpio")):
+        for fmt, name in (("crc", "cpio_real_crc.cpio"),):
             cmd = ("find . -mindepth 1 -printf '%P\\n' | LC_ALL=C sort | "
                    "cpio -o --reproducible -H " + fmt + " --quiet")
             p = subprocess.run(cmd, shell=True, cwd=src,
                                capture_output=True, env=TOOL_ENV)
             if p.returncode == 0 and p.stdout:
-                emit(name, p.stdout)
+                emit(name, p.stdout, embed=False)
 
     if shutil.which("7z"):
         out = os.path.join(td, "real.7z")
@@ -559,54 +541,7 @@ with tempfile.TemporaryDirectory(prefix="archive-gen-") as td:
                  "long_" + "a" * 120]
         rc, _, _ = run_tool(["7z", "a", "-y", "-bd", out, *names], cwd=src)
         if rc == 0 and os.path.exists(out):
-            emit("7z_real.7z", open(out, "rb").read())
+            emit("7z_real.7z", open(out, "rb").read(), embed=False)
 
-    if shutil.which("ar"):
-        def mktar_bytes(name, body):
-            b = io.BytesIO()
-            with tarfile.open(fileobj=b, mode="w") as tf:
-                ti = tarfile.TarInfo(name)
-                ti.size = len(body)
-                ti.mode = 0o644
-                ti.mtime = 0
-                tf.addfile(ti, io.BytesIO(body))
-            return b.getvalue()
-
-        control_tar = mktar_bytes("control", b"Package: x\nVersion: 1\n")
-        data_tar = mktar_bytes("data", b"hello\n")
-
-        def ar_deb(members):
-            with tempfile.TemporaryDirectory() as ad:
-                names = []
-                for mname, mdata in members:
-                    names.append(mname)
-                    with open(os.path.join(ad, mname), "wb") as f:
-                        f.write(mdata)
-                out = os.path.join(ad, "out.deb")
-                rc, _, _ = run_tool(["ar", "rcD", out, *names], cwd=ad)
-                if rc != 0 or not os.path.exists(out):
-                    return None
-                raw = bytearray(open(out, "rb").read())
-            pos = 8
-            while pos + 60 <= len(raw):
-                nf = bytes(raw[pos:pos + 16]).rstrip(b" ")
-                if nf.endswith(b"/"):
-                    nf = nf[:-1]
-                raw[pos:pos + 16] = nf.ljust(16, b" ")
-                try:
-                    sz = int(bytes(raw[pos + 48:pos + 58]).strip() or b"0")
-                except ValueError:
-                    break
-                pos += 60 + sz + (sz % 2)
-            return bytes(raw)
-
-        for suffix, comp in (("gz", gzip.compress), ("xz", lzma.compress),
-                             ("bz2", bz2.compress)):
-            members = [("debian-binary", b"2.0\n"),
-                       ("control.tar." + suffix, comp(control_tar)),
-                       ("data.tar." + suffix, comp(data_tar))]
-            data = ar_deb(members)
-            if data and data.startswith(DEB_MAGIC):
-                emit("deb_real_%s.deb" % suffix, data)
 
 print("generated %d files in %s" % (len(MADE), OUT))

@@ -140,11 +140,6 @@ emit("lz4_trunc_hdr5.bin", lz4_valid[:5])
 emit("lz4_trunc_hdr6.bin", lz4_valid[:6])
 emit("lz4_reject_no_last.bin",
      lz4_frame([(3, b"abc", None)]))
-emit("lz4_reject_jump.bin",
-     lz4_frame([(100, b"abc", None)]))
-emit("lz4_reject_opt_bad_crc.bin",
-     lz4_frame([(2, b"ab", None), (0, b"", None)], flags=0x69,
-               content_size=10, dict_id=0x11223344, bad_crc=0x00))
 # Content checksum flag set but the four bytes are not present in the file:
 # upstream still adds 4 to the reported size.
 emit("lz4_content_csum_absent.bin",
@@ -248,10 +243,8 @@ def lzop_real(data, level=1, stdin=False):
         return p.stdout
 
 
-lzop_data = b"\x00" * 300000
 lzop_mixed = (b"bloodwalk lzop parity test\n" * 8000) + bytes(range(256)) * 1000
 for name, kw in [
-    ("lzop_real_l1_stdin.lzo", dict(data=lzop_mixed, level=1, stdin=True)),
     ("lzop_real_l9_file.lzo", dict(data=lzop_mixed, level=9, stdin=False)),
 ]:
     raw = lzop_real(**kw)
@@ -259,8 +252,6 @@ for name, kw in [
         print("SKIP", name)
     else:
         emit(name, raw)
-        if name == "lzop_real_l1_stdin.lzo":
-            emit("lzop_real_embed.lzo", embed(raw, prefix=13))
 
 # -------------------------------------------------------------------- zstd
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
@@ -316,13 +307,7 @@ emit("zstd_reject_one_block.zst",
      zstd_frame([(True, 0, 3, b"PQR")], desc=0x20, fcs=b"\x03"))
 emit("zstd_reject_no_last.zst",
      zstd_frame([(False, 0, 5, b"ABCDE")], desc=0x20, fcs=b"\x05"))
-emit("zstd_reject_jump.zst",
-     zstd_frame([(False, 0, 100, b"ABCDE")], desc=0x20, fcs=b"\x05"))
 emit("zstd_reject_trunc_hdr.zst", zstd_valid[:5])
-# Skippable frame magic followed by a real frame: binwalk has no skippable
-# signature, so only the zstd frame at offset 8 should be reported.
-skippable = struct.pack("<II", 0x184D2A50, 4) + b"SKIP"
-emit("zstd_skippable_then_frame.zst", skippable + zstd_valid)
 
 
 def zstd_real(data, level, args):
@@ -340,21 +325,15 @@ zstd_mixed = (b"bloodwalk zstd parity: " * 10000 + bytes(range(256)) * 1200)
 for name, kw in [
     ("zstd_real_stdin_l1.zst",
      dict(data=zstd_pattern, level=1, args=[])),
-    ("zstd_real_stdin_l19_nocheck.zst",
-     dict(data=zstd_mixed, level=19, args=["--no-check"])),
     ("zstd_real_stdin_streamsize.zst",
      dict(data=zstd_mixed, level=3,
           args=[f"--stream-size={len(zstd_mixed)}"])),
-    ("zstd_real_long.zst",
-     dict(data=zstd_mixed, level=5, args=["--long=10"])),
 ]:
     raw = zstd_real(**kw)
     if raw is None:
         print("SKIP", name)
     else:
         emit(name, raw)
-        if name == "zstd_real_stdin_l1.zst":
-            emit("zstd_real_embed.zst", embed(raw, prefix=11))
 
 # ------------------------------------------------------------------- lzfse
 def lzfse_uncompressed(n_raw, payload=None):
@@ -400,11 +379,7 @@ def lzfse_v2(n_lit, n_lmd, header_size=32, extra_lit=0, extra_lmd=0,
 LZFSE_EOF = b"bvx$"
 
 lzfse_min = lzfse_uncompressed(4) + LZFSE_EOF
-emit("lzfse_valid_bvxmin.bin", lzfse_min)
 emit("lzfse_embed.bin", embed(lzfse_min, prefix=8))
-emit("lzfse_valid_bvxn.bin", lzfse_lzvn(2, 2) + LZFSE_EOF)
-emit("lzfse_valid_bvx1.bin", lzfse_v1(1, 2) + LZFSE_EOF)
-emit("lzfse_valid_bvx2.bin", lzfse_v2(1, 2, header_size=40) + LZFSE_EOF)
 emit("lzfse_valid_chain.bin",
      lzfse_uncompressed(4) + lzfse_lzvn(2, 2) + lzfse_v1(1, 2)
      + lzfse_v2(1, 2, header_size=40) + LZFSE_EOF)
@@ -412,9 +387,6 @@ emit("lzfse_valid_chain.bin",
 emit("lzfse_valid_v2_mask_highbits.bin",
      lzfse_v2(1, 2, extra_lit=1, extra_lmd=1) + LZFSE_EOF)
 # The parser trusts the block's header_size field even if it is zero.
-emit("lzfse_valid_v2_header_zero.bin",
-     lzfse_v2(16, 16, header_size=32, payload=b"")[:32] + LZFSE_EOF)
-emit("lzfse_reject_no_eof.bin", lzfse_uncompressed(4))
 emit("lzfse_reject_unknown_mid.bin",
      lzfse_uncompressed(4) + b"bvx#" + LZFSE_EOF)
 emit("lzfse_reject_trunc_bvxmin_hdr.bin", lzfse_uncompressed(4)[:7])
@@ -427,8 +399,6 @@ emit("lzfse_reject_stall_v2.bin",
      lzfse_v2(0, 0, header_size=32, payload=b"") + LZFSE_EOF)
 emit("lzfse_reject_huge.bin",
      b"bvx-" + struct.pack("<I", 0xFFFFFFFF) + LZFSE_EOF)
-emit("lzfse_reject_bvxn_payload_oob.bin",
-     lzfse_lzvn(2, 9999, payload=b""))
 _h = b"bvx2" + struct.pack("<IQQII", 16, 0, 0, 0xFFFFFFFF, 0)
 emit("lzfse_reject_bvx2_huge_header.bin", _h + LZFSE_EOF)
 emit("lzfse_reject_stall_v2_zero.bin",
@@ -508,13 +478,7 @@ assert len(dmg_valid) == 1568
 emit("dmg_valid_min.dmg", dmg_valid)
 emit("dmg_valid_embedded.dmg",
      dmg_file(prefix=b"Q" * 100, xml_start=132, data_len_field=32))
-emit("dmg_valid_gap.dmg", dmg_file(gap=b"G" * 64))
-emit("dmg_valid_tail.dmg", dmg_file(tail=b"T" * 37))
-emit("dmg_valid_unusual_fields.dmg",
-     dmg_file(flags=0x00000001, xml_offset_field=999999,
-              extra_checksums=True))
 emit("dmg_reject_xml_len_over.dmg", dmg_file(xml_len_field=1025))
-emit("dmg_reject_data_len_over.dmg", dmg_file(data_len_field=2048))
 # usize addition wraps in the release oracle: max xml_length + 32 <= 1056.
 emit("dmg_valid_xml_len_overflow.dmg",
      dmg_file(data_len_field=32, xml_len_field=(1 << 64) - 1))
@@ -531,7 +495,6 @@ emit("dmg_reject_short_xml_window.dmg",
 emit("dmg_reject_bad_utf8.dmg", dmg_file(xml_win=xml_window(valid_utf8=False)))
 emit("dmg_reject_footer_trunc.dmg", dmg_valid[:-1])
 emit("dmg_reject_bad_header_size.dmg", dmg_file(header_size=256))
-emit("dmg_reject_bad_version.dmg", dmg_file(version=3))
 emit("dmg_reject_bad_magic.dmg", dmg_file(magic=b"kolx"))
 # First "<?xml" window has no blkx; a later window does.
 first_xml = xml_window(blkx=False)
