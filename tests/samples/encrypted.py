@@ -556,6 +556,8 @@ def encfw_make(magic, pbf_index, seed, plaintext_magic=ENCIMG_MAGICS[0],
 for i in range(6):
     magic, model = ENCIMG_ENCFW_MAGICS[i % 5]
     put(f"encfw_{model}_k{i}.bin", encfw_make(magic, i, 140 + i))
+# Not a whole number of AES blocks, although the first one is right.
+put("encfw_uneven.bin", encfw_make(ENCIMG_ENCFW_MAGICS[0][0], 0, 140) + bytes(1))
 
 
 def encfw_sign_make(sign, pbf_index, seed):
