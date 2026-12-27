@@ -65,6 +65,12 @@ def assign(formats):
     return out
 
 
+def owners(source):
+    """The formats that only this source affects; none if it is shared by all."""
+    return {f for f, spec in FORMATS.items() if source in spec.get("sources", []) or
+            source in (f"src/signatures/{f}.blood", f"src/extractors/{f}.blood")}
+
+
 def affected():
     """Formats that the changes since main (on main: since HEAD) can affect."""
     def git(*a):
@@ -73,19 +79,18 @@ def affected():
     changed = {f for f in git("diff", "--name-only", base) + git("ls-files", "-o", "--exclude-standard") if f}
     out = set()
     for c in changed:
-        owners = {f for f, spec in FORMATS.items() if c in spec.get("sources", []) or
-                  c in (f"src/signatures/{f}.blood", f"src/extractors/{f}.blood")}
+        formats = owners(c)
         if c.startswith("tests/samples/"):
             g = os.path.basename(c)[:-3]
-            owners = {f for f, spec in FORMATS.items() if any(s.startswith(f"generated/{g}/") for s in spec["samples"])}
+            formats = {f for f, spec in FORMATS.items() if any(s.startswith(f"generated/{g}/") for s in spec["samples"])}
         elif c in ("src/cli.blood", "src/json.blood", "src/entropy.blood", "src/signature_list.blood", "tests/cli_cases.py", "tests/known.txt") or "display" in c or c.endswith("_tests.blood"):
-            owners = {"cli"}
-        elif c.endswith(".md") or c.startswith(("tests/bench", "dependencies/")) or c in ("LICENSE-binwalk", "tests/fetch", "tests/downloads.txt", "tests/t", "tests/harness.py", "tests/cost.py", "tests/formats.toml", "tests/costs.json", ".gitignore", "env.sh", "LICENSE", "Dockerfile", ".dockerignore", "build_docker.sh"):
+            formats = {"cli"}
+        elif c.endswith(".md") or c.startswith(("tests/bench", "tests/mutate", "dependencies/")) or c in ("LICENSE-binwalk", "tests/fetch", "tests/downloads.txt", "tests/t", "tests/harness.py", "tests/cost.py", "tests/formats.toml", "tests/costs.json", ".gitignore", "env.sh", "LICENSE", "Dockerfile", ".dockerignore", "build_docker.sh"):
             continue
-        if not owners:
+        if not formats:
             print(f"{c} is shared: testing everything")
             return set(FORMATS) | {"cli"}
-        out |= owners
+        out |= formats
     if any(c.startswith("src/") for c in changed):
         out.add("firmware")  # real images, where a parser may now accept too much
     return out

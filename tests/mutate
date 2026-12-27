@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Mutation testing: put one small bug at a time into the code, and see whether tests/t notices.
+
+    tests/mutate sevenz             20 bugs in the code of this format
+    tests/mutate                    in the lines of src/ that changed since main
+    tests/mutate sevenz --list      only show them
+
+A bug (a "mutant") that a test notices is killed. One that survives is either a gap in the
+tests, or changes nothing that matters: look at it and decide. The same code and --seed give
+the same bugs.
+
+Everything happens in a copy, inside a sandbox (bwrap, from the package bubblewrap) that can
+write nowhere else, because a bug can be in the code that decides where files go.
+"""
+import argparse, collections, concurrent.futures as cf, importlib.machinery, importlib.util, os, queue, random, re, shutil, signal, subprocess, sys, tempfile
+
+sys.dont_write_bytecode = True
+import limits
+
+if __name__ == "__main__":
+    limits.confine()
+import harness as H
+
+loader = importlib.machinery.SourceFileLoader("t", os.path.join(H.HERE, "t"))
+t = importlib.util.module_from_spec(importlib.util.spec_from_loader("t", loader))
+loader.exec_module(t)
+
+SWAPS = [(" < ", " <= "), (" <= ", " < "), (" > ", " >= "), (" >= ", " > "), (" == ", " != "), (" != ", " == "),
+         (" && ", " || "), (" || ", " && "), (" + ", " - "), (" - ", " + "), (" << ", " >> "), (" >> ", " << "),
+         ("true", "false"), ("false", "true"), (".Little", ".Big"), (".Big", ".Little")]
+NUMBER = re.compile(r"(?<![\w.])(0x[0-9a-fA-F]+|\d+)(?![\w.])")
+# An early return, or a call that is a statement of its own.
+REMOVABLE = re.compile(r"\s*(if .*\{ return .*\}|[\w.]+\(.*\))\s*$")
+TIMEOUT = 300
+
+Mutant = collections.namedtuple("Mutant", "file line old new what")
+
+
+def mutants(file, only=None):
+    """Every bug this can make in a file, or in these lines of it."""
+    with open(os.path.join(t.ROOT, file)) as f:
+        lines = f.read().split("\n")
+    for i, line in enumerate(lines, 1):
+        # Neither text nor comments, but in the same places.
+        code = re.sub(r'"(\\.|[^"\\])*"', lambda m: "~" * len(m[0]), line)
+        code = code.split("//")[0]
+        if only is not None and i not in only or not code.strip() or code.lstrip().startswith(("@", "namespace ")):
+            continue
+        for old, new in SWAPS:
+            pattern = re.escape(old) if not old.isalpha() else rf"\b{old}\b"
+            for m in re.finditer(pattern, code):
+                yield Mutant(file, i, line, line[:m.start()] + new + line[m.end():], f"{old.strip()} -> {new.strip()}")
+        for m in NUMBER.finditer(code):
+            new = str(int(m[0], 0) + 1)
+            yield Mutant(file, i, line, line[:m.start()] + new + line[m.end():], f"{m[0]} -> {new}")
+        if REMOVABLE.match(code):
+            yield Mutant(file, i, line, "", "line removed")
+
+
+def changed_lines():
+    """file -> numbers of the lines that differ from where this branch left main."""
+    def git(*a):
+        return subprocess.run(["git", *a], cwd=t.ROOT, capture_output=True, text=True, check=True).stdout
+    out, file = collections.defaultdict(set), None
+    for l in git("diff", "-U0", git("merge-base", "HEAD", "main").strip(), "--", "src").split("\n"):
+        if l.startswith("+++ "):
+            file = l[6:]
+        elif m := re.match(r"@@ .*\+(\d+)(?:,(\d+))? @@", l):
+            out[file] |= set(range(int(m[1]), int(m[1]) + int(m[2] or 1)))
+    return {f: lines for f, lines in out.items() if lines and f.endswith(".blood")}
+
+
+def choose(found, n, seed):
+    """n of them at random, with a second one in a line only when every line has one."""
+    found = list(found)
+    random.Random(seed).shuffle(found)
+    seen = collections.Counter()
+    ranked = []
+    for m in found:
+        ranked.append((seen[m.file, m.line], m))
+        seen[m.file, m.line] += 1
+    return [m for _, m in sorted(ranked, key=lambda x: x[0])][:n]
+
+
+class Copy:
+    """A copy of the project with its own compiler cache."""
+
+    def __init__(self, parent):
+        self.root = os.path.join(tempfile.mkdtemp(dir=parent), "bloodwalk")
+        self.db = self.root + "-db"
+        listed = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=t.ROOT, capture_output=True, check=True).stdout
+        for name in filter(None, os.fsdecode(listed).split("\0")):
+            if os.path.isfile(os.path.join(t.ROOT, name)):
+                os.makedirs(os.path.dirname(os.path.join(self.root, name)), exist_ok=True)
+                shutil.copy2(os.path.join(t.ROOT, name), os.path.join(self.root, name))
+        self.binary = os.path.join(self.root, "bloodwalk-test")
+        self.original = self.build()
+
+    def run(self, *argv):
+        """(exit code, output), or None after TIMEOUT seconds."""
+        writable = [os.path.dirname(self.root), os.path.expanduser("~/.cache/bloodwalk-tests"), os.path.dirname(os.path.abspath(H.RESULTS))]
+        box = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--unshare-net", "--unshare-pid", "--die-with-parent"]
+        for path in writable:
+            box += ["--bind", path, path]
+        p = subprocess.Popen([*box, "--chdir", self.root, "--", *argv], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             env={**os.environ, "BLOOD_DB": self.db, "BW_CONFINED": "1", "TMPDIR": tempfile.gettempdir()}, start_new_session=True)
+        try:
+            return (p.communicate(timeout=TIMEOUT)[0], p.returncode)[::-1]
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)  # and with bwrap, all it started
+            p.communicate()
+            return None
+
+    def build(self):
+        """What identifies the program; None if it does not compile."""
+        if os.path.exists(self.binary):
+            os.remove(self.binary)
+        self.run(t.BLOOD, "build", "--release", "bloodwalk.main", "-o", self.binary)
+        return H.digest(self.binary) if os.path.exists(self.binary) else None
+
+    def test(self, formats, checks):
+        """("killed", by what), ("survived", ""), or ("error", why)"""
+        got = self.run(sys.executable, "tests/t", *sorted(formats), "--only", checks, "--lines", "0")
+        if got is None:
+            return "killed", "took too long"
+        last = (got[1].strip().split("\n") or [""])[-1]
+        if last.startswith("passed: "):
+            return "survived", ""
+        if not last.startswith("FAILED: "):
+            return "error", got[1][-600:]
+        return "killed", next((l for l in got[1].split("\n") if l.startswith(("DIFF ", "FAIL "))), "").partition(": ")[2]
+
+    def judge(self, m, formats):
+        path = os.path.join(self.root, m.file)
+        with open(path) as f:
+            source = f.read()
+        lines = source.split("\n")
+        assert lines[m.line - 1] == m.old
+        lines[m.line - 1] = m.new
+        try:
+            with open(path, "w") as f:
+                f.write("\n".join(lines))
+            program = self.build()
+            if program == self.original:
+                # Either it makes no difference, or the compiler linked old code (Blood #2519).
+                shutil.rmtree(self.db, ignore_errors=True)
+                program = self.build()
+            if program is None:
+                return "does not compile", ""
+            if program == self.original:
+                return "same program", ""
+            got = self.test(formats, "scan,extract,tools")
+            return got if got[0] != "survived" else self.test(formats, "unit")
+        finally:
+            with open(path, "w") as f:
+                f.write(source)
+
+
+def show(m):
+    print(f"\n{m.file}:{m.line}\n- {m.old.strip()}" + (f"\n+ {m.new.strip()}" if m.new else ""))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("formats", nargs="*")
+    ap.add_argument("-n", type=int, default=20, help="how many bugs (default: 20)")
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--list", action="store_true", help="show them without testing")
+    ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) // 4), help="how many at once")
+    a = ap.parse_args()
+    if bad := set(a.formats) - set(t.FORMATS):
+        sys.exit(f"unknown: {' '.join(sorted(bad))}\nformats: {' '.join(t.FORMATS)}")
+    if a.formats:
+        sources = subprocess.run(["git", "ls-files", "src"], cwd=t.ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
+        files = {f: None for f in sources if t.owners(f) & set(a.formats)}
+    else:
+        files = changed_lines()
+    chosen = choose((m for f in sorted(files) for m in mutants(f, files[f])), a.n, a.seed)
+    if not chosen:
+        print("nothing to change" if a.formats else "no lines of src/ changed since main; name a format")
+        return
+    if a.list:
+        for m in chosen:
+            show(m)
+        return
+    if not shutil.which("bwrap"):
+        sys.exit("needs bwrap, from the package bubblewrap")
+
+    count, survivors = collections.Counter(), []
+    parent = os.path.expanduser("~/.cache/bloodwalk-tests")
+    os.makedirs(parent, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="mutate-", dir=parent, ignore_cleanup_errors=True) as tmp:
+        jobs = min(a.j, len(chosen))
+        with cf.ThreadPoolExecutor(jobs) as ex:
+            copies = queue.Queue()
+            for c in ex.map(lambda _: Copy(tmp), range(jobs)):
+                copies.put(c)
+            # The code of all formats is tested without the firmware images, which take long.
+            tested = lambda m: t.owners(m.file) or set(t.FORMATS) - {"firmware"}
+            formats = set().union(*map(tested, chosen))
+            c = copies.get()
+            state, why = c.test(formats, "unit,scan,extract,tools") if c.original else ("error", "it does not compile")
+            copies.put(c)
+            if state != "survived":
+                sys.exit(f"the tests must pass without a bug first: {state} {why}")
+
+            def judge(m):
+                c = copies.get()
+                try:
+                    return c.judge(m, tested(m))
+                finally:
+                    copies.put(c)
+            for m, (state, why) in zip(chosen, ex.map(judge, chosen)):
+                count[state] += 1
+                if state == "survived":
+                    survivors.append(m)
+                print(f"{state:9} {m.file}:{m.line}  {m.what}" + (f"  ({why})" if why else ""), flush=True)
+    if survivors:
+        print("\nThese survived. Should a test have noticed?")
+    for m in survivors:
+        show(m)
+    print("\n" + ", ".join(f"{n} {s}" for s, n in count.most_common()) + f" (seed {a.seed})")
+    if count["error"]:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
