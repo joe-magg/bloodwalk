@@ -2,14 +2,9 @@
 namespace bloodwalk
 
 /// Write to standard output; false if that fails (full disk, closed pipe), in
-/// which case the caller gives up with `no_output`, as upstream does.
+/// which case the caller gives up, as Binwalk does.
 pub fn emit(text: str) -> bool needs { std.sys.Stdio } {
     try { std.sys.Stdio.write_out(std.bytes.of_str(text))?; true } catch { std.sys.IoError { .. } => false }
-}
-
-priv fn no_output(code: u8) -> u8 needs { std.sys.Stdio } {
-    eemit("error: failed to write to standard output\n")
-    code
 }
 
 pub fn eemit(text: str) needs { std.sys.Stdio } {

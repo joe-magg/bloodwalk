@@ -11,9 +11,9 @@ test "-eM extracts what is in the extracted files, but not a file that is one im
         let dir = temporary.path()
         // An SVG image, compressed with gzip twice.
         std.sys.Fs.write("${dir}/x", std.text.from_hex("1f8b08000000000002ff93efe6600001a6ff9b35f5bcc3579c387b527b5be8290d4dcd0d97aeebebeb5fd736bf765adfebbab99181c105f655019b3633069631fc7c9990a5c7c0c0000054ad34163e000000")?)?
-        let args: Vec<str> = ["-eM", "-d", "${dir}/out", "-l", "${dir}/log", "${dir}/x"]
+        let args = ["-eM", "-d", "${dir}/out", "-l", "${dir}/log", "${dir}/x"]
         // The results of a second run replace those of the first.
-        for _ in 0..2 { assert run(parse_args(args.clone()).value()?) == 0 }
+        for _ in 0..2 { run(parse_args(args)?)? }
         let image = "${dir}/out/x.extracted/0/decompressed.bin.extracted/0/decompressed.bin"
         assert std.sys.Fs.read_text(image)? == "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"
         assert !std.sys.Fs.exists("${image}.extracted")?
