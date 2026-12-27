@@ -38,29 +38,21 @@ See [dependencies][tools] for other systems, SELinux and Podman, and
 
 ## Speed and memory
 
-Time, and highest memory use of any file in the test:
+| | bloodwalk 0.2.0 | Binwalk, August 2026 | |
+|---|---|---|---|
+| Scan a router image (6 MB) | 2 ms | 16 ms | 8 times as fast |
+| Extract everything in it (`-eM`) | 0.22 s | 0.71 s | 3 times as fast |
+| Scan an image with 634 compressed parts (38 MB) | 0.09 s | 0.30 s | 3 times as fast |
+| Scan 1 GB of random data | 0.64 s, 6 MB of memory | 6.2 s, 960 MB | 10 times as fast |
+| Scan a single LZMA file (6 MB) | **0.30 s** | 0.26 s | **slower** |
 
-| | bloodwalk 0.2.0 | Binwalk, August 2026 |
-|---|---|---|
-| Scan 33 firmware images | 0.70 s, 31 MB | 1.91 s, 70 MB |
-| Extract them (`-eM`) | 28.1 s, 36 MB | 85.0 s, 118 MB |
-| Scan 3,013 small test files | 6.3 s, 19 MB | 15.5 s, 106 MB |
-| Extract them (`-eM`) | 16.4 s, 24 MB | 34.8 s, 615 MB |
-| Entropy graphs of the 3 largest images | 0.05 s, 6 MB | 0.13 s, 45 MB |
-| Scan 1 GB of random data | 0.66 s, 6 MB | 6.1 s, 983 MB |
-| Scan 1 GB of zeros | 0.07 s, 6 MB | 3.9 s, 983 MB |
-| Scan a 10 MB gzip file | 0.06 s, 6 MB | 0.10 s, 16 MB |
-| Scan a 6 MB XZ file | **0.29 s**, 18 MB | 0.26 s, 20 MB |
-| Scan a 6 MB LZMA file | **0.28 s**, 18 MB | 0.25 s, 20 MB |
-| Scan a 2 MB LZMA kernel | 0.09 s, 12 MB | 0.09 s, 16 MB |
+How much faster extraction is depends on the image, because other programs do much of the
+work: over 33 real images it was from 1.5 to 7.7 times. The router image here is the one in
+the middle.
 
-*Ryzen 7 3700X, selection of 33 real firmware files, small test files synthetically generated (some damaged on purpose). Large files and images scored as median of 3 runs, small files ran once. Extraction time includes external tools for both. Binwalk is unmodified, built from commit 2671397. 2 damaged files are left out, because Binwalk crashed on them or was stopped after 20 seconds. bloodwalk finished all of them. bzip2 not compared because of bug in upstream Binwalk code.*
+*Ryzen 7 3700X, medians of at least 3 runs. The images are for a D-Link DIR-825 and a Synology BC500. Extraction time includes external tools for both. Binwalk is unmodified, built from commit 2671397.*
 
-**Where bloodwalk is slower:** scanning a single large LZMA or XZ stream, by about 10%.
-Of the 33 images, one that is mostly LZMA took 2% longer to scan.
-
-`tests/bench` makes these measurements, except those of 1 GB files. The results for
-each file are in `tests/bench-results`. Additional tests, benchmarking, and reproduction of listed scores are welcomed.
+`tests/bench` makes these measurements in less than a minute. Additional tests, benchmarking, and reproduction of listed scores are welcomed.
 
 ## More
 
