@@ -6,7 +6,7 @@ namespace bloodwalk
 pub fn graph_html(blocks: [BlockEntropy]) -> str {
     let xs = ["${b.start},${b.end}" for b in blocks]
     let ys = ["${b.entropy},${b.entropy}" for b in blocks]
-    let data = r#"{"data":[{"type":"scatter","x":["#.clone()
+    let data = r#"{"data":[{"type":"scatter","x":["#
     data.push(std.text.join(xs, ","))
     data.push(r#"],"y":["#)
     data.push(std.text.join(ys, ","))

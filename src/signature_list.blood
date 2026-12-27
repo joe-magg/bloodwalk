@@ -20,17 +20,15 @@ pub fn sorted_signatures() -> Vec<Sig> {
 }
 
 pub fn signature_list_text(width: u64, color: bool) -> str {
-    let delim = text_line(line_delimiter_for(width), ANSI_HEADER, color)
-    let header = "${pad_to_length("Signature Description", COLUMN1_WIDTH)}${pad_to_length("Signature Name", COLUMN2_WIDTH)}Extraction Utility"
-    let out = "${delim}${text_line(header, ANSI_HEADER, color)}${delim}"
+    let delim = text_line(repeat_text("-", width), ANSI_HEADER, color)
+    let out = "${delim}${text_line(columns("Signature Description", "Signature Name", "Extraction Utility"), ANSI_HEADER, color)}${delim}"
     let sigs = sorted_signatures()
     let extractable = 0u64
     for sig in sigs {
         let s = signature(sig)
         let utility = extractor_utility(s.extractor)
         if utility != "None" { extractable = extractable + 1 }
-        let line = "${pad_to_length(s.description, COLUMN1_WIDTH)}${pad_to_length(sig.name(), COLUMN2_WIDTH)}${utility}"
-        out.push(text_line(line, if s.only_at is .Some(_) { ANSI_YELLOW } else { ANSI_GREEN }, color))
+        out.push(text_line(columns(s.description, sig.name(), utility), if s.only_at is .Some(_) { ANSI_YELLOW } else { ANSI_GREEN }, color))
     }
     out.push("${delim}\nTotal signatures: ${sigs.len()}\nExtractable signatures: ${extractable}\n")
     out

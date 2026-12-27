@@ -1,8 +1,8 @@
 /// Bounds-checked byte reader helpers shared by all signature parsers.
 /// The integer types are those of the Rust `structures::common::parse`. A getter
 /// returns None when out of bounds, and the parser then rejects the candidate.
-/// Always inlined: as parsers are called through `Signature.parse`, the compiler would
-/// otherwise call these, which doubles the cost of parsers that read many small fields.
+/// Always inlined: as a mere hint, code elsewhere decided whether it was followed, and a
+/// parser that reads field after field takes up to three times as many instructions if not.
 namespace bloodwalk
 
 @inline(always)
