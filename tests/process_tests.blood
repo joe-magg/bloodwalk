@@ -10,15 +10,19 @@ test "run_tool reports how a tool ended, and whether it started" {
     }
 }
 
-test "tools get no input, no open files, and our process group" {
+test "tools get no input, none of our open files, and our process group" {
     provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bw-tool")?
         defer std.r#test.TempDir.close_quiet(move td)
         let dir: str = std.r#test.TempDir.path(td)
-        let script: str = "cat > input; ls /proc/$$$$/fd > fds; ps -o pgid= -p $$$$ > mine; ps -o pgid= -p $$PPID > parent"
+        let script: str = "cat > input; readlink /proc/$$$$/fd/* > fds; ps -o pgid= -p $$$$ > mine; ps -o pgid= -p $$PPID > parent"
+        // Others may be open since before we were started, which is not up to us.
+        let ours = std.sys.Fs.open("${dir}/ours", std.sys.OpenHow.Append)?
+        defer std.sys.Fs.close_quiet(move ours)
         assert run_tool(["sh", "-c", script], dir.clone()) is .Some(std.sys.Exit.Code { code: 0 })
         assert std.sys.Fs.read("${dir}/input")?.len() == 0u64
-        assert std.sys.Fs.read_text("${dir}/fds")? == "0\n1\n2\n"
+        let open = std.sys.Fs.read_text("${dir}/fds")?
+        assert open.contains("/dev/null") && !open.contains("${dir}/ours")
         assert std.sys.Fs.read_text("${dir}/mine")? == std.sys.Fs.read_text("${dir}/parent")?
     }
 }
