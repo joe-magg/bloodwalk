@@ -16,7 +16,7 @@ priv struct Jffs2Node {
 /// no final XOR. Matches crc32_v2::crc32(0xFFFFFFFF, d) ^ 0xFFFFFFFF.
 priv fn jffs2_node_crc(data: [u8], off: u64, n: u64) -> u64 {
     if !has_bytes(data, off, n) { return 0 }
-    crc32_update(0, data, off, n).to_u64()
+    (std.hash.crc32_from(0xFFFFFFFF, data[off..off + n]) ^ 0xFFFFFFFF).to_u64()
 }
 
 priv fn jffs2_u32(data: [u8], at: u64, big: bool) -> Option<u64> {

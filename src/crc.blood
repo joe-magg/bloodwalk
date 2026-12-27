@@ -21,11 +21,6 @@ priv fn crc64_table() -> [u64; 2048] {
 
 priv const CRC64_TAB: [u64; 2048] = crc64_table()
 
-/// Feed `data[off .. off + n]` into a raw CRC-32 state (no inversions).
-pub fn crc32_update(crc: u32, data: [u8], off: u64, n: u64) -> u32 {
-    std.hash.crc32_from(crc ^ 0xFFFFFFFF, data[off..off + n]) ^ 0xFFFFFFFF
-}
-
 /// The same, followed by 24 more zero bytes: what a word contributes to the one that is
 /// four words later.
 @overflow(wrap)

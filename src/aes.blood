@@ -7,142 +7,80 @@ struct AesKey {
     rk: Vec<u32>
 }
 
-@overflow(wrap)
+/// The product in the field that AES calculates in.
 priv fn aes_gf_mul(a: u8, b: u8) -> u8 {
-    let p: u32 = 0
-    let aa = a.to_u32()
-    let bb = b.to_u32()
-    for _ in 0..8 {
-        if (bb & 1) != 0 { p = p ^ aa }
-        let hi = aa & 0x80
-        aa = (aa << 1) & 0xFF
-        if hi != 0 { aa = aa ^ 0x1B }
-        bb = bb >> 1
+    let p = 0u8
+    for bit in 0u8..8 {
+        p = (p << 1) ^ (if p >= 0x80 { 0x1B } else { 0 })
+        if ((b << bit) & 0x80) != 0 { p = p ^ a }
     }
-    p.to_u8()
-}
-
-@overflow(wrap)
-priv fn aes_gf_inv(x: u8) -> u8 {
-    if x == 0 { return 0 }
-    let result = 1u8
-    let base = x
-    let exp = 254u32
-    for _ in 0..8 {
-        if (exp & 1) != 0 { result = aes_gf_mul(result, base) }
-        base = aes_gf_mul(base, base)
-        exp = exp >> 1
-    }
-    result
-}
-
-@overflow(wrap)
-priv fn aes_sbox_value(x: u8) -> u8 {
-    let inv = aes_gf_inv(x).to_u32()
-    let r1 = ((inv << 1) | (inv >> 7)) & 0xFF
-    let r2 = ((inv << 2) | (inv >> 6)) & 0xFF
-    let r3 = ((inv << 3) | (inv >> 5)) & 0xFF
-    let r4 = ((inv << 4) | (inv >> 4)) & 0xFF
-    (inv ^ r1 ^ r2 ^ r3 ^ r4 ^ 0x63).to_u8()
+    p
 }
 
 priv fn aes_sbox_table() -> [u8; 256] {
     let t = [0u8; 256]
-    for i in 0..256 { t[i] = aes_sbox_value(i.to_u8()) }
+    for i in 0..256 {
+        // The inverse is the 254th power: 2 + 4 + .. + 128.
+        let (inverse, power) = (1u8, i.to_u8())
+        for _ in 0..7 {
+            power = aes_gf_mul(power, power)
+            inverse = aes_gf_mul(inverse, power)
+        }
+        t[i] = 0x63 ^ inverse
+        for by in 1u8..5 { t[i] = t[i] ^ inverse.rotate_left(by) }
+    }
+    t
+}
+
+priv fn aes_inv_sbox_table() -> [u8; 256] {
+    let t = [0u8; 256]
+    for i in 0..256 { t[AES_SBOX[i].to_u64()] = i.to_u8() }
     t
 }
 
 priv const AES_SBOX: [u8; 256] = aes_sbox_table()
-
-priv fn aes_inv_sbox_table() -> [u8; 256] {
-    let t = [0u8; 256]
-    for i in 0..256 {
-        let s = AES_SBOX[i]
-        t[s.to_u64()] = i.to_u8()
-    }
-    t
-}
-
 priv const AES_INV_SBOX: [u8; 256] = aes_inv_sbox_table()
 
-priv fn aes_td_table(col: u64) -> [u32; 256] {
-    let coeff: [u8; 4] = match col {
-        0 => [0x0E, 0x09, 0x0D, 0x0B],
-        1 => [0x0B, 0x0E, 0x09, 0x0D],
-        2 => [0x0D, 0x0B, 0x0E, 0x09],
-        _ => [0x09, 0x0D, 0x0B, 0x0E],
-    }
+/// For a byte in the first row, what undoing SubBytes and MixColumns makes of its column.
+/// For the other rows, rotate.
+priv fn aes_td_table() -> [u32; 256] {
     let t = [0u32; 256]
     for x in 0..256 {
-        let s = AES_INV_SBOX[x]
-        let b0 = aes_gf_mul(s, coeff[0]).to_u32()
-        let b1 = aes_gf_mul(s, coeff[1]).to_u32()
-        let b2 = aes_gf_mul(s, coeff[2]).to_u32()
-        let b3 = aes_gf_mul(s, coeff[3]).to_u32()
-        t[x] = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+        for by in [11u8, 13, 9, 14] { t[x] = (t[x] << 8) | aes_gf_mul(AES_INV_SBOX[x], by).to_u32() }
     }
     t
 }
 
-priv const AES_TD0: [u32; 256] = aes_td_table(0)
-priv const AES_TD1: [u32; 256] = aes_td_table(1)
-priv const AES_TD2: [u32; 256] = aes_td_table(2)
-priv const AES_TD3: [u32; 256] = aes_td_table(3)
+priv const AES_TD: [u32; 256] = aes_td_table()
+
+@inline(always)
+priv fn aes_byte(w: u32, row: u32) -> u64 { ((w >> (row * 8)) & 0xFF).to_u64() }
 
 priv fn aes_subword(w: u32) -> u32 {
-    let b0 = AES_SBOX[(w & 0xFF).to_u64()].to_u32()
-    let b1 = AES_SBOX[((w >> 8) & 0xFF).to_u64()].to_u32()
-    let b2 = AES_SBOX[((w >> 16) & 0xFF).to_u64()].to_u32()
-    let b3 = AES_SBOX[((w >> 24) & 0xFF).to_u64()].to_u32()
-    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
-}
-
-priv fn aes_xtime(x: u8) -> u8 {
-    let v = x.to_u32()
-    let shifted = (v << 1) & 0xFF
-    let hi = if (v & 0x80) != 0 { 0x1B } else { 0 }
-    (shifted ^ hi).to_u8()
-}
-
-priv fn aes_inv_mix_word(w: u32) -> u32 {
-    let a0 = (w & 0xFF).to_u8()
-    let a1 = ((w >> 8) & 0xFF).to_u8()
-    let a2 = ((w >> 16) & 0xFF).to_u8()
-    let a3 = ((w >> 24) & 0xFF).to_u8()
-    let b0 = aes_gf_mul(a0, 0x0E).to_u32() ^ aes_gf_mul(a1, 0x0B).to_u32() ^ aes_gf_mul(a2, 0x0D).to_u32() ^ aes_gf_mul(a3, 0x09).to_u32()
-    let b1 = aes_gf_mul(a0, 0x09).to_u32() ^ aes_gf_mul(a1, 0x0E).to_u32() ^ aes_gf_mul(a2, 0x0B).to_u32() ^ aes_gf_mul(a3, 0x0D).to_u32()
-    let b2 = aes_gf_mul(a0, 0x0D).to_u32() ^ aes_gf_mul(a1, 0x09).to_u32() ^ aes_gf_mul(a2, 0x0E).to_u32() ^ aes_gf_mul(a3, 0x0B).to_u32()
-    let b3 = aes_gf_mul(a0, 0x0B).to_u32() ^ aes_gf_mul(a1, 0x0D).to_u32() ^ aes_gf_mul(a2, 0x09).to_u32() ^ aes_gf_mul(a3, 0x0E).to_u32()
-    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+    let out = 0u32
+    for row in 0u32..4 { out = out | (AES_SBOX[aes_byte(w, row)].to_u32() << (row * 8)) }
+    out
 }
 
 /// Expand a 16- or 32-byte AES key into little-endian column words.
 priv fn aes_key(key: [u8]) -> Option<AesKey> {
-    let nk: u64 = if key.len() == 16 { 4 } else if key.len() == 32 { 8 } else { return .None }
+    if key.len() != 16 && key.len() != 32 { return .None }
+    let nk = key.len() / 4
     let rounds = nk + 6
-    let w = Vec.filled<u32>(60, 0)
-    for i in 0..nk { w[i] = std.bytes.load_u32_le(key, i * 4) }
+    let w = [std.bytes.load_u32_le(key, i * 4) for i in 0..nk]
     let rcon = 1u8
-    let total = 4 * (rounds + 1)
-    for i in nk..total {
+    for i in nk..4 * (rounds + 1) {
         let t = w[i - 1]
-        let temp = if i % nk == 0 {
-            let sub = aes_subword(t.rotate_right(8))
-            let with_rc = sub ^ rcon.to_u32()
-            rcon = aes_xtime(rcon)
-            with_rc
-        } else if nk == 8 && i % nk == 4 {
-            aes_subword(t)
-        } else {
-            t
-        }
-        w[i] = w[i - nk] ^ temp
+        if i % nk == 0 {
+            t = aes_subword(t.rotate_right(8)) ^ rcon.to_u32()
+            rcon = aes_gf_mul(rcon, 2)
+        } else if nk == 8 && i % nk == 4 { t = aes_subword(t) }
+        w.push(w[i - nk] ^ t)
     }
-    for r in 1..rounds {
-        for c in 0..4 {
-            let idx = 4 * r + c
-            w[idx] = aes_inv_mix_word(w[idx])
-        }
+    for i in 4..4 * rounds {
+        let s = aes_subword(w[i])
+        w[i] = 0
+        for row in 0u32..4 { w[i] = w[i] ^ AES_TD[aes_byte(s, row)].rotate_left(row * 8) }
     }
     .Some(AesKey { rounds, rk: move w })
 }
@@ -150,47 +88,24 @@ priv fn aes_key(key: [u8]) -> Option<AesKey> {
 /// Decrypt one 16-byte block at `data[at..at+16]`.
 priv fn aes_decrypt_block(key: AesKey, data: [u8], at: u64) -> [u8; 16] {
     let w = key.rk.view_of()
-    let rounds = key.rounds
     let s = [0u32; 4]
-    let base = 4 * rounds
-    for c in 0..4 {
-        s[c] = std.bytes.load_u32_le(data, at + 4 * c) ^ w[base + c]
-    }
-    let nxt = [0u32; 4]
-    let r = rounds - 1
+    for c in 0..4 { s[c] = std.bytes.load_u32_le(data, at + 4 * c) ^ w[4 * key.rounds + c] }
+    let r = key.rounds - 1
     while r > 0 {
+        let t = s
         for c in 0..4 {
-            let c1 = (c + 3) & 3
-            let c2 = (c + 2) & 3
-            let c3 = (c + 1) & 3
-            let b0 = (s[c] & 0xFF).to_u64()
-            let b1 = ((s[c1] >> 8) & 0xFF).to_u64()
-            let b2 = ((s[c2] >> 16) & 0xFF).to_u64()
-            let b3 = ((s[c3] >> 24) & 0xFF).to_u64()
-            nxt[c] = AES_TD0[b0] ^ AES_TD1[b1] ^ AES_TD2[b2] ^ AES_TD3[b3] ^ w[4 * r + c]
+            s[c] = w[4 * r + c]
+                ^ AES_TD[aes_byte(t[c], 0)]
+                ^ AES_TD[aes_byte(t[(c + 3) & 3], 1)].rotate_left(8)
+                ^ AES_TD[aes_byte(t[(c + 2) & 3], 2)].rotate_left(16)
+                ^ AES_TD[aes_byte(t[(c + 1) & 3], 3)].rotate_left(24)
         }
-        for c in 0..4 { s[c] = nxt[c] }
         r = r - 1
     }
     let out = [0u8; 16]
-    for c in 0..4 {
-        let c1 = (c + 3) & 3
-        let c2 = (c + 2) & 3
-        let c3 = (c + 1) & 3
-        let b0 = (s[c] & 0xFF).to_u64()
-        let b1 = ((s[c1] >> 8) & 0xFF).to_u64()
-        let b2 = ((s[c2] >> 16) & 0xFF).to_u64()
-        let b3 = ((s[c3] >> 24) & 0xFF).to_u64()
-        let kw = w[c]
-        let v0 = AES_INV_SBOX[b0].to_u32() ^ (kw & 0xFF)
-        let v1 = AES_INV_SBOX[b1].to_u32() ^ ((kw >> 8) & 0xFF)
-        let v2 = AES_INV_SBOX[b2].to_u32() ^ ((kw >> 16) & 0xFF)
-        let v3 = AES_INV_SBOX[b3].to_u32() ^ ((kw >> 24) & 0xFF)
-        let word = v0 | (v1 << 8) | (v2 << 16) | (v3 << 24)
-        out[4 * c] = (word & 0xFF).to_u8()
-        out[4 * c + 1] = ((word >> 8) & 0xFF).to_u8()
-        out[4 * c + 2] = ((word >> 16) & 0xFF).to_u8()
-        out[4 * c + 3] = ((word >> 24) & 0xFF).to_u8()
+    for i in 0..16 {
+        let (c, row) = (i / 4, (i % 4).to_u32())
+        out[i] = AES_INV_SBOX[aes_byte(s[(c + 4 - i % 4) & 3], row)] ^ aes_byte(w[c], row).to_u8()
     }
     out
 }
