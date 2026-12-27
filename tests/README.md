@@ -24,6 +24,11 @@ tests. `tests/t -h` explains the checks. It needs:
 than a minute. Performance regressions are caught by the cost checks of `tests/t`, which count
 instructions.
 
+`tests/mutate zip` tests the tests, by mutation testing: it puts small bugs into the code of a
+format, one at a time, and lists those that `tests/t` does not notice. Without a name it does
+so in the lines that changed since `main`. Not every survivor needs a test, as some bugs change
+nothing that matters. It needs `bwrap` (package `bubblewrap`).
+
 A damaged file can make a program ask for all the memory there is, so `tests/t` limits
 itself and every program it runs. Run anything else on such files as
 `tests/limits.py COMMAND`, for the same limits.
@@ -38,3 +43,4 @@ itself and every program it runs. Run anything else on such files as
 | `cli_cases.py` | command lines, output and logs |
 | `cost.py`, `costs.json` | limits on instructions and memory |
 | `bench` | the benchmark in the README |
+| `mutate` | mutation testing |
