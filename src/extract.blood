@@ -3,8 +3,8 @@ namespace bloodwalk
 
 @derive(Copy)
 pub enum BuiltIn {
-    AndroidSparse, Arcadyan, Autel, Csman, DahuaZip, Dms, Dtb, Encfw, Mh01, Romfs, Stream,
-    VxworksSymtab, Wince
+    AndroidSparse, Arcadyan, Autel, Csman, DahuaZip, Dms, Dtb, Encfw, Mh01, Romfs, VxworksSymtab,
+    Wince
 }
 
 /// `size` is 0 if nothing was recognised.
@@ -30,49 +30,35 @@ pub fn extract_built_in(extractor: BuiltIn, input: std.ReadMap, hit: Hit, outdir
         .Encfw => ext_encfw(input, off, outdir),
         .Mh01 => ext_mh01(input, hit, outdir),
         .Romfs => ext_romfs(input, off, outdir),
-        .Stream => ext_stream(hit.sig, input, off, outdir),
         .VxworksSymtab => ext_vxworks_symtab(input, off, outdir),
         .Wince => ext_wince(input, off, outdir),
     }
 }
 
-/// `parse_sig` for a scan whose hits will be extracted to `outdir`. Parsers of
-/// compressed streams decode all of the data just to validate it. Here that
-/// output is kept, which saves extraction from decoding everything again.
-/// Returns the hit, and the extraction if it is already done. Nothing is left
-/// in `outdir` otherwise.
-pub fn parse_extracting(sig: Sig, input: std.ReadMap, off: u64, outdir: str) -> (Option<Found>, Option<ExtrResult>) needs { std.sys.Fs } {
-    let data = input.view_of()
-    let r = match sig {
-        .Gzip | .Zlib | .GpgSigned | .Bzip2 | .Xz => ext_stream(sig, input, off, outdir),
-        .Lzma if sig_lzma_header_ok(data, off) => ext_stream(sig, input, off, outdir),
-        _ => return (parse_sig(sig, input, off), .None),
-    }
-    settle_extraction(sig, input, off, outdir, r)
-}
+/// What a stream decodes to is saved as this one file.
+pub const STREAM_FILE: str = "decompressed.bin"
 
-/// What `parse_extracting` returns if `r` came of extracting.
-pub fn settle_extraction(sig: Sig, input: std.ReadMap, off: u64, outdir: str, r: ExtrResult) -> (Option<Found>, Option<ExtrResult>) needs { std.sys.Fs } {
-    let data = input.view_of()
-    if !r.success || !dir_has_any_entry(outdir) {
-        // Streams rejected before their first output were never written.
-        if std.sys.Fs.exists(outdir) ?? true { remove_tree_quiet(outdir) }
-        if r.success || r.write_failed { return (parse_sig(sig, input, off), .None) }
-        return (if sig == .Xz { sig_xz_hit(input, off, .Damaged) } else { .None }, .None)
+/// Add to it; false if it cannot be written.
+pub fn save_output(outdir: str, piece: [u8]) -> bool needs { std.sys.Fs } { append_file_under(outdir, STREAM_FILE, piece) }
+
+/// `parse_sig` for a hit that will be extracted. A stream has to be decoded in full to
+/// tell whether it is one, so its output is saved on the way. Nothing remains of streams
+/// that are none, or that another extractor is to try, or that could not be written.
+pub fn parse_saving(sig: Sig, input: std.ReadMap, off: u64, file_path: str, jobs: u64) -> Option<Found> needs { std.sys.Fs, std.tasks.Tasks } {
+    let outdir = ""
+    let failed = false
+    let found = parse_with(sig, input, off, jobs) { p =>
+        if !failed {
+            if outdir.len() == 0 { outdir = extraction_output_dir(file_path, off) }
+            failed = !save_output(outdir, p)
+        }
+        true
     }
-    let size = r.size ?? 0
-    let hit: Option<Found> = match sig {
-        .Gzip => sig_gzip_hit(data, off, size),
-        .Zlib => .Some(sig_zlib_hit(off, size)),
-        .GpgSigned => .Some(sig_gpg_hit(off, size)),
-        .Bzip2 => .Some(sig_bzip2_hit(off, size)),
-        .Lzma => .Some(sig_lzma_hit(data, off, size)),
-        _ => sig_xz_hit(input, off, .Size(size)),
+    if outdir.len() == 0 { return found }
+    let saved = !failed && found is .Some(f) && f.prefer is .None
+    if !saved { remove_tree_quiet(outdir) }
+    found.map() { move f =>
+        f.saved = saved
+        f
     }
-    // A later stream can be damaged, which is a case for another extractor.
-    if hit is .Some(h) { if h.prefer is .Some(_) {
-        remove_tree_quiet(outdir)
-        return (hit, .None)
-    } }
-    (hit, .Some(r))
 }

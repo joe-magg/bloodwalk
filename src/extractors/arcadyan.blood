@@ -37,5 +37,6 @@ pub fn ext_arcadyan(input: std.ReadMap, off: u64, outdir: str) -> ExtrResult nee
     }
     let plain = std.ReadMap.from_vec(extarcadyan_deobfuscate(data, off, data.len() - off))
     defer close_input(move plain)
-    ext_stream(.Lzma, plain, 4, outdir)
+    let size = lzma_decode(plain, 4, { p => save_output(outdir, p) })
+    ExtrResult { success: size is .Some(_), size }
 }

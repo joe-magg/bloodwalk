@@ -96,6 +96,8 @@ About parsers:
 - A parser that reads through a lot of data should take `input: std.ReadMap`, release
   what it has read (see `src/pages.blood`), and be registered as `.Input`. One that would
   search the same data again for each match is a `.Memo`; see `src/scan_memo.blood`.
+- One that decodes a compressed stream to check it is a `.Stream`, and has the extractor
+  `.Output`: it passes the output on, so that nothing is decoded twice.
 
 ## Adding an extractor
 

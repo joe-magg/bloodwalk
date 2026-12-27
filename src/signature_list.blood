@@ -5,7 +5,7 @@ namespace bloodwalk
 pub fn extractor_utility(extractor: Extractor) -> str {
     match extractor {
         .Tool(tool) => external_tool(tool).command.clone(),
-        .Parts | .BuiltIn(_) => "Built-in",
+        .Parts | .Output | .BuiltIn(_) => "Built-in",
         .None => "None",
     }
 }

@@ -31,6 +31,8 @@ pub struct Found {
     parts: Vec<Part> = []
     /// The size that Binwalk's extractor logs, if that is not `size`.
     extractor_size: Option<u64> = .None
+    /// The output of a stream is in its output directory already.
+    saved: bool = false
 }
 
 /// A `Found` that the scan accepted, and the signature it is of.
@@ -44,20 +46,19 @@ pub struct Hit {
     prefer: Option<Tool> = .None
     parts: Vec<Part> = []
     extractor_size: Option<u64> = .None
+    saved: bool = false
 }
 
 pub fn Hit.of(sig: Sig, move found: Found) -> Hit {
-    let Found { offset, size, description, confidence, declined, prefer, parts, extractor_size } = move found
-    Hit { sig, offset, size, description, confidence, declined, prefer, parts, extractor_size }
+    let Found { offset, size, description, confidence, declined, prefer, parts, extractor_size, saved } = move found
+    Hit { sig, offset, size, description, confidence, declined, prefer, parts, extractor_size, saved }
 }
 
-/// Result of an extraction attempt.
+/// What a built-in extractor did.
 @derive(Copy)
 pub struct ExtrResult {
     success: bool
     /// How much of the input it covers, for the log. Known even if the data was fine
     /// but could not be written; never known for encrypted data.
     size: Option<u64> = .None
-    /// Writing the output failed, which says nothing about the stream.
-    write_failed: bool = false
 }
