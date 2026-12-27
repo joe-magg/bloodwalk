@@ -113,6 +113,7 @@ b64_cases = [
     ("pem_b64_padmid.pem", b"AA=A"),
     ("pem_b64_bang.pem", b"!!!!"),
     ("pem_b64_empty.pem", b""),
+    ("pem_b64_every_digit.pem", b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"),
 ]
 for name, body in b64_cases:
     pem(name, CERT, CERT, [body])
