@@ -1,0 +1,15 @@
+/// What precedes a hash in an RSA signature.
+namespace bloodwalk
+
+/// The second byte is the size of the rest, hash included.
+pub fn sig_pkcs_der_hash_parse(data: [u8], off: u64) -> Option<Found> {
+    let (name, size): (str, u64) = match data[off + 1] {
+        0x20 => ("MD5", 18),
+        0x21 => ("SHA1", 15),
+        0x31 => ("SHA256", 19),
+        0x41 => ("SHA384", 19),
+        0x51 => ("SHA512", 18),
+        _ => return .None,
+    }
+    .Some(Found { size, description: "PKCS DER hash, ${name}", confidence: CONF_MED })
+}

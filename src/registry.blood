@@ -90,8 +90,8 @@ pub fn signature(sig: Sig) -> Signature {
         .Bzip2 => Signature { description: "bzip2 compressed data", magics: bzip2_magics, parse: .Stream(.Bzip2), extractor: .Output },
         .Uimage => Signature { description: "uImage firmware image", magics: { => [b"\x27\x05\x19\x56", b"OKLI"] }, parse: .Input(sig_uimage_parse), extractor: .Parts },
         .Packimg => Signature { description: "PackImg firmware header", magics: { => [b"--PaCkImGs--"] }, parse: .Bytes(sig_packimg_parse), extractor: .None },
-        .Crc32 => Signature { description: "CRC32 polynomial table", magics: { => table_magics(CRC32_WORDS) }, parse: .Bytes({ data, off => table_found(data, off, CRC32_WORDS, "CRC32 polynomial table") }), extractor: .None },
-        .Sha256 => Signature { description: "SHA256 hash constants", magics: { => table_magics(SHA256_WORDS) }, parse: .Bytes({ data, off => table_found(data, off, SHA256_WORDS, "SHA256 hash constants") }), extractor: .None },
+        .Crc32 => Signature { description: "CRC32 polynomial table", magics: crc32_magics, parse: .Bytes(sig_crc32_parse), extractor: .None },
+        .Sha256 => Signature { description: "SHA256 hash constants", magics: sha256_magics, parse: .Bytes(sig_sha256_parse), extractor: .None },
         .Cpio => Signature {
             description: "CPIO ASCII archive",
             magics: { => [b"070701", b"070702"] },
@@ -445,7 +445,7 @@ pub fn signature(sig: Sig) -> Signature {
         },
         .Qcow => Signature { description: "QEMU QCOW Image", magics: { => [b"QFI\xFB"] }, only_at_start: true, always_display: true, parse: .Bytes(sig_qcow_parse), extractor: .None },
         .Arj => Signature { description: "ARJ archive data", magics: { => [b"\x60\xEA"] }, parse: .Bytes(sig_arj_parse), extractor: .Tool(.SevenZip) },
-        .Md5 => Signature { description: "MD5 hash constants", magics: { => table_magics(MD5_WORDS) }, parse: .Bytes({ data, off => table_found(data, off, MD5_WORDS, "MD5 hash constants") }), extractor: .None },
+        .Md5 => Signature { description: "MD5 hash constants", magics: md5_magics, parse: .Bytes(sig_md5_parse), extractor: .None },
     }
 }
 

@@ -1,5 +1,5 @@
 /// AES decryption of single blocks. All tables are computed at compile time from the
-/// definition of AES; signatures/constants.blood searches for them.
+/// definition of AES; signatures/aes_tables.blood searches for them.
 namespace bloodwalk
 
 struct AesKey {

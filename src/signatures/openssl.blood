@@ -9,5 +9,5 @@ pub fn openssl_description(data: [u8], off: u64) -> Option<str> {
 }
 
 pub fn sig_openssl_parse(data: [u8], off: u64) -> Option<Found> {
-    magic_alone(openssl_description(data, off)?, conf_at(off))
+    .Some(Found { size: 0, description: openssl_description(data, off)?, confidence: conf_at(off) })
 }

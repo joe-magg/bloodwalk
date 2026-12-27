@@ -1,0 +1,8 @@
+/// The first constants of SHA-256, in either byte order.
+namespace bloodwalk
+
+priv const SHA256_WORDS: [u32; 4] = [0x428A2F98, 0x71374491, 0xB5C0FBCF, 0xE9B5DBA5]
+
+pub fn sha256_magics() -> Vec<Vec<u8>> { table_magics(SHA256_WORDS) }
+
+pub fn sig_sha256_parse(data: [u8], off: u64) -> Option<Found> { table_found(data, off, SHA256_WORDS, "SHA256 hash constants") }

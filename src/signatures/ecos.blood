@@ -1,0 +1,8 @@
+/// The exception handler of eCos kernels for MIPS.
+namespace bloodwalk
+
+/// The first instruction begins or ends with a zero byte.
+pub fn sig_ecos_parse(data: [u8], off: u64) -> Option<Found> {
+    let endian: Endian = if data[off] == 0 { .Little } else { .Big }
+    magic_alone("eCos kernel exception handler, MIPS ${endian} endian", CONF_LOW)
+}

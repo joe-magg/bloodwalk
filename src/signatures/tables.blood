@@ -1,0 +1,18 @@
+/// What the signatures of tables of 32-bit numbers share. Programs contain them in their own
+/// byte order, so each is looked for in both.
+namespace bloodwalk
+
+/// The words in big, then in little endian order.
+pub fn table_magics(words: [u32; 4]) -> Vec<Vec<u8>> {
+    let (big, little): (Vec<u8>, Vec<u8>) = ([], [])
+    for word in words {
+        big.push_u32_be(word)
+        little.push_u32_le(word)
+    }
+    [big, little]
+}
+
+pub fn table_found(data: [u8], off: u64, words: [u32; 4], what: str) -> Option<Found> {
+    let endian: Endian = if u32be(data, off + 4) == words[1].to_u64() { .Big } else { .Little }
+    .Some(Found { size: 16, description: "${what}, ${endian} endian", confidence: CONF_LOW })
+}

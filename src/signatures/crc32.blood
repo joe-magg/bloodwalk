@@ -1,0 +1,8 @@
+/// The start of a table for CRC-32, in either byte order.
+namespace bloodwalk
+
+priv const CRC32_WORDS: [u32; 4] = [0, 0x77073096, 0xEE0E612C, 0x990951BA]
+
+pub fn crc32_magics() -> Vec<Vec<u8>> { table_magics(CRC32_WORDS) }
+
+pub fn sig_crc32_parse(data: [u8], off: u64) -> Option<Found> { table_found(data, off, CRC32_WORDS, "CRC32 polynomial table") }

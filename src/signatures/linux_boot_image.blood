@@ -3,5 +3,5 @@ namespace bloodwalk
 
 pub fn sig_linux_boot_image_parse(data: [u8], off: u64) -> Option<Found> {
     if !starts_with(data, off + 514, b"!HdrS") { return .None }
-    magic_alone("Linux kernel boot image", CONF_LOW)
+    .Some(Found { size: 0, description: "Linux kernel boot image", confidence: CONF_LOW })
 }

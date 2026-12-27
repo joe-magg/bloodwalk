@@ -1,0 +1,18 @@
+/// Tables that AES implementations contain, computed as src/aes.blood does.
+namespace bloodwalk
+
+/// The first entries of an AES T-table: each S-box value times four coefficients.
+pub fn aes_t_table(sbox: [u8; 256], by: [u8; 4]) -> Vec<u8> { [aes_gf_mul(sbox[i / 4], by[i % 4]) for i in 0u64..16] }
+
+pub fn aes_rcon_magics() -> Vec<Vec<u8>> {
+    let bytes = b"\x01\x02\x04\x08\x10\x20\x40\x80\x1b\x36"
+    // The same as little-endian words.
+    [bytes.to_vec(), [if i % 4 == 0 { bytes[i / 4] } else { 0 } for i in 0u64..40]]
+}
+
+/// The S-box, or all numbers from 0 on, times one of the coefficients.
+pub fn aes_acceleration_table_magics() -> Vec<Vec<u8>> {
+    let magics: Vec<Vec<u8>> = [[aes_gf_mul(AES_SBOX[i], by) for i in 0u64..16] for by in [3u8, 2]]
+    for by in [2u8, 3, 9, 11, 13, 14] { magics.push([aes_gf_mul(i.to_u8(), by) for i in 0u64..24]) }
+    magics
+}

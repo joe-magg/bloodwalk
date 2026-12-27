@@ -1,0 +1,19 @@
+/// Encrypted firmware that begins with the same bytes for all devices of a model.
+namespace bloodwalk
+
+priv const ENCFW_MODELS: [([u8; 4], str); 5] = [
+    (b"\xdf\x8c\x39\x0d", "D-Link DIR-822 rev C"),
+    (b"\x35\x66\x6f\x68", "D-Link DAP-1665"),
+    (b"\xf5\x2a\xa0\xb4", "D-Link DIR-842 rev C"),
+    (b"\xe3\x13\x00\x5b", "D-Link DIR-850 rev A"),
+    (b"\x0a\x14\xe4\x24", "D-Link DIR-850 rev B"),
+]
+
+pub fn encfw_magics() -> Vec<Vec<u8>> { [m.0.to_vec() for m in ENCFW_MODELS] }
+
+pub fn sig_encfw_parse(data: [u8], off: u64) -> Option<Found> {
+    for (magic, model) in ENCFW_MODELS {
+        if starts_with(data, off, magic) { return magic_alone("Known encrypted firmware, ${model}", conf_at(off)) }
+    }
+    .None
+}
