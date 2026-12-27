@@ -337,7 +337,10 @@ def cases(tool):
     yield "known.txt", known
     for args, in SAME:
         yield " ".join(ascii(os.fsdecode(os.path.basename(x)))[1:-1] for x in args) or "(no arguments)", lambda a=args: same(tool, a, {})
-    for args in ([ELF], ["-e", ELF], ["-L"]):
+    # Also an extraction that is declined, one that fails, and a hit of low confidence.
+    damaged = os.path.join(H.generated("extraction"), "rar_second_damaged.rar")
+    unsure = os.path.join(H.generated("fwheader"), "seama_le_ok.bin")
+    for args in ([ELF], ["-e", ELF], ["-e", PNG], ["-e", damaged], [unsure], ["-L"]):
         yield "in color: " + os.path.basename(args[-1]), lambda a=args: same(tool, a, {"CLICOLOR_FORCE": "1"})
     for columns in (0, 1, 40, 69, 70, 71, 80, 100, 300):
         yield f"terminal of {columns} columns", lambda c=columns: terminal(tool, ["-e", ZIP], c, {})
