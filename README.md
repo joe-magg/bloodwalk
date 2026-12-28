@@ -38,21 +38,19 @@ See [dependencies][tools] for other systems, SELinux and Podman, and
 
 ## Speed and memory
 
-| Workload | bloodwalk 0.2.0 | Binwalk (2671397) | Speedup |
+| Workload | bloodwalk 0.2.0 | Binwalk (2671397) | Speed change |
 |---|---|---|---|
-| Scan, 6 MB router image | 2 ms | 16 ms | 7.8× |
+| Scan 6 MB router image | 2 ms | 16 ms | 7.8× |
 | Recursive extraction (`-eM`), same image | 0.22 s | 0.71 s | 3.2× |
-| Scan, 38 MB image with 634 XZ streams | 92 ms | 0.30 s | 3.3× |
-| Scan, 1 GB of random data | 0.64 s, 6 MB peak RSS | 6.24 s, 960 MB peak RSS | 9.7× |
-| Scan, single 6 MB LZMA stream | 0.30 s | 0.26 s | **0.8×** |
+| Scan 38 MB image with 634 XZ streams | 92 ms | 0.30 s | 3.3× |
+| Scan 1 GB of random data | 0.64 s, 6 MB peak RSS | 6.24 s, 960 MB peak RSS | 9.7× |
+| Scan 6 MB LZMA stream | 0.30 s | 0.26 s | **0.8×** |
 
-*Median wall time of at least 3 interleaved runs with a warm page cache, on a Ryzen 7 3700X. Extraction includes external tools. Binwalk is an unmodified build of commit 2671397.*
+*Median wall time of 3+ runs on a Ryzen 7 3700X. Extraction includes external tools. Binwalk is an unmodified build of commit 2671397.*
 
-Extraction speedup over a corpus of 33 firmware images: median 3.3×, range 1.5× to 7.7×. The
-router image (D-Link DIR-825) was chosen as the median of that corpus. The other image is
-for a Synology BC500.
+Extraction speedup over a corpus of 33 firmware images: median 3.3×, range 1.5× to 7.7×.
 
-`tests/bench` makes these measurements in less than a minute. Additional tests, benchmarking, and reproduction of listed scores are welcomed.
+See `tests/bench`. Additional tests, benchmarking, and reproduction of listed scores are welcomed.
 
 ## More
 
